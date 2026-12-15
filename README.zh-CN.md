@@ -1,0 +1,181 @@
+<div align="center">
+
+<img src="docs/icon.png" width="128" height="128" alt="">
+
+# snout
+
+**嗅出是谁吃掉了你的磁盘。**
+
+macOS 上的树图（treemap）磁盘空间分析器——快、GPU 渲染、默认无痕。
+
+[![CI](https://github.com/sanbuphy/snout/actions/workflows/ci.yml/badge.svg)](https://github.com/sanbuphy/snout/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22a41a.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/sanbuphy/snout?label=download)](https://github.com/sanbuphy/snout/releases)
+
+[English](README.md) · [中文说明](README.zh-CN.md)
+
+</div>
+
+![整块磁盘的树图](docs/screenshots/light-overview.png)
+
+每个文件都是一个矩形，面积等于它**实际占用的磁盘空间**。谁大谁显眼。点一下就能钻进去，
+通常两次点击就能找到罪魁祸首。
+
+## 为什么再造一个
+
+好用的磁盘分析工具不少：SpaceSniffer、WinDirStat 只有 Windows 版，DaisyDisk 很漂亮但闭源。
+snout 想做的是那个 **Apple Silicon 原生、开源、不留痕迹** 的选择：不写日志、不留历史、
+不存设置、不联网。
+
+| | |
+|---|---|
+| **快** | 每秒约 50 万个文件和目录，整盘几秒扫完 |
+| **准** | 字节总数与 `du -l` 一致，每次发版前都会核对 |
+| **GPU 渲染** | 地图用 Metal（经 wgpu）绘制，缩放是动画而不是重画 |
+| **无痕** | 不主动留下任何东西 |
+| **安全** | 删除走废纸篓并且先确认；打开文件也会先问 |
+| **免费** | MIT 许可。没有账号，没有弹窗 |
+
+## 安装
+
+**下载**：在 [Releases](https://github.com/sanbuphy/snout/releases) 取 `snout-macos-arm64.zip`，
+解压后把 `snout.app` 放进「应用程序」。应用没有经过公证，macOS 第一次会拦：
+在应用上点右键选「打开」一次即可（或执行 `xattr -cr /Applications/snout.app`）。
+
+**自己编译**：需要 Xcode 或命令行工具，以及 [Rust](https://rustup.rs)。
+
+```sh
+git clone https://github.com/sanbuphy/snout
+cd snout
+cargo build --release
+./target/release/snout            # 单个可执行文件，没有其它依赖
+scripts/make-app.sh               # 或者打包成 target/dist/snout.app
+```
+
+已在 Apple Silicon、macOS 26 与 27 上测试。Intel 机器理论上可以用
+`cargo build --release --target x86_64-apple-darwin` 自行编译，但未测试。
+
+## 功能
+
+- **读得清的树图**：squarified 布局，目录带标题栏，名字只在放得下的格子里出现，
+  太小的兄弟项合并成一块点阵而不是一片噪点；悬停点阵块可看里面都有什么。
+- **缩放而不是跳转**：点目录钻进去，`Esc` 或 `⌘↑` 出来，`⌘[` / `⌘]` 前进后退；
+  旧地图动画过渡到新地图，不会迷路。
+- **边打字边搜**：`⌘F`，不区分大小写，按大小排序；屏幕上的每个命中项描一圈琥珀色，
+  `Enter` 跳到最大的那个。
+- **一次看多个位置**：主目录、`/Applications`、U 盘并排扫描，各自显示所在卷的占用率。
+- **剩余空间也是图的一部分**：整盘扫描时，未用空间按真实比例画成斜纹块。
+- **最大的文件**：所有扫描结果里最大的 50 个文件，点一下在地图上定位。
+- **文件类型**：地图下方的图例，点「视频」高亮所有视频文件，再点一次取消。
+- **内容列表**：任何目录都能切成可排序的列表——上万行缓存文件读成表格更清楚。
+- **深色 / 浅色主题**，默认跟随系统。
+- **各种文字的文件名**：中文、日文、韩文按需加载系统字体。
+- **无界面模式**，给脚本和 SSH 用：`snout --headless ~/Library`。
+
+## 鼠标与键盘
+
+| 操作 | 方式 |
+|---|---|
+| 进入文件夹 | 点它，或悬停后按 `Enter` |
+| 返回上级 | `Esc`、`Backspace`、`⌘↑` |
+| 前进 / 后退 | `⌘[`、`⌘]`、`Alt+←`、`Alt+→`，或工具栏按钮 |
+| 搜索 | `⌘F` 后输入；`Enter` 打开最大的匹配项 |
+| 打开文件 | 双击——会先问 |
+| 操作菜单 | 右键：打开、在 Finder 中显示、拷贝路径、移到废纸篓… |
+| 重新扫描 | `⌘R` |
+| 扫描新位置 | 把文件夹拖进窗口任意位置，或在侧栏选择 |
+| 看点阵块里有什么 | 悬停 |
+
+## 有多准
+
+大小按**实际分配的块**（`blocks × 512`）计算，不是逻辑大小——也就是 `du` 打印的那个数，
+磁盘满了时真正算数的那个数。发版前会和 `du -l` 逐字节核对：
+
+| 目录 | 文件 + 目录数 | `du -l` | snout | snout（`SNOUT_WALKER=jwalk`） |
+|---|---:|---:|---:|---:|
+| `/Applications`（含 Xcode） | 960,806 | 16.95 s | **1.90 s** | 6.42 s |
+| 演示盘，370 GiB 的 APFS 克隆 | 482,301 | 9.82 s | **1.14 s** | 3.47 s |
+| `/System/Library` | 479,415 | 7.70 s | **1.38 s** | 3.44 s |
+
+字节总数与 `du -l` 完全一致。这是在一台 Apple Silicon Mac 上测的一次；
+冷缓存和机械盘会更慢。
+
+有几点和 `du` 保持一致，是有意的：
+
+- **硬链接**按路径各算一次（相当于 `du -l`）：一个文件在三处出现，三处都显示完整大小。
+- **APFS 克隆与快照**各自显示完整大小，因为文件系统就是这么报告的：一个 1 GB 文件的
+  两个克隆显示为 2 GB，删掉一个并不会腾出空间。
+- **Firmlink** 只走一次：整盘扫描时 `/Users` 和 `/System/Volumes/Data/Users` 是同一批文件，只计一次。
+- **符号链接**从不跟随，只算它自己的几个字节。
+- macOS 保护起来的目录（`~/Library/Mail`、Time Machine 备份、别的用户的主目录）需要
+  **完全磁盘访问权限**才能读：在「系统设置 → 隐私与安全性」里授给你的终端（或 snout.app）。
+  读不到的目录会被计数并显示在状态栏。
+
+## 隐私
+
+snout **从不**写日志、历史、最近打开列表或设置文件，也**从不**联网。关掉窗口就什么都不剩。
+唯一的痕迹是你主动要求的：你移进废纸篓的文件、你选择打开的文件。
+
+`SNOUT_DEBUG=1` 会在运行时打开 stderr 诊断输出。默认关闭；打开后它会打印你扫描的路径，
+贴到别处之前先看一眼。
+
+## 无界面模式
+
+```console
+$ snout --headless DemoDisk
+Scanning DemoDisk ...
+  410,834 files, 71,467 folders, 369.7 GiB (396,960,108,544 bytes) on disk
+  0 unreadable, 0 duplicate mounts skipped, 0 dropped
+  finished in 1.13s  (425,684 entries/s)
+  breakdown:
+  ████████████████████████  288.3 GiB   78.0%  Users/
+  ███   31.9 GiB    8.6%  Applications/
+  ██   16.0 GiB    4.3%  System/
+  ██   13.1 GiB    3.6%  opt/
+  ██   13.1 GiB    3.5%  Library/
+  █    4.1 GiB    1.1%  private/
+```
+
+## 先拿一块演示盘试试
+
+还不想指向自己的文件？可以造一块用得很久的 Mac 风格的假盘——Xcode、各种缓存、照片图库、
+虚拟机、几个中文和日文目录名——所有名字都是编的：
+
+```sh
+python3 scripts/demo_tree.py ~/Desktop/DemoDisk
+./target/release/snout ~/Desktop/DemoDisk
+```
+
+需要两三分钟，生成约 41 万个文件，号称 370 GiB。它们都是几个小 blob 的 APFS 克隆，
+实际只占约 530 MiB。删掉这个目录就能收回空间。
+
+## 参与开发
+
+```sh
+cargo test --release             # 单元测试
+python3 scripts/selftest.py      # 驱动真实窗口：21 项检查 + 截图
+cargo clippy --all-targets -- -D warnings
+cargo fmt --all --check
+```
+
+`scripts/selftest.py` 会在临时目录里建一块小的演示盘，让应用以深色和浅色模式走完扫描、
+缩放、搜索、右键菜单、两个确认框、一次真实的「移到废纸篓」和内容列表，
+并把每一步的截图存到 `target/selftest/`。
+
+### 环境变量
+
+| 变量 | 作用 |
+|---|---|
+| `SNOUT_DEBUG=1` | 在 stderr 输出诊断信息（默认关闭） |
+| `SNOUT_WALKER=jwalk` | 用可移植的扫描器代替 `getattrlistbulk` |
+| `SNOUT_WORKERS=N` | 扫描线程数（默认：核数的 1.5 倍，4 到 24 之间） |
+| `SNOUT_BULKBUF=N` | 每次读取目录的缓冲区字节数（默认 64 KiB） |
+
+## 许可
+
+[MIT](LICENSE)。第三方组件及其许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+思路来自 [SpaceSniffer](https://www.uderzo.it/main_products/space_sniffer/) 和
+[WinDirStat](https://windirstat.net/)，snout 与它们不共享任何代码。
+基于 [egui](https://github.com/emilk/egui)、[wgpu](https://github.com/gfx-rs/wgpu)、
+[getattrlistbulk](https://github.com/quivent/getattrlistbulk-rs) 和 [Inter](https://rsms.me/inter/) 字体构建。

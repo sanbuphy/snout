@@ -1,0 +1,21 @@
+# Security policy
+
+## Reporting a vulnerability
+
+Please do not open a public issue for a security problem. Use GitHub's
+private report form on this repository (**Security → Report a vulnerability**).
+You will get an answer within a few days.
+
+What counts here: anything that lets a crafted file system — a directory with
+strange names, symlinks, hard links or malformed metadata — make snout crash,
+hang, show wrong data, or delete more than the one item you confirmed.
+
+## What snout does on purpose
+
+- It only reads file metadata. The only writes it makes are the ones you
+  confirm: moving an item to the Trash, opening a file with its default app.
+- Symlinks are never followed; they are counted as their own (tiny) size.
+- Deleting always goes through the Trash and always asks first.
+- It writes no log, history or settings files, and makes no network
+  connections. `SNOUT_DEBUG=1` turns diagnostic output on stderr on; that is
+  the only tracing there is, and it is off by default.

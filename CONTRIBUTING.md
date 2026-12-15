@@ -1,0 +1,62 @@
+# Contributing
+
+Thanks for helping. Here is what you need to know to change snout and get
+the change merged.
+
+## Set-up
+
+```sh
+git clone https://github.com/sanbuphy/snout
+cd snout
+cargo run --release            # the app
+cargo run --release -- ~/Downloads   # …already scanning a folder
+```
+
+You need macOS with Xcode or the Command Line Tools, and a stable Rust
+toolchain (`rustup`). snout is a macOS application: it does not build
+anywhere else.
+
+## Before you open a pull request
+
+```sh
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test --release
+python3 scripts/selftest.py      # drives the real window through 21 checks
+```
+
+All four must pass. The self-test builds a throwaway demo tree in your temp
+folder, takes screenshots into `target/selftest/`, and moves **one file of
+that throwaway tree** to your Trash — that is the feature it is testing.
+
+## Good first issues
+
+- File-type table in `src/kind.rs`: add extensions you meet in the wild,
+  with a test.
+- The demo disk in `scripts/demo_tree.py`: make it look more like a real Mac.
+- Translations of the README.
+
+Bigger ideas (Quick Look in the list window, a native menu bar, a Linux
+engine) are welcome — open an issue first so we agree on the approach.
+
+## Rules of the project
+
+- **Privacy is the product.** No logs, no history, no settings files, no
+  network, no telemetry. Not even "anonymised". If a feature seems to need
+  one of these, it needs to ask first and default to off.
+- **Never lose data.** Deleting goes through the Trash and asks first.
+  Opening a file asks first.
+- **A path is personal data.** Thread names, window titles you print in
+  tests, screenshots in pull requests: check twice that none of them carries
+  a real path, user name or file name of yours.
+- **Sizes must match `du -l`.** If a change alters the byte total of a scan,
+  it is wrong, or it is a bug fix — prove which with a before/after against
+  `du -l`.
+- Keep the UI calm: fewer colours, fewer controls, readable labels.
+
+## Reporting bugs
+
+Say what you did, what you expected, and what happened. `snout --version`,
+the macOS version and the chip (Apple Silicon / Intel) help. Set
+`SNOUT_DEBUG=1` to get a diagnostic trace on stderr — read it before posting,
+it contains the paths you scanned.

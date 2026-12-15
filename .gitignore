@@ -1,0 +1,22 @@
+# build output (also covers scripts/selftest.py's default screenshot folder)
+/target/
+
+# things generated while trying snout out: demo trees, screenshots, notes
+/DemoDisk*/
+/demo-*/
+/*.png
+/*.jpg
+/.local/
+/selftest*/
+
+# macOS
+.DS_Store
+
+# editors and tools
+.idea/
+.vscode/
+*.swp
+
+# logs and local environment: snout writes none of these itself
+*.log
+.env

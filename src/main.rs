@@ -1,0 +1,179 @@
+//! snout — sniff out what's eating your disk.
+//!
+//!   snout [PATH…]             Launch the GUI; the paths are scanned on startup
+//!   snout --headless PATH…    Print a disk usage report instead
+
+mod app;
+// Vendored `getattrlistbulk` (macOS only); only part of its API is used.
+#[cfg(target_os = "macos")]
+#[allow(dead_code, unused_imports)]
+mod bulk;
+mod fmtutil;
+mod gfx;
+mod icon;
+mod kind;
+mod scan;
+mod theme;
+mod treemap;
+mod util;
+
+// malloc-heavy scan loop: a faster global allocator shows up directly in
+// scan throughput (profiled: DirEntries::next dominated by malloc/memmove)
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+use std::path::PathBuf;
+
+use theme::ThemeMode;
+
+const USAGE: &str = "\
+snout — sniff out what's eating your disk
+
+USAGE:
+    snout [PATH...]                 Launch the GUI (paths are scanned on startup)
+    snout --headless [OPT] PATH...  Print a disk usage report, no GUI
+
+OPTIONS:
+    -h, --help              Show this help
+    -V, --version           Show the version
+        --theme <THEME>     dark | light | system (default: system)
+        --headless          Report on the terminal instead of opening the window
+        --depth <N>         Report depth for --headless, 1..=8 (default 1)
+        --no-progress       Hide the progress line of --headless
+
+IN THE WINDOW:
+    Click a folder to zoom in · Esc or ⌘↑ to go up · ⌘[ / ⌘] back / forward
+    ⌘F search · double-click a file to open it · right-click for actions
+    Drop a folder anywhere to scan it
+
+ENVIRONMENT:
+    SNOUT_DEBUG=1           Diagnostic trace on stderr (off by default: snout
+                            never writes logs, history or settings files)
+";
+
+#[derive(Default)]
+struct Args {
+    paths: Vec<PathBuf>,
+    headless: bool,
+    progress: bool,
+    selftest: bool,
+    depth: usize,
+    theme: Option<ThemeMode>,
+    window: Option<[f32; 4]>,
+    write_icon: Option<PathBuf>,
+    icon_size: u32,
+}
+
+fn parse(args: Vec<String>) -> Result<Args, String> {
+    let mut a = Args {
+        progress: true,
+        depth: 1,
+        icon_size: 1024,
+        ..Default::default()
+    };
+    let mut it = args.into_iter();
+    while let Some(arg) = it.next() {
+        let mut value = |flag: &str| -> Result<String, String> {
+            it.next().ok_or_else(|| format!("{flag} needs a value"))
+        };
+        match arg.as_str() {
+            "-h" | "--help" => {
+                print!("{USAGE}");
+                std::process::exit(0);
+            }
+            "-V" | "--version" => {
+                println!("{} {}", app::NAME, app::VERSION);
+                std::process::exit(0);
+            }
+            "--headless" => a.headless = true,
+            "--no-progress" => a.progress = false,
+            "--selftest" => a.selftest = true,
+            "--depth" => {
+                let v = value("--depth")?;
+                a.depth = v
+                    .parse::<usize>()
+                    .map_err(|_| format!("--depth: '{v}' is not a whole number"))?
+                    .clamp(1, 8);
+            }
+            "--theme" => {
+                let v = value("--theme")?;
+                a.theme =
+                    Some(ThemeMode::parse(&v).ok_or_else(|| {
+                        format!("--theme: '{v}' (expected dark, light or system)")
+                    })?);
+            }
+            "--window" => {
+                let v = value("--window")?;
+                let nums: Vec<f32> = v
+                    .split(',')
+                    .map(|p| p.trim().parse::<f32>())
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| format!("--window: '{v}' (expected X,Y,W,H"))?;
+                if nums.len() != 4 || nums.iter().any(|n| !n.is_finite()) {
+                    return Err(format!("--window: '{v}' (expected X,Y,W,H"));
+                }
+                a.window = Some([nums[0], nums[1], nums[2], nums[3]]);
+            }
+            "--write-icon" => a.write_icon = Some(PathBuf::from(value("--write-icon")?)),
+            "--icon-size" => {
+                let v = value("--icon-size")?;
+                a.icon_size = v
+                    .parse::<u32>()
+                    .map_err(|_| format!("--icon-size: '{v}' is not a whole number"))?;
+            }
+            s if s.starts_with('-') && s.len() > 1 => {
+                return Err(format!("unknown option '{s}'"));
+            }
+            s => a.paths.push(PathBuf::from(s)),
+        }
+    }
+    Ok(a)
+}
+
+fn main() {
+    let args = match parse(std::env::args().skip(1).collect()) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("error: {e}\n\n{USAGE}");
+            std::process::exit(2);
+        }
+    };
+
+    if let Some(path) = &args.write_icon {
+        let size = args.icon_size.clamp(16, 2048);
+        match icon::write_png(&icon::render(size), path) {
+            Ok(()) => return,
+            Err(e) => {
+                eprintln!("error: could not write {}: {e}", path.display());
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args.headless {
+        if args.selftest {
+            eprintln!("error: --selftest runs the window; drop --headless\n");
+            std::process::exit(2);
+        }
+        if args.paths.is_empty() {
+            eprintln!("error: --headless needs at least one folder\n\n{USAGE}");
+            std::process::exit(2);
+        }
+        if !scan::run_headless(&args.paths, args.depth, args.progress) {
+            std::process::exit(2);
+        }
+        return;
+    }
+
+    let opts = app::Options {
+        initial: args.paths,
+        theme: args.theme.unwrap_or(ThemeMode::System),
+        window: args.window,
+        selftest: args.selftest,
+    };
+    if let Err(e) = app::run(opts) {
+        eprintln!("Could not open the window: {e}");
+        eprintln!("The command-line mode still works: snout --headless <folder>");
+        std::process::exit(1);
+    }
+}

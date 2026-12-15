@@ -1,0 +1,949 @@
+//! The treemap canvas: layout cache, painting and pointer interaction.
+//!
+//! Cells are painted parents-first (folder frames), labels second, and the
+//! hover/focus rings last. A view change is bridged by a zoom transition: the
+//! previous layout is kept and the new one grows out of (or the old one
+//! shrinks into) the rectangle of the folder that was entered or left.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use egui::{Color32, FontFamily, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+
+use crate::fmtutil::{human_count, human_size};
+use crate::gfx::{self, Tip};
+use crate::kind::Kind;
+use crate::scan::{Arena, Node};
+use crate::theme::{palette_for, semibold, Palette};
+use crate::util::shorten;
+
+use super::layout::{self, header_h, GAP};
+use super::App;
+
+enum Action {
+    Enter(u32),
+    FileClick(u32),
+    Menu(u32, Pos2),
+}
+
+pub fn show(ui: &mut egui::Ui, app: &mut App) {
+    let canvas = ui.available_rect_before_wrap();
+    let ctx = ui.ctx().clone();
+    let pal = *palette_for(ctx.style().visuals.dark_mode);
+    let resp = ui.allocate_rect(canvas, Sense::click());
+    let painter = ui.painter_at(canvas);
+    painter.rect_filled(canvas, 0.0, pal.canvas);
+
+    // ---- 1. layout cache ---------------------------------------------------
+    let opts = app.opts_key();
+    if app.dirty || app.layout_rect != Some(canvas) || app.layout_opts != Some(opts) {
+        let prev_cells = std::mem::take(&mut app.cells);
+        app.cells = layout::build(
+            &app.arena,
+            &app.roots,
+            app.current,
+            canvas,
+            opts,
+            &mut app.cache,
+            app.matcher.as_ref(),
+        );
+        app.dirty = false;
+        app.layout_rect = Some(canvas);
+        app.layout_opts = Some(opts);
+        if let Some(z) = &mut app.zoom {
+            if z.old_cells.is_empty() {
+                z.old_cells = prev_cells;
+            }
+            if !z.entering {
+                // the old view shrinks into the folder it came from
+                z.to = z
+                    .prev_view
+                    .and_then(|v| app.cells.iter().rev().find(|c| c.node == Some(v)))
+                    .map(|c| c.rect);
+                if z.to.is_none() {
+                    app.zoom = None; // nothing to animate against
+                }
+            }
+        }
+    }
+
+    // ---- 2. decide: hover, tooltip contents, actions -----------------------
+    let pointer = resp.hover_pos();
+    app.hovered = pointer.and_then(|p| layout::hit_test(&app.cells, p));
+    let h: Option<HoverInfo> = app.hovered.map(|i| {
+        let c = &app.cells[i];
+        HoverInfo {
+            node: c.node,
+            has_inner: c.has_inner,
+            free: c.free,
+            frac: c.frac,
+            tiny: c.tiny,
+            items: if c.tiny.is_some() && !c.free {
+                c.tiny_items.clone()
+            } else {
+                Vec::new()
+            },
+        }
+    });
+
+    let mut action: Option<Action> = None;
+    if let Some(h) = &h {
+        if let Some(node) = h.node {
+            if resp.clicked() {
+                action = Some(if app.arena.nodes[node as usize].is_dir {
+                    Action::Enter(node)
+                } else {
+                    Action::FileClick(node)
+                });
+            }
+            if resp.secondary_clicked() {
+                action = Some(Action::Menu(node, pointer.unwrap_or(canvas.center())));
+            }
+            ctx.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+        }
+    }
+
+    // tooltip: for a folder whose children are all too small to draw, list
+    // its biggest contents right in the tip
+    let mut tip: Option<Tip> = None;
+    if let Some(h) = &h {
+        match h.node {
+            Some(node) => {
+                let roster = if app.arena.nodes[node as usize].first_child.is_some() && !h.has_inner
+                {
+                    app.hover_roster(node)
+                } else {
+                    Vec::new()
+                };
+                tip = Some(tooltip(app, node, h.frac, &roster));
+            }
+            None => {
+                let bytes = h.tiny.map(|t| t.0).unwrap_or(0);
+                tip = Some(if h.free {
+                    Tip::new()
+                        .title("Free space")
+                        .row(format!("{} unused on this volume", human_size(bytes)))
+                        .dim("Not occupied by any file")
+                } else {
+                    let count = h.tiny.map(|t| t.1).unwrap_or(0);
+                    let mut t = Tip::new()
+                        .title(format!(
+                            "{} small items, {} in total",
+                            human_count(count as u64),
+                            human_size(bytes)
+                        ))
+                        .dim("Largest ones in this block:");
+                    let shown = h.items.len().min(10);
+                    for &i in h.items.iter().take(shown) {
+                        let n = &app.arena.nodes[i as usize];
+                        t = t.row(format!(
+                            "{:>9}  {}",
+                            human_size(n.size),
+                            shorten(&n.name, 40)
+                        ));
+                    }
+                    if count as usize > shown {
+                        t = t.dim(format!(
+                            "… and {} more",
+                            human_count(count as u64 - shown as u64)
+                        ));
+                    }
+                    t.dim("Zoom in, or lower “Group small items”, to see them")
+                });
+            }
+        }
+    }
+
+    // ---- 3. paint ----------------------------------------------------------
+    let mut start: Option<Start> = None;
+    let mut labels: Vec<Rect> = Vec::new();
+    if app.roots.is_empty() {
+        start = welcome(ui, &painter, canvas, &pal, app.drag_hover);
+    } else {
+        let search_hits = app.matcher.is_some();
+        let zoom = app.zoom.as_ref();
+        match zoom {
+            Some(z) if z.entering => {
+                let mut scratch = Vec::new();
+                paint_cells(
+                    &painter,
+                    canvas,
+                    canvas,
+                    &z.old_cells,
+                    &app.arena,
+                    &pal,
+                    app.highlight_kind,
+                    search_hits,
+                    &mut scratch,
+                );
+                let clip = lerp_rect(z.from, canvas, z.t());
+                paint_cells(
+                    &painter,
+                    canvas,
+                    clip,
+                    &app.cells,
+                    &app.arena,
+                    &pal,
+                    app.highlight_kind,
+                    search_hits,
+                    &mut labels,
+                );
+                edge(&painter, clip, canvas, &pal);
+            }
+            Some(z) => {
+                paint_cells(
+                    &painter,
+                    canvas,
+                    canvas,
+                    &app.cells,
+                    &app.arena,
+                    &pal,
+                    app.highlight_kind,
+                    search_hits,
+                    &mut labels,
+                );
+                let clip = lerp_rect(canvas, z.to.unwrap_or(canvas), z.t());
+                let mut scratch = Vec::new();
+                paint_cells(
+                    &painter,
+                    canvas,
+                    clip,
+                    &z.old_cells,
+                    &app.arena,
+                    &pal,
+                    app.highlight_kind,
+                    search_hits,
+                    &mut scratch,
+                );
+                edge(&painter, clip, canvas, &pal);
+            }
+            None => {
+                paint_cells(
+                    &painter,
+                    canvas,
+                    canvas,
+                    &app.cells,
+                    &app.arena,
+                    &pal,
+                    app.highlight_kind,
+                    search_hits,
+                    &mut labels,
+                );
+                rings(&ctx, &painter, app, &pal);
+                if app.cells.is_empty() {
+                    placeholder(&ctx, &painter, canvas, app, &pal);
+                }
+            }
+        }
+        if app.drag_hover {
+            let r = canvas.shrink(10.0);
+            painter.rect_stroke(r, 12.0, Stroke::new(2.0_f32, pal.link));
+            let g = lay(&ctx, "Drop to scan", 15.0, semibold(), pal.link);
+            painter.galley(r.center() - g.size() / 2.0, g, pal.link);
+        }
+        if let (Some(t), Some(pos)) = (tip, pointer) {
+            if zoom.is_none() {
+                t.paint(&ctx, &painter, pos, canvas);
+            }
+        }
+    }
+
+    app.label_rects = labels;
+
+    // ---- 4. apply ----------------------------------------------------------
+    match action {
+        Some(Action::Enter(node)) => {
+            let n = &app.arena.nodes[node as usize];
+            crate::util::dlog(format_args!(
+                "[ui] enter folder '{}' ({})",
+                shorten(&n.name, 48),
+                human_size(n.size)
+            ));
+            app.last_enter = Instant::now();
+            app.enter_node(node);
+        }
+        Some(Action::FileClick(node)) => {
+            app.focus_node = Some(node);
+            app.focus_at = Instant::now();
+            // tolerant double-click on the same file -> ask to open
+            let dbl = app
+                .last_file_click
+                .is_some_and(|(n2, t)| n2 == node && t.elapsed() < Duration::from_millis(600));
+            if dbl {
+                app.confirm_open = Some(node);
+                app.last_file_click = None;
+            } else {
+                app.last_file_click = Some((node, Instant::now()));
+            }
+        }
+        Some(Action::Menu(node, pos)) => {
+            app.menu = Some(super::MenuState { node, pos });
+        }
+        None => {}
+    }
+    if app.zoom.as_ref().is_some_and(|z| z.done()) {
+        app.zoom = None;
+    }
+    match start {
+        Some(Start::Home) => app.add_root("~".into()),
+        Some(Start::Disk) => app.add_root("/".into()),
+        Some(Start::Browse) => app.browse_folder(),
+        None => {}
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Start {
+    Home,
+    Disk,
+    Browse,
+}
+
+struct HoverInfo {
+    node: Option<u32>,
+    has_inner: bool,
+    free: bool,
+    frac: f64,
+    tiny: Option<(u64, u32)>,
+    items: Vec<u32>,
+}
+
+fn edge(p: &egui::Painter, clip: Rect, canvas: Rect, pal: &Palette) {
+    if clip.width() < canvas.width() - 1.0 || clip.height() < canvas.height() - 1.0 {
+        p.rect_stroke(clip, 0.0, Stroke::new(1.0_f32, pal.border_strong));
+    }
+}
+
+fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
+    let min = a.min + (b.min - a.min) * t;
+    let max = a.max + (b.max - a.max) * t;
+    Rect::from_min_max(min, max)
+}
+
+// ---------------------------------------------------------------------------
+// Text helpers
+
+fn lay(
+    ctx: &egui::Context,
+    text: &str,
+    size: f32,
+    family: FontFamily,
+    color: Color32,
+) -> Arc<egui::Galley> {
+    ctx.fonts(|f| {
+        f.layout_job(egui::text::LayoutJob::simple_singleline(
+            text.to_owned(),
+            FontId::new(size, family),
+            color,
+        ))
+    })
+}
+
+/// Text cut with an ellipsis so it fits `max_w` points (binary search on the
+/// character count). `None` when not even a few characters fit.
+fn fit(
+    ctx: &egui::Context,
+    text: &str,
+    size: f32,
+    family: FontFamily,
+    color: Color32,
+    max_w: f32,
+) -> Option<Arc<egui::Galley>> {
+    if text.is_empty() || max_w < 8.0 {
+        return None;
+    }
+    let g = lay(ctx, text, size, family.clone(), color);
+    if g.size().x <= max_w {
+        return Some(g);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut lo = 0usize; // fits (with ellipsis)
+    let mut hi = chars.len(); // does not fit
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        let mut s: String = chars[..mid].iter().collect();
+        s.push('\u{2026}');
+        if lay(ctx, &s, size, family.clone(), color).size().x <= max_w {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo == 0 {
+        return None;
+    }
+    let mut s: String = chars[..lo].iter().collect();
+    s.push('\u{2026}');
+    Some(lay(ctx, &s, size, family, color))
+}
+
+/// Text with a 1px drop shadow (legible over busy tiles).
+fn shadowed(p: &egui::Painter, pos: Pos2, g: Arc<egui::Galley>, color: Color32) {
+    let lum = 0.299 * color.r() as f32 + 0.587 * color.g() as f32 + 0.114 * color.b() as f32;
+    let shadow = if lum > 128.0 {
+        Color32::from_black_alpha(150)
+    } else {
+        Color32::from_white_alpha(170)
+    };
+    p.galley(pos + Vec2::new(0.0, 1.0), g.clone(), shadow);
+    p.galley(pos, g, color);
+}
+
+// ---------------------------------------------------------------------------
+// Cells
+
+#[allow(clippy::too_many_arguments)]
+fn paint_cells(
+    painter: &egui::Painter,
+    canvas: Rect,
+    clip: Rect,
+    cells: &[layout::Cell],
+    arena: &Arena,
+    pal: &Palette,
+    highlight: Option<Kind>,
+    search_hits: bool,
+    labels: &mut Vec<Rect>,
+) {
+    let clip = canvas.intersect(clip);
+    if !clip.is_positive() {
+        return;
+    }
+    let p = painter.with_clip_rect(clip);
+
+    // fills: parents first, children over them
+    for c in cells {
+        let r = c.rect;
+        if !r.is_positive() || !clip.intersects(r) {
+            continue;
+        }
+        let inner = r.shrink2(Vec2::new(GAP, GAP));
+        match c.node {
+            Some(n) => {
+                let node = &arena.nodes[n as usize];
+                if c.has_inner {
+                    p.rect_filled(inner, 1.0, pal.folder);
+                    let hh = header_h(inner);
+                    if hh > 0.0 {
+                        p.rect_filled(
+                            Rect::from_min_size(inner.min, Vec2::new(inner.width(), hh)),
+                            0.0,
+                            pal.folder_header,
+                        );
+                    }
+                } else {
+                    let fill = if node.is_dir {
+                        folder_fill(pal, c.kind)
+                    } else {
+                        pal.kind_color(c.kind)
+                    };
+                    p.rect_filled(inner, 1.0, fill);
+                    sheen(&p, inner);
+                }
+                if c.hit && search_hits {
+                    p.rect_stroke(
+                        inner.shrink2(Vec2::new(0.75, 0.75)),
+                        1.0,
+                        Stroke::new(2.0_f32, pal.warning),
+                    );
+                }
+            }
+            None if c.free => {
+                // the unused space shows the canvas through a hatch
+                hatch(&p, inner, pal.free_hatch);
+            }
+            None => {
+                p.rect_filled(inner, 1.0, pal.small_items);
+                dots(&p, inner, pal.small_dots);
+            }
+        }
+    }
+
+    // highlight: files of one kind stay bright, everything else dims
+    if let Some(k) = highlight {
+        for c in cells {
+            if c.has_inner {
+                continue; // children carry the color
+            }
+            let dim = match c.node {
+                Some(n) => arena.nodes[n as usize].is_dir || c.kind != k,
+                None => true,
+            };
+            if dim && clip.intersects(c.rect) {
+                p.rect_filled(c.rect.shrink2(Vec2::new(GAP, GAP)), 1.0, pal.dim);
+            }
+        }
+    }
+
+    // labels
+    let ctx = painter.ctx();
+    for c in cells {
+        let r = c.rect;
+        if !clip.intersects(r) || r.width() < 44.0 || r.height() < 16.0 {
+            continue;
+        }
+        let inner = r.shrink2(Vec2::new(GAP, GAP));
+        match c.node {
+            Some(n) => {
+                let node = &arena.nodes[n as usize];
+                if c.has_inner {
+                    header_label(ctx, &p, inner, node, pal, labels);
+                } else {
+                    leaf_label(ctx, &p, inner, node, c.frac, pal, labels);
+                }
+            }
+            None if c.free => {
+                let Some((bytes, _)) = c.tiny else { continue };
+                let tc = pal.free_text;
+                let sub = human_size(bytes);
+                if r.height() >= 34.0 && r.width() >= 70.0 {
+                    if let Some(g) = fit(ctx, "Free space", 11.5, semibold(), tc, r.width() - 12.0)
+                    {
+                        push_label(labels, r.min + Vec2::new(6.0, 5.0), &g);
+                        p.galley(r.min + Vec2::new(6.0, 5.0), g, tc);
+                    }
+                    if let Some(g) = fit(
+                        ctx,
+                        &sub,
+                        11.0,
+                        FontFamily::Proportional,
+                        tc,
+                        r.width() - 12.0,
+                    ) {
+                        push_label(labels, r.min + Vec2::new(6.0, 21.0), &g);
+                        p.galley(r.min + Vec2::new(6.0, 21.0), g, tc);
+                    }
+                } else if let Some(g) = fit(
+                    ctx,
+                    &sub,
+                    11.0,
+                    FontFamily::Proportional,
+                    tc,
+                    r.width() - 10.0,
+                ) {
+                    let pos = Pos2::new(r.min.x + 5.0, r.center().y - g.size().y / 2.0);
+                    push_label(labels, pos, &g);
+                    p.galley(pos, g, tc);
+                }
+            }
+            None => {
+                let Some((bytes, count)) = c.tiny else {
+                    continue;
+                };
+                let tc = pal.text_weak;
+                let title = format!("{} small", human_count(count as u64));
+                let sub = human_size(bytes);
+                if r.height() >= 34.0 && r.width() >= 70.0 {
+                    if let Some(g) = fit(ctx, &title, 11.5, semibold(), tc, r.width() - 12.0) {
+                        push_label(labels, r.min + Vec2::new(6.0, 5.0), &g);
+                        p.galley(r.min + Vec2::new(6.0, 5.0), g, tc);
+                    }
+                    if let Some(g) = fit(
+                        ctx,
+                        &sub,
+                        11.0,
+                        FontFamily::Proportional,
+                        tc,
+                        r.width() - 12.0,
+                    ) {
+                        push_label(labels, r.min + Vec2::new(6.0, 21.0), &g);
+                        p.galley(r.min + Vec2::new(6.0, 21.0), g, tc);
+                    }
+                } else if let Some(g) = fit(
+                    ctx,
+                    &sub,
+                    11.0,
+                    FontFamily::Proportional,
+                    tc,
+                    r.width() - 10.0,
+                ) {
+                    let pos = Pos2::new(r.min.x + 5.0, r.center().y - g.size().y / 2.0);
+                    push_label(labels, pos, &g);
+                    p.galley(pos, g, tc);
+                }
+            }
+        }
+    }
+}
+
+/// A folder drawn as a single tile takes a muted tint of its kind.
+fn folder_fill(pal: &Palette, kind: Kind) -> Color32 {
+    let k = pal.kind_color(kind);
+    let mix = |a: u8, b: u8| (a as u16 * 55 / 100 + b as u16 * 45 / 100) as u8;
+    Color32::from_rgb(
+        mix(pal.folder.r(), k.r()),
+        mix(pal.folder.g(), k.g()),
+        mix(pal.folder.b(), k.b()),
+    )
+}
+
+/// Subtle top-light / bottom-shade gradient that gives tiles some depth.
+fn sheen(p: &egui::Painter, r: Rect) {
+    let mut mesh = egui::Mesh::default();
+    let top = Color32::from_white_alpha(26);
+    let bottom = Color32::from_black_alpha(30);
+    // vertices [LT, RT, LB, RB], same winding as Mesh::add_rect_with_uv
+    let i = mesh.vertices.len() as u32;
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i + 2, i + 1, i + 3);
+    for (pos, color) in [
+        (r.left_top(), top),
+        (r.right_top(), top),
+        (r.left_bottom(), bottom),
+        (r.right_bottom(), bottom),
+    ] {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos,
+            uv: egui::epaint::WHITE_UV,
+            color,
+        });
+    }
+    p.add(Shape::mesh(mesh));
+}
+
+fn hatch(p: &egui::Painter, r: Rect, color: Color32) {
+    let step = 9.0;
+    // x where a 45° line crosses the bottom edge; clipped to the cell
+    let mut x = r.left() - r.height();
+    while x < r.right() {
+        let x1 = x.max(r.left());
+        let x2 = (x + r.height()).min(r.right());
+        if x2 > x1 {
+            let y = |xx: f32| r.bottom() - (xx - x);
+            p.line_segment(
+                [Pos2::new(x1, y(x1)), Pos2::new(x2, y(x2))],
+                Stroke::new(1.0_f32, color),
+            );
+        }
+        x += step;
+    }
+}
+
+fn dots(p: &egui::Painter, r: Rect, color: Color32) {
+    let area = r.width() * r.height();
+    let step = if area > 90_000.0 { 12.0 } else { 7.0 };
+    let mut y = r.top() + 4.0;
+    while y < r.bottom() - 2.0 {
+        let mut x = r.left() + 4.0;
+        while x < r.right() - 2.0 {
+            p.circle_filled(Pos2::new(x, y), 1.1, color);
+            x += step;
+        }
+        y += step;
+    }
+}
+
+fn push_label(labels: &mut Vec<Rect>, pos: Pos2, g: &Arc<egui::Galley>) {
+    labels.push(Rect::from_min_size(pos, g.size()));
+}
+
+fn header_label(
+    ctx: &egui::Context,
+    p: &egui::Painter,
+    r: Rect,
+    node: &Node,
+    pal: &Palette,
+    labels: &mut Vec<Rect>,
+) {
+    let hh = header_h(r);
+    if hh <= 0.0 {
+        return;
+    }
+    let band = Rect::from_min_size(r.min + Vec2::new(5.0, 0.0), Vec2::new(r.width() - 10.0, hh));
+    let cy = band.center().y;
+    let size_text = human_size(node.size);
+    let size_g = lay(
+        ctx,
+        &size_text,
+        11.0,
+        FontFamily::Proportional,
+        pal.text_weak,
+    );
+    let show_size = band.width() >= size_g.size().x + 150.0;
+    let name_w = band.width()
+        - if show_size {
+            size_g.size().x + 18.0
+        } else {
+            0.0
+        };
+    if let Some(g) = fit(ctx, &node.name, 11.5, semibold(), pal.text, name_w) {
+        let pos = Pos2::new(band.left(), cy - g.size().y / 2.0);
+        push_label(labels, pos, &g);
+        p.galley(pos, g, pal.text);
+    }
+    if show_size {
+        let pos = Pos2::new(band.right() - size_g.size().x, cy - size_g.size().y / 2.0);
+        push_label(labels, pos, &size_g);
+        p.galley(pos, size_g, pal.text_weak);
+    }
+}
+
+fn leaf_label(
+    ctx: &egui::Context,
+    p: &egui::Painter,
+    r: Rect,
+    node: &Node,
+    frac: f64,
+    pal: &Palette,
+    labels: &mut Vec<Rect>,
+) {
+    let is_dir = node.is_dir;
+    // text color follows the kind color; folders use the muted folder tint
+    let tc = if is_dir {
+        pal.text
+    } else {
+        Palette::text_on(pal.kind_color(kind_of(node)))
+    };
+    let pad = 6.0;
+    let w = r.width() - pad * 2.0;
+    if r.height() >= 38.0 && r.width() >= 96.0 {
+        let big = r.width() * r.height() >= 24_000.0;
+        if let Some(g) = fit(
+            ctx,
+            &node.name,
+            if big { 13.0 } else { 12.0 },
+            semibold(),
+            tc,
+            w,
+        ) {
+            push_label(labels, r.min + Vec2::new(pad, 5.0), &g);
+            shadowed(p, r.min + Vec2::new(pad, 5.0), g, tc);
+        }
+        let sub = if is_dir {
+            format!(
+                "{} · {}",
+                human_size(node.size),
+                human_count(node.files + node.dirs)
+            )
+        } else {
+            format!("{} · {:.1}%", human_size(node.size), frac * 100.0)
+        };
+        if let Some(g) = fit(ctx, &sub, 11.0, FontFamily::Proportional, tc, w) {
+            push_label(labels, r.min + Vec2::new(pad, 22.0), &g);
+            shadowed(p, r.min + Vec2::new(pad, 22.0), g, tc);
+        }
+    } else if r.height() >= 16.0 && r.width() >= 44.0 {
+        // one line: the name if it fits, otherwise the size
+        let pos = Pos2::new(r.min.x + pad, r.center().y);
+        match fit(ctx, &node.name, 11.0, semibold(), tc, w) {
+            Some(g) => {
+                push_label(labels, pos - Vec2::new(0.0, g.size().y / 2.0), &g);
+                shadowed(p, pos - Vec2::new(0.0, g.size().y / 2.0), g, tc);
+            }
+            None => {
+                if let Some(g) = fit(
+                    ctx,
+                    &human_size(node.size),
+                    11.0,
+                    FontFamily::Proportional,
+                    tc,
+                    w,
+                ) {
+                    push_label(labels, pos - Vec2::new(0.0, g.size().y / 2.0), &g);
+                    shadowed(p, pos - Vec2::new(0.0, g.size().y / 2.0), g, tc);
+                }
+            }
+        }
+    }
+}
+
+fn kind_of(node: &Node) -> Kind {
+    if node.is_dir {
+        crate::kind::package_kind(&node.name).unwrap_or(Kind::Other)
+    } else {
+        crate::kind::kind_of(&node.name)
+    }
+}
+
+/// Hover ring, focus ring.
+fn rings(ctx: &egui::Context, p: &egui::Painter, app: &App, pal: &Palette) {
+    let focus = app.focus_node;
+    if let Some(h) = app.hovered {
+        if let Some(r) = app.cells.get(h).map(|c| c.rect) {
+            if app.cells[h].node.is_some() {
+                p.rect_filled(
+                    r.shrink2(Vec2::new(GAP, GAP)),
+                    1.0,
+                    Color32::from_white_alpha(if pal.dark { 20 } else { 60 }),
+                );
+                p.rect_stroke(
+                    r.shrink2(Vec2::new(1.25, 1.25)),
+                    2.0,
+                    Stroke::new(2.5_f32, pal.hover_ring),
+                );
+            }
+        }
+    }
+    if let Some(f) = focus {
+        if let Some(c) = app.cells.iter().rev().find(|c| c.node == Some(f)) {
+            let age = app.focus_at.elapsed().as_secs_f64();
+            let alpha = if age < 2.4 {
+                0.55 + 0.45 * (age * std::f32::consts::TAU as f64 * 1.5).sin()
+            } else {
+                1.0
+            };
+            let ring = pal.focus_ring.linear_multiply(alpha as f32);
+            p.rect_stroke(
+                c.rect,
+                1.0,
+                Stroke::new(
+                    4.5_f32,
+                    Color32::from_black_alpha(if pal.dark { 110 } else { 50 }),
+                ),
+            );
+            p.rect_stroke(
+                c.rect.shrink2(Vec2::new(1.5, 1.5)),
+                1.0,
+                Stroke::new(3.0_f32, ring),
+            );
+        }
+    }
+    let _ = ctx;
+}
+
+// ---------------------------------------------------------------------------
+// Tooltips, placeholders, welcome
+
+fn tooltip(app: &App, node: u32, frac: f64, roster: &[(String, u64)]) -> Tip {
+    let n = &app.arena.nodes[node as usize];
+    let path = app.node_path(node);
+    let mut t = Tip::new().title(shorten(&n.name, 56));
+    t = t.row(format!(
+        "{} · {:.1}% of this view",
+        human_size(n.size),
+        if n.is_root { 100.0 } else { frac * 100.0 }
+    ));
+    if n.is_dir {
+        t = t.row(format!(
+            "{} files, {} folders",
+            human_count(n.files),
+            human_count(n.dirs)
+        ));
+    } else {
+        t = t.row(kind_of(n).label().to_owned());
+    }
+    t = t.mono(shorten(&path, 84));
+    if !roster.is_empty() {
+        t = t.dim("Largest inside:");
+        for (name, size) in roster.iter().take(8) {
+            t = t.row(format!("{:>9}  {}", human_size(*size), shorten(name, 40)));
+        }
+        t = t.dim("Zoom in, or lower “Group small items”, to see them");
+    }
+    t
+}
+
+fn placeholder(ctx: &egui::Context, p: &egui::Painter, canvas: Rect, app: &App, pal: &Palette) {
+    let text = match app.current {
+        Some(c) if app.arena.nodes[c as usize].first_child.is_none() => "This folder is empty.",
+        Some(_) if !app.show_files => {
+            "Only folders are shown — enable “Show files” to see their contents."
+        }
+        Some(_) => "Nothing to draw here.",
+        None => "Add a folder to see it here.",
+    };
+    let g = lay(ctx, text, 14.0, FontFamily::Proportional, pal.text_faint);
+    p.galley(canvas.center() - g.size() / 2.0, g, pal.text_faint);
+}
+
+fn welcome(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    canvas: Rect,
+    pal: &Palette,
+    drag: bool,
+) -> Option<Start> {
+    let ctx = p.ctx().clone();
+    let mut start = None;
+    let cx = canvas.center().x;
+    // the mark
+    let logo_size = 88.0;
+    gfx::draw_logo(
+        p,
+        Rect::from_center_size(
+            Pos2::new(cx, canvas.min.y + canvas.height() * 0.30),
+            Vec2::splat(logo_size),
+        ),
+        20.0,
+        pal,
+    );
+    let title = lay(
+        &ctx,
+        "See what's eating your disk.",
+        21.0,
+        semibold(),
+        pal.text,
+    );
+    p.galley(
+        Pos2::new(
+            cx - title.size().x / 2.0,
+            canvas.min.y + canvas.height() * 0.30 + logo_size / 2.0 + 18.0,
+        ),
+        title.clone(),
+        pal.text,
+    );
+    let sub = lay(
+        &ctx,
+        "Every file becomes a rectangle, sized by the space it really occupies on disk.",
+        13.0,
+        FontFamily::Proportional,
+        pal.text_weak,
+    );
+    p.galley(
+        Pos2::new(
+            cx - sub.size().x / 2.0,
+            canvas.min.y + canvas.height() * 0.30 + logo_size / 2.0 + 46.0,
+        ),
+        sub,
+        pal.text_weak,
+    );
+    // the three ways to start
+    let row_y = canvas.min.y + canvas.height() * 0.30 + logo_size / 2.0 + 78.0;
+    let row = Rect::from_min_size(Pos2::new(cx - 260.0, row_y), Vec2::new(520.0, 34.0));
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(row), |ui| {
+        ui.horizontal_centered(|ui| {
+            ui.add_space(2.0);
+            if gfx::primary_button(ui, "Scan home folder").clicked() {
+                start = Some(Start::Home);
+            }
+            if ui
+                .add(
+                    egui::Button::new(egui::RichText::new("Scan entire disk").color(pal.text))
+                        .fill(pal.card),
+                )
+                .clicked()
+            {
+                start = Some(Start::Disk);
+            }
+            if ui
+                .add(
+                    egui::Button::new(egui::RichText::new("Choose folder…").color(pal.text))
+                        .fill(pal.card),
+                )
+                .clicked()
+            {
+                start = Some(Start::Browse);
+            }
+        });
+    });
+    let hint = lay(
+        &ctx,
+        "…or drop a folder anywhere in this window",
+        12.0,
+        FontFamily::Proportional,
+        pal.text_faint,
+    );
+    p.galley(
+        Pos2::new(cx - hint.size().x / 2.0, row_y + 46.0),
+        hint,
+        pal.text_faint,
+    );
+    if drag {
+        let r = canvas.shrink(10.0);
+        p.rect_filled(canvas, 0.0, Color32::from_black_alpha(40));
+        p.rect_stroke(r, 12.0, Stroke::new(2.0_f32, pal.link));
+        let g = lay(&ctx, "Drop to scan", 15.0, semibold(), pal.link);
+        p.galley(r.center() - g.size() / 2.0, g, pal.link);
+    }
+    start
+}
