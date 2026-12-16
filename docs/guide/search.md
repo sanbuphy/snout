@@ -1,0 +1,19 @@
+# Search
+
+![Searching for vmdk: the matches listed largest first, outlined on the map, Enter jumping to the top one](../gif/search.gif)
+
+Press `⌘F` and type. Snout looks for the text in the name of every file and
+folder that was scanned, wherever in the name it occurs and whatever the case:
+`vmdk` finds `Virtual Disk-03.vmdk`.
+
+The results drop down under the field, largest first, each with its size and
+its path. Every match that is on the map gets an amber outline, so you see at
+a glance whether the hits sit in one folder or are all over the disk.
+
+- **`Enter`** goes to the largest match, and clears the search.
+- **A click on a result** goes to it.
+- **`✕`** in the field clears the search, and the outlines with it.
+
+Search looks at names, not at paths and not at what is in a file. A path of
+yours is in the results all the same — think twice before you screenshot a
+search.

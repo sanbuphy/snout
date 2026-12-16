@@ -1,0 +1,99 @@
+# 开发环境
+
+## 需要什么
+
+macOS，带 Xcode 或命令行工具；稳定的 Rust 工具链（[rustup](https://rustup.rs)）。
+脚本要 Python 3。出图要 Pillow。文档站要 Node——仓库里只有它要 Node。
+
+snout 是一个 macOS 应用：在别的系统上还编译不了。
+[Windows 与 Linux](./windows-and-linux) 说了为什么，以及移植需要什么。
+
+## 跑起来
+
+```sh
+git clone https://github.com/sanbuphy/snout
+cd snout
+cargo run --release --                      # 应用
+cargo run --release -- ~/Downloads          # ……已经在扫描一个目录
+cargo run --release -- --demo               # ……在演示盘上，内存里现编的那块
+```
+
+第一次编译要几分钟，之后只要几秒。
+
+## 项目结构
+
+```text
+src/
+  main.rs       命令行：图形界面、无界面报告、性能测量
+  scan.rs       扫描器：线程池、乱序到达的批次、目录树
+  bulk/         vendored 的 getattrlistbulk 绑定（见 THIRD_PARTY_NOTICES.md）
+  treemap.rs    squarified 树图
+  platform.rs   系统知道的东西：强调色、外观、SF Symbols、窗口的工具栏条
+  fonts.rs      系统字体，按界面要的字重实例化
+  app/
+    canvas.rs   地图：绘制、悬停、缩放动画
+    layout.rs   一帧的格子，过小项的合并
+    toolbar.rs  工具栏、路径、搜索、显示选项
+    sidebar.rs  扫描控件、位置、最大的文件、类型图例
+    dialogs.rs  右键菜单、确认对话框、内容列表
+    selftest.rs 为 --selftest 驱动界面（真实输入，离屏）
+    showcase.rs 在窗口里演一项功能，给 README 出图（--showcase）
+    bench.rs    量一帧的代价（--bench）
+  demo.rs       演示盘：一台 Mac 该有的文件和目录，内存里现编（--demo）
+  kind.rs       文件类型表
+  theme.rs      颜色、字体、文字样式
+  gfx.rs        图标、按钮、文字排版
+scripts/
+  demo_tree.py       用真实文件搭一棵演示盘目录树，给测试和性能测量用
+  selftest.py        跑图形界面的自测，并留下截图
+  ci-selftest.sh     离屏自测，CI 和发布跑的就是它
+  make-app.sh        构建并打包成 snout.app
+  make-zip.sh        折叠成发布归档，并检查解出来的是什么
+  make-pictures.py   README 的动图和截图，在演示盘上
+  release-gate.sh    标签、Cargo.toml 和更新日志必须是同一个版本
+  release-notes.py   从更新日志生成发布说明
+  accuracy.sh        扫描的字节总数等于 du -l 的，两种扫描器都是
+docs/
+  .vitepress/        文档站的配置和主题
+  zh-CN/             同样的页面，中文
+  gif/、screenshots/ 图片，全部在演示盘上制作
+```
+
+## 项目的规矩
+
+- **隐私就是产品本身。** 没有日志、历史、设置文件、网络、遥测。连「匿名化的」
+  也没有。如果一个功能似乎需要其中一样，它就得先问，并且默认关闭。
+- **绝不弄丢数据。** 删除走废纸篓——系统自己的 API，从不靠操纵 Finder——
+  并且先确认。打开文件也会先问。
+- **路径是个人数据。** 线程名、测试里打印的窗口标题、pull request
+  里的截图：查两遍，确认它们没有带上你的真实路径、用户名或文件名。
+- **大小必须和 `du -l` 一致。** 如果一个改动改变了扫描的字节总数，
+  那它要么是错的，要么是在修 bug——用一次和 `du -l` 的前后对比证明是哪一种。
+  `scripts/accuracy.sh BINARY TREE…` 做的就是这个对比，发布工作流在每次
+  构建、发布之前都会跑它。
+- **一帧是一份预算。** 120 Hz 屏幕上，界面线程每帧大约有 8 ms，
+  慢一些的 Mac 上更少。改动了界面或扫描器，就在前后各跑一次
+  `snout --bench DemoDisk`：带 `--headless` 是在离屏量，可以同口径对比；
+  不带它，它会开一个窗口，报告一帧在屏幕上真正花多少。
+  如果扫描期间的平均帧时间的变化超出了两次运行之间的波动，推之前先弄清楚为什么。
+- **先问 macOS。** 凡是系统有约定的地方——字重、控件的高度、一个符号、
+  一个颜色——就用系统的（`theme.rs` 和 `platform.rs`）；只有 macOS
+  没有对应物的地方，才自己画。
+- 界面保持安静：更少的颜色、更少的控件、读得懂的标签。
+
+## 提交 pull request
+
+```sh
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test --release
+python3 scripts/selftest.py
+```
+
+四个都必须通过；CI 在每个 pull request 上都会跑。
+[pull request 模板](https://github.com/sanbuphy/snout/blob/main/.github/pull_request_template.md)
+是它的简表。修 bug 的改动，要在自测里加一条本来能抓到这个 bug 的检查；
+动了界面或扫描器的改动，要附上 `snout --bench` 在改动前后的输出。
+[测试与检查](./testing) 说了怎么做。
+
+一条提交的第一行说明这个改动做了什么，用一个平常的句子——`git log` 里看得出样子。

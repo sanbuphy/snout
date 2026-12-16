@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/icon.png" width="128" height="128" alt="">
+<img src="docs/public/icon.png" width="128" height="128" alt="">
 
 # snout
 
@@ -15,6 +15,7 @@ One executable, about 10 MB · up to half a million files and folders a second �
 [![License: MIT](https://img.shields.io/badge/license-MIT-22a41a.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS-111111.svg)](#install)
 [![Release](https://img.shields.io/github/v/release/sanbuphy/snout?label=download)](https://github.com/sanbuphy/snout/releases)
+[![Documentation](https://img.shields.io/badge/documentation-online-0071e3.svg)](https://sanbuphy.github.io/snout/)
 
 [English](README.md) · [中文说明](README.zh-CN.md)
 
@@ -290,6 +291,19 @@ leaves it. *Move to Trash* takes the file out of the map and moves nothing on
 your Mac; *Open* and *Reveal in Finder* are greyed out. The window shows that
 disk and nothing else — drop a folder on it and it says so.
 
+## Documentation
+
+Everything about snout is written down at
+[**sanbuphy.github.io/snout**](https://sanbuphy.github.io/snout/), in English
+and in Chinese:
+
+- **Guide** — every feature, with the animations: the map, zooming, search,
+  the contents browser, file types, freeing space, the demo disk
+- **Reference** — the command line, every shortcut, how sizes are counted,
+  how fast it is, what it touches for privacy, questions and answers
+- **Contributing** — the rules of the project, the tests, *Making snout
+  faster*, and what a port to **Windows or Linux** takes
+
 ## Develop
 
 ```sh
@@ -299,6 +313,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 ./target/release/snout --bench DemoDisk   # what a frame costs; --headless to measure off screen
 python3 scripts/make-pictures.py    # this page's animations and stills, on the demo disk (Pillow)
+cd docs && npm install && npm run docs:dev    # the documentation site, at http://localhost:5173/snout/
 ```
 
 `scripts/selftest.py` builds a small demo disk in your temp folder and runs
@@ -314,9 +329,6 @@ button does, and the run fails if the program is still going five seconds
 later: closing the window is what makes snout leave nothing behind. Every pass moves one
 file of the demo disk to your Trash and puts it back right after, so nothing
 is left behind. The off-screen pass alone: `snout --selftest --headless
-DemoDisk`.
-
-`snout --selftest --headless
 DemoDisk`.
 
 `scripts/make-pictures.py` makes the animations and the stills of this page,
@@ -378,14 +390,19 @@ scripts/
   release-gate.sh    the tag, Cargo.toml and the changelog have to say one version
   release-notes.py   a release's notes, from the changelog
   accuracy.sh        the byte total of a scan is du -l's, with either walker
+docs/
+  .vitepress/        the documentation site, docs/: its menus, its look
+  zh-CN/             the same pages in Chinese
+  gif/ screenshots/  the animations and the stills, all made on the demo disk
 ```
 
 ## Contributing
 
 Bug reports and pull requests are welcome — read
-[CONTRIBUTING.md](CONTRIBUTING.md). When you attach a screenshot, check that
-it shows none of your own paths. Please follow the
-[code of conduct](CODE_OF_CONDUCT.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) and the
+[contributing guides](https://sanbuphy.github.io/snout/contributing/). When you
+attach a screenshot, check that it shows none of your own paths. Please follow
+the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 

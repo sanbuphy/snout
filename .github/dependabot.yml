@@ -1,6 +1,7 @@
-# What snout is built from — crates, and the actions its workflows run — is
-# checked once a week. Everything there is to update goes into one pull
-# request for each, which CI then tests like any other change.
+# What snout is built from — crates, the actions its workflows run, and what
+# its documentation site is built from — is checked once a week. Everything
+# there is to update goes into one pull request for each, which CI then tests
+# like any other change.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -17,4 +18,12 @@ updates:
       interval: weekly
     groups:
       actions:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /docs
+    schedule:
+      interval: weekly
+    groups:
+      docs:
         patterns: ["*"]

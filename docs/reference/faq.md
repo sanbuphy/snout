@@ -1,0 +1,78 @@
+# Questions and answers
+
+## macOS says it cannot open snout, or cannot verify its developer
+
+The app is not notarized, and macOS holds such an app back once. Right-click
+`snout.app` and choose **Open**; from then on it opens like any other app. Or
+run `xattr -cr /Applications/snout.app`.
+
+The project does not sign or notarize its builds. What there is instead:
+every release is built by the repository's own workflow from its tag, and
+comes with `SHA256SUMS` and a signed note of which commit made it.
+[Getting started](../guide/getting-started) says how to check a download.
+
+## A folder is unreadable, or the total is less than the disk holds
+
+macOS keeps a few folders to itself — `~/Library/Mail`, Time Machine backups,
+other users' homes. Let snout have **Full Disk Access** in *System Settings →
+Privacy & Security*, then rescan with `⌘R`. Running the binary from a terminal?
+It is the terminal that needs it. [Scanning](../guide/scanning) says more.
+
+## The map adds up to more than the disk's used space
+
+On APFS, a copy made by the system — *Duplicate* in the Finder, or a build
+tool's copy — can share its blocks with the original and still report its full
+size. Two clones of a 1 GB file show as 2 GB; deleting one frees nothing. A
+file linked from several places counts at each of them too.
+[How sizes are counted](./sizes) says which is which.
+
+## Why is a number different from what the Finder shows?
+
+The Finder's *Get Info* gives a folder's logical size. snout gives the blocks a
+file occupies on disk — what `du` gives, and what a disk actually fills with.
+For a sparse disk image or a compressed file the two can be far apart.
+
+## Does snout read my files?
+
+Only their names, types and sizes. Never what is in them. Besides the folders
+you scan, it opens the system's own font files, to set its interface in the
+system font. [Privacy](./privacy) lists all of it.
+
+## Where are the settings?
+
+There are none, on purpose: a settings file would be something left behind.
+The view options apply at once and are never saved, and the look of the window
+— the font, the symbols, the accent colour — comes from macOS.
+
+## Does it work on an Intel Mac?
+
+There is an Intel build. It is built and tested on an Intel macOS runner by the
+release workflow, but it has not been confirmed on an Intel Mac itself yet —
+reports are welcome.
+
+## What about Windows and Linux?
+
+Not today: snout is a macOS application, and it does not build anywhere else.
+Much of it is written to be portable, and a port is the contribution the
+project would most like to have.
+[Windows and Linux](../contributing/windows-and-linux) says what it takes.
+
+## Can it look at an external disk, or one on the network?
+
+Any folder macOS lets it read: a USB disk, a mounted disk image. A disk on the
+network is as quick as the server that answers, which is to say not very.
+
+## Is it really free?
+
+MIT. No account, no nag screen, no paid tier.
+
+## How do I report a bug without showing my files?
+
+Reproduce it on the demo disk (`snout --demo`) when you can. Check a screenshot
+before you attach it. And `SNOUT_DEBUG=1` prints the paths you scan, so read
+its output before you post it.
+
+## Can I get a file back from the Trash?
+
+Yes, as with anything else in the Trash. The space is freed once the Trash is
+emptied — which is also when there is no going back.

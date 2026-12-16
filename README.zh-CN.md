@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/icon.png" width="128" height="128" alt="">
+<img src="docs/public/icon.png" width="128" height="128" alt="">
 
 # snout
 
@@ -13,6 +13,7 @@ macOS 上的树图（treemap）磁盘空间分析器——轻量、快速、高�
 [![CI](https://github.com/sanbuphy/snout/actions/workflows/ci.yml/badge.svg)](https://github.com/sanbuphy/snout/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22a41a.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/sanbuphy/snout?label=download)](https://github.com/sanbuphy/snout/releases)
+[![Documentation](https://img.shields.io/badge/documentation-online-0071e3.svg)](https://sanbuphy.github.io/snout/zh-CN/)
 
 [English](README.md) · [中文说明](README.zh-CN.md)
 
@@ -242,6 +243,15 @@ Scanning DemoDisk ...
 你的 Mac 上什么都没动；「打开」和「在 Finder 中显示」是灰的。这个窗口只显示这块盘——
 把文件夹拖上去，它会告诉你这一点。
 
+## 文档
+
+关于 snout 的一切都写在 [**sanbuphy.github.io/snout**](https://sanbuphy.github.io/snout/zh-CN/)，
+有英文，也有中文：
+
+- **使用指南**——每一项功能，配上动图：地图、缩放、搜索、内容列表、文件类型、腾出空间、演示盘
+- **参考**——命令行、全部快捷键、大小是怎么算的、有多快、为了隐私它做了什么、常见问题
+- **参与贡献**——项目的规矩、测试、*让 snout 更快*，以及移植到 **Windows 或 Linux** 需要做什么
+
 ## 参与开发
 
 ```sh
@@ -251,6 +261,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 ./target/release/snout --bench DemoDisk   # 量一帧的代价；加 --headless 在离屏量
 python3 scripts/make-pictures.py    # 录这个页面里的动图和截图，在演示盘上（需要 Pillow）
+cd docs && npm install && npm run docs:dev    # 文档站，在 http://localhost:5173/snout/
 ```
 
 `scripts/selftest.py` 会在临时目录里建一块小的演示盘，让应用以深色和浅色模式各跑两遍：
@@ -261,8 +272,6 @@ python3 scripts/make-pictures.py    # 录这个页面里的动图和截图，在
 开窗口的那一趟最后会像点红色按钮那样关掉窗口，五秒后程序若还在运行就判失败——
 「关掉窗口就什么都不剩」靠的就是这个。每一趟都会把演示盘里的一个文件
 移进废纸篓，验证完立刻原样放回，不留任何东西。只跑不开窗口的那一遍：
-`snout --selftest --headless DemoDisk`。
-
 `snout --selftest --headless DemoDisk`。
 
 `scripts/make-pictures.py` 生成这个页面里的动图和截图，全部在演示盘上。

@@ -1,0 +1,95 @@
+# Tests and checks
+
+Four commands stand between a change and a pull request, and CI runs them on
+every one:
+
+| Command | What it checks |
+|---|---|
+| `cargo fmt --all --check` | the format |
+| `cargo clippy --all-targets -- -D warnings` | the lints |
+| `cargo test --release` | the unit tests |
+| `python3 scripts/selftest.py` | the real interface, through its paces |
+
+## Unit tests
+
+`cargo test --release` runs the 54 tests that live next to the code they
+test, in the same file, under `#[cfg(test)]`: the treemap, the scanner's tree
+and its batching, the layout, the file types, the demo disk. Most of them need
+no disk at all — the tree is built in memory — and all but six (the
+`getattrlistbulk` parser's, which is macOS only) run on any system. One reads
+the system font, and skips itself where there is none to read.
+
+A new rule in the code deserves a test beside it that would fail without the
+rule.
+
+## The self-test
+
+`scripts/selftest.py` builds a small demo tree in your temp folder and runs the
+app in dark and light mode, each twice:
+
+- **Off screen**, where the interface is driven by real clicks, right-clicks,
+  double-clicks and keystrokes through the GUI library's own input pipeline —
+  no window, no screen-recording permission. This is the pass CI runs on every
+  change, and the one a release goes through before it is published.
+- **In a window**, for a screenshot of every step in `target/selftest/`.
+
+Both go through scanning, zooming, searching, the context menu, both
+confirmation dialogs, a real move-to-Trash, the contents browser, a rescan and
+the removal of a location. In a window it ends by closing the window as its red
+button does, and the run fails if the program is still going five seconds
+later: closing the window is what makes snout leave nothing behind.
+
+One thing to know: every pass moves **one file of the throwaway tree** to your
+Trash — that is the feature it is testing — and puts it back right after, by
+the file's identity. It does so only when the folder it scans lives under the
+system temp folder.
+
+The off-screen pass alone:
+
+```sh
+./target/release/snout --selftest --headless DemoDisk
+```
+
+### Adding a check
+
+The self-test is a numbered run of steps in `src/app/selftest.rs` (`drive()`).
+Each step puts the interface somewhere, then calls:
+
+```rust
+self.check("what should be so", ok, "what it saw instead");
+```
+
+which prints one `[selftest] CHECK …` line — and fails the run when `ok` is
+false. To show that a bug is fixed: add the step that would have caught it,
+and see it fail before the fix and pass after.
+
+## The byte totals
+
+```sh
+./scripts/accuracy.sh ./target/release/snout DemoDisk ~/Downloads
+```
+
+`du -l` before and after each scan, with both scanners, and a verdict per tree.
+Run it after any change to the scanner (`src/scan.rs`, `src/bulk/`). CI on a
+pull request does not; the Release workflow runs it on each build before
+anything is published. [How sizes are counted](../reference/sizes) says what
+it is for.
+
+## The frame budget
+
+```sh
+./target/release/snout --bench --headless DemoDisk
+```
+
+[Making snout faster](./performance) says how to read it — and when to run it.
+
+## A tree to test on
+
+```sh
+python3 scripts/demo_tree.py DemoDisk --scale 0.1
+```
+
+a tree of real files made of APFS clones, which takes next to no disk space;
+it needs an APFS disk to run on. It is not the in-memory demo disk: that one
+is for the interface and for the pictures, and has no files at all.
+[The demo disk and the pictures](./pictures) says which is for what.

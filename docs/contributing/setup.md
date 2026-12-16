@@ -1,0 +1,108 @@
+# Development setup
+
+## What you need
+
+macOS with Xcode or the Command Line Tools, and a stable Rust toolchain
+([rustup](https://rustup.rs)). Python 3 for the scripts. Pillow for the
+pictures. Node for the documentation site, and for nothing else.
+
+snout is a macOS application: it does not build anywhere else.
+[Windows and Linux](./windows-and-linux) says why, and what a port takes.
+
+## Up and running
+
+```sh
+git clone https://github.com/sanbuphy/snout
+cd snout
+cargo run --release --                      # the app
+cargo run --release -- ~/Downloads          # …already scanning a folder
+cargo run --release -- --demo               # …on the demo disk, made up in memory
+```
+
+The first build takes a few minutes. The ones after take seconds.
+
+## Project layout
+
+```text
+src/
+  main.rs       command line: GUI, headless report, bench
+  scan.rs       the scanner: worker pool, out-of-order batches, the tree
+  bulk/         vendored getattrlistbulk bindings (see THIRD_PARTY_NOTICES.md)
+  treemap.rs    squarified treemap
+  platform.rs   what the system knows: accent colour, appearance, SF Symbols, the window's toolbar strip
+  fonts.rs      the system font, instanced at the weights the interface uses
+  app/
+    canvas.rs   the map: drawing, hover, zoom animation
+    layout.rs   cells for one frame, tiny-item merging
+    toolbar.rs  toolbar, breadcrumb, search, view options
+    sidebar.rs  scan controls, locations, largest files, type legend
+    dialogs.rs  context menu, confirmation dialogs, contents browser
+    selftest.rs drives the interface for --selftest (real input, off screen)
+    showcase.rs plays a feature in a window, for the README's pictures (--showcase)
+    bench.rs    measures what a frame costs (--bench)
+  demo.rs       the demo disk: a Mac's worth of files and folders made up in memory (--demo)
+  kind.rs       file-type table
+  theme.rs      colours, fonts, text styles
+  gfx.rs        icons, buttons, text fitting
+scripts/
+  demo_tree.py       build a demo disk out of real files, for the tests and the bench
+  selftest.py        run the GUI self-test and keep the screenshots
+  ci-selftest.sh     the self-test off screen, as CI and a release run it
+  make-app.sh        build and wrap snout.app
+  make-zip.sh        fold it into the release archive, and check what unzip gets out of it
+  make-pictures.py   the README's animations and stills, on the demo disk
+  release-gate.sh    the tag, Cargo.toml and the changelog have to say one version
+  release-notes.py   a release's notes, from the changelog
+  accuracy.sh        the byte total of a scan is du -l's, with either walker
+docs/
+  .vitepress/        the documentation site's configuration and theme
+  zh-CN/             the same pages in Chinese
+  gif/, screenshots/ the pictures, all made on the demo disk
+```
+
+## Rules of the project
+
+- **Privacy is the product.** No logs, no history, no settings files, no
+  network, no telemetry. Not even "anonymised". If a feature seems to need
+  one of these, it needs to ask first and default to off.
+- **Never lose data.** Deleting goes through the Trash — the system's own
+  API, never by scripting the Finder — and asks first. Opening a file asks
+  first.
+- **A path is personal data.** Thread names, window titles you print in
+  tests, screenshots in pull requests: check twice that none of them carries
+  a real path, user name or file name of yours.
+- **Sizes must match `du -l`.** If a change alters the byte total of a scan,
+  it is wrong, or it is a bug fix — prove which with a before/after against
+  `du -l`. `scripts/accuracy.sh BINARY TREE…` makes that comparison, and the
+  Release workflow runs it on each build before publishing.
+- **A frame is a budget.** The interface thread has about 8 ms a frame on a
+  120 Hz display, and less on a slower Mac. Run `snout --bench DemoDisk`
+  before and after a change that touches the interface or the scanner:
+  with `--headless` it measures off screen, which compares like with like;
+  without it, it opens a window and reports what a frame really costs on
+  screen. If the average frame during a scan moves by more than the
+  run-to-run noise, find out why before you push.
+- **Ask macOS first.** For anything the system has a convention for — a
+  font weight, the height of a control, a symbol, a colour — use the
+  system's (`theme.rs` and `platform.rs`); draw your own only where macOS
+  has no equivalent.
+- Keep the UI calm: fewer colours, fewer controls, readable labels.
+
+## A pull request
+
+```sh
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test --release
+python3 scripts/selftest.py
+```
+
+All four must pass; CI runs them on every pull request. The
+[pull request template](https://github.com/sanbuphy/snout/blob/main/.github/pull_request_template.md)
+has the short list. A change that fixes a bug comes with a check in the
+self-test that would have caught it; one that touches the interface or the
+scanner comes with what `snout --bench` said before and after.
+[Tests and checks](./testing) says how.
+
+A commit's first line says what the change does, as a plain sentence —
+`git log` shows the way of it.

@@ -1,0 +1,69 @@
+# Improving these docs
+
+A sentence that is unclear is a bug in these pages, and the fix is a pull
+request. So is a step that is missing, and so is a translation.
+
+## See them as they will be
+
+The site is [VitePress](https://vitepress.dev). Node is needed for it, and for
+nothing else in the repository:
+
+```sh
+cd docs
+npm install
+npm run docs:dev       # http://localhost:5173/snout/
+npm run docs:build     # into docs/.vitepress/dist — and it fails on a dead link
+npm run docs:preview   # serves what was built
+```
+
+`docs:build` checks every internal link, in both languages, and fails on one
+that leads nowhere.
+
+## How they are made
+
+```text
+docs/
+  .vitepress/config.mts    both languages' menus, written once: each page's title in English and in Chinese
+  .vitepress/theme/        the look: VitePress's theme, the colours of the app, the system font
+  index.md                 the home page
+  guide/ reference/ contributing/   the pages, in English
+  zh-CN/                   the same pages, in Chinese, in the same order
+  changelog.md             reads ../CHANGELOG.md when the site is built
+  public/icon.png          the app's icon, for the tab and the corner of the page
+  gif/ screenshots/        the pictures — all made on the demo disk
+```
+
+The site is published at <https://sanbuphy.github.io/snout/> by the Docs
+workflow, from every push to `main`. On a pull request it only builds, to check
+the links.
+
+## Writing
+
+- Short sentences. Say what happens, then why.
+- Show it: an animation or a still from `docs/gif/` or `docs/screenshots/`,
+  made on the demo disk only — [the demo disk and the pictures](./pictures).
+- No path, user name or file name of yours — in text as little as in a
+  picture. `~/Library`, `/Applications` and `DemoDisk` are enough to say
+  anything a page needs to say.
+- A page in one language has its twin in the other. Add both, or say in the
+  pull request that the other is wanted.
+- Say what is, not what is planned. A page describes the program as it is on
+  `main`; a feature that is not there yet belongs in an issue.
+
+## Adding a page
+
+1. Write `docs/SECTION/page.md`, and `docs/zh-CN/SECTION/page.md`.
+2. Add one line to that section's table in `docs/.vitepress/config.mts`:
+
+   ```ts
+   { slug: 'page', en: 'Title', zh: '标题' },
+   ```
+
+   or the page is reachable only through its link.
+3. Link to it from the page that comes before it.
+
+## Another language
+
+Copy `docs/zh-CN/` to `docs/LL/`, give it a `locales` entry in
+`docs/.vitepress/config.mts`, and translate page by page. The pictures are
+shared, and so is the changelog.

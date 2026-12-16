@@ -1,0 +1,13 @@
+---
+title: 更新日志
+sidebar: false
+outline: [2, 2]
+---
+
+<script setup>
+import { data } from '../changelog.data.mjs'
+</script>
+
+更新日志只有英文版本，与发布说明是同一份。
+
+<div class="changelog" v-html="data"></div>

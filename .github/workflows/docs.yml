@@ -1,0 +1,67 @@
+name: Docs
+
+# The documentation site, https://sanbuphy.github.io/snout/, is built from
+# docs/ by VitePress and published to GitHub Pages from every push to main. On
+# a pull request it is only built — which checks every internal link, in both
+# languages — and nothing is published. The site needs Node and nothing of the
+# app's toolchain, so it runs on Linux, where runners are plentiful.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# only the job that publishes gets more, and to Pages alone
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Docs build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # the "last updated" line of a page is the time of the commit that
+          # last changed it, which needs the history
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - run: npm ci
+        working-directory: docs
+      - run: npm run docs:build
+        working-directory: docs
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/.vitepress/dist
+
+  publish:
+    name: Publish the documentation
+    # main only: a pull request has its own ref, and is never published
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

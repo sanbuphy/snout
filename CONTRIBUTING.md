@@ -1,7 +1,13 @@
 # Contributing
 
 Thanks for helping. Here is what you need to know to change snout and get
-the change merged.
+the change merged. The documentation site has the longer guides —
+[Development setup](https://sanbuphy.github.io/snout/contributing/setup),
+[Tests and checks](https://sanbuphy.github.io/snout/contributing/testing),
+[Making snout faster](https://sanbuphy.github.io/snout/contributing/performance),
+[Windows and Linux](https://sanbuphy.github.io/snout/contributing/windows-and-linux),
+[The demo disk and the pictures](https://sanbuphy.github.io/snout/contributing/pictures)
+and [Improving these docs](https://sanbuphy.github.io/snout/contributing/docs).
 
 ## Set-up
 
@@ -14,7 +20,9 @@ cargo run --release -- ~/Downloads   # …already scanning a folder
 
 You need macOS with Xcode or the Command Line Tools, and a stable Rust
 toolchain (`rustup`). snout is a macOS application: it does not build
-anywhere else.
+anywhere else — [Windows and Linux](https://sanbuphy.github.io/snout/contributing/windows-and-linux)
+says what a port takes. The documentation site in `docs/` needs Node and
+nothing else: `cd docs && npm install && npm run docs:dev`.
 
 ## Before you open a pull request
 
@@ -78,7 +86,12 @@ files end up as artifacts of the run.
 - File-type table in `src/kind.rs`: add extensions you meet in the wild,
   with a test.
 - The demo disk in `src/demo.rs`: make it look more like a real Mac.
-- Translations of the README.
+- Translations of the README and of the documentation site (`docs/`, with
+  its Chinese pages in `docs/zh-CN/`).
+- A better number in the README's *How fast*, with a profile to show why:
+  [Making snout faster](https://sanbuphy.github.io/snout/contributing/performance)
+  says how to measure one.
+- A port to Windows or Linux — the contribution most wanted.
 
 Bigger ideas (Quick Look in the list window, a native menu bar, a Linux
 engine) are welcome — open an issue first so we agree on the approach.

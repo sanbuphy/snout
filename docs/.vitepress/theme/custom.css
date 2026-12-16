@@ -1,0 +1,172 @@
+/**
+ * The site's look: VitePress's theme, with the accent colour macOS gives its
+ * own apps, the system font, and a home page built around the pictures.
+ */
+
+:root {
+  --vp-c-brand-1: #0071e3;
+  --vp-c-brand-2: #0a7cf0;
+  --vp-c-brand-3: #0063cc;
+  --vp-c-brand-soft: rgba(0, 113, 227, 0.14);
+
+  --snout-font:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif;
+  --vp-font-family-base: var(--snout-font);
+  --vp-font-family-heading: var(--snout-font);
+  --vp-font-family-mono: ui-monospace, 'SF Mono', 'Menlo', 'Cascadia Code', 'Consolas', monospace;
+}
+
+.dark {
+  --vp-c-brand-1: #409eff;
+  --vp-c-brand-2: #66b3ff;
+  --vp-c-brand-3: #2b8fff;
+  --vp-c-brand-soft: rgba(64, 158, 255, 0.16);
+}
+
+/* the hero has no image of its own — the picture comes below — so its text
+   takes the whole width, in the middle */
+
+@media (min-width: 960px) {
+  .VPHero:not(.has-image) .main {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    text-align: center;
+  }
+
+  .VPHero:not(.has-image) .name,
+  .VPHero:not(.has-image) .text,
+  .VPHero:not(.has-image) .tagline {
+    margin: 0 auto;
+  }
+
+  .VPHero:not(.has-image) .tagline {
+    max-width: 760px;
+  }
+
+  .VPHero:not(.has-image) .actions {
+    justify-content: center;
+  }
+}
+
+/* the home page: a picture as wide as the text, framed like a window */
+
+.VPHome .shot {
+  margin: 8px auto 56px;
+}
+
+.VPHome .shot > p:not(.caption) {
+  margin: 0;
+  padding: 8px;
+  border-radius: 16px;
+  background: var(--vp-c-bg-soft);
+  box-shadow: var(--vp-shadow-3);
+}
+
+.VPHome .shot img {
+  display: block;
+  width: 100%;
+  border-radius: 9px;
+}
+
+.VPHome .caption {
+  margin: 14px 0 0;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--vp-c-text-2);
+}
+
+.VPHome .caption a {
+  color: var(--vp-c-brand-1);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.VPHome .vp-doc h2 {
+  margin: 0 0 32px;
+  border-top: 0;
+  padding-top: 0;
+  text-align: center;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--vp-c-text-1);
+}
+
+/* three of the animations, each large enough to read, each with what it shows */
+
+.VPHome .clips {
+  margin-bottom: 8px;
+}
+
+.VPHome .clips figure {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 36px;
+  align-items: center;
+  margin: 0 0 48px;
+}
+
+.VPHome .clips figure p {
+  margin: 0;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--vp-c-bg-soft);
+  box-shadow: var(--vp-shadow-2);
+}
+
+.VPHome .clips figure:nth-of-type(even) p {
+  order: 2;
+}
+
+.VPHome .clips img {
+  display: block;
+  width: 100%;
+  border-radius: 9px;
+}
+
+.VPHome .clips figcaption {
+  font-size: 17px;
+  line-height: 1.65;
+  color: var(--vp-c-text-2);
+}
+
+.VPHome .clips figcaption a {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--vp-c-text-1);
+  text-decoration: none;
+}
+
+.VPHome .clips figcaption a:hover {
+  color: var(--vp-c-brand-1);
+}
+
+.VPHome kbd {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 4px;
+  background: var(--vp-c-bg);
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+@media (max-width: 768px) {
+  .VPHome .clips figure {
+    grid-template-columns: 1fr;
+    gap: 14px;
+    margin-bottom: 40px;
+  }
+
+  .VPHome .clips figure:nth-of-type(even) p {
+    order: 0;
+  }
+}

@@ -8,6 +8,13 @@ All notable changes to snout are documented here. The format follows
 
 ### Added
 
+- **The documentation site**, at <https://sanbuphy.github.io/snout/>: a guide
+  to every feature, a reference — the command line, every shortcut, how sizes
+  are counted, how fast, privacy, questions and answers — and guides for
+  contributors, among them *Making snout faster* and what a port to Windows
+  or Linux takes. In English and in Chinese. It is built from `docs/` by
+  VitePress, published to GitHub Pages by the Docs workflow from every push to
+  `main`, and its changelog is this file.
 - **The demo disk: `snout --demo`.** A whole Mac's worth of files and folders
   — 368,033 of them, Xcode, caches, a photo library, virtual machines, the
   system's own folders — made up in memory. Nothing is read from disk for it,
