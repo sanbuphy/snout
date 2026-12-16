@@ -18,10 +18,13 @@ macOS 上的树图（treemap）磁盘空间分析器——轻量、快速、高�
 
 </div>
 
-![整块磁盘的树图](docs/screenshots/light-overview.png)
+![整块磁盘边读边铺开](docs/gif/scan.gif)
 
 每个文件都是一个矩形，面积等于它**实际占用的磁盘空间**。谁大谁显眼。点一下就能钻进去，
 通常两次点击就能找到罪魁祸首。
+
+动图就是真实的界面，按它本来的速度播放，盘是 snout 自己的演示盘：368,033 个文件、
+67,688 个目录，全部在内存里现编（`snout --demo`），不在任何人的 Mac 上。
 
 窗口按 macOS 自己的规矩来搭：顶部是统一工具栏，中间放当前路径；左侧是源列表侧栏；
 字体、图标（SF Symbols）和强调色都取自系统——你在「系统设置」里选什么颜色，它就是什么颜色。
@@ -68,17 +71,47 @@ scripts/make-app.sh               # 或者打包成 target/dist/snout.app
 
 ## 功能
 
+下面的动图和截图都是真实的界面，录在一块演示盘上——snout 在内存里现编的一整台
+「用得很久的 Mac」（`snout --demo`）。里面每个名字都是编的，所以图里不会出现你的任何文件。
+
+### 缩放而不是跳转
+
+![点进两级目录，再按两次 ⌘↑ 退出来](docs/gif/zoom.gif)
+
+点目录钻进去，`Esc` 或 `⌘↑` 出来，`⌘[` / `⌘]` 前进后退；旧地图动画过渡到新地图，不会迷路。
+
+### 边打字边搜
+
+![搜 vmdk：结果按大小排列，地图上的命中项描边，按 Enter 跳到最大的一个](docs/gif/search.gif)
+
+`⌘F`，不区分大小写，按大小排序；屏幕上的每个命中项描一圈琥珀色，`Enter` 跳到最大的那个。
+
+### 移到废纸篓，先确认
+
+![右键菜单、确认框，然后地图原地更新](docs/gif/trash.gif)
+
+右键：打开、在 Finder 中显示、拷贝路径、移到废纸篓…。删除走废纸篓并且先确认，
+地图原地更新，不用重新扫描；打开文件也会先问。
+
+### 内容列表
+
+![一个有 2,294 项的缓存目录，按列表排](docs/gif/list.gif)
+
+任何目录都能切成可排序的列表——上万行缓存文件读成表格更清楚。
+
+### 文件类型
+
+![点图例里的 Video，所有视频文件被高亮](docs/gif/types.gif)
+
+地图下方的图例，点 *Video* 高亮所有视频文件，再点一次取消。
+
+### 还有
+
 - **读得清的树图**：squarified 布局，目录带标题栏，名字只在放得下的格子里出现，
   太小的兄弟项合并成一块点阵而不是一片噪点；悬停点阵块可看里面都有什么。
-- **缩放而不是跳转**：点目录钻进去，`Esc` 或 `⌘↑` 出来，`⌘[` / `⌘]` 前进后退；
-  旧地图动画过渡到新地图，不会迷路。
-- **边打字边搜**：`⌘F`，不区分大小写，按大小排序；屏幕上的每个命中项描一圈琥珀色，
-  `Enter` 跳到最大的那个。
 - **一次看多个位置**：主目录、`/Applications`、U 盘并排扫描，各自显示所在卷的占用率。
 - **剩余空间也是图的一部分**：整盘扫描时，未用空间按真实比例画成斜纹块。
 - **最大的文件**：所有扫描结果里最大的 50 个文件，点一下在地图上定位。
-- **文件类型**：地图下方的图例，点「视频」高亮所有视频文件，再点一次取消。
-- **内容列表**：任何目录都能切成可排序的列表——上万行缓存文件读成表格更清楚。
 - **显示选项**在工具栏的 `…` 菜单里：是否显示文件、剩余空间、外观，以及小到什么程度的项合并成点阵块。
   改动立刻生效，也从不保存。
 - **像 macOS 自己的应用**：系统字体、SF Symbols、「系统设置」里选的强调色；深色浅色跟随系统。
@@ -86,14 +119,16 @@ scripts/make-app.sh               # 或者打包成 target/dist/snout.app
 - **无界面模式**，给脚本和 SSH 用：`snout --headless ~/Library`。
 
 <p>
-<img src="docs/screenshots/dark-trash.png" alt="移到废纸篓前先确认" width="49%">
-<img src="docs/screenshots/dark-list.png" alt="内容列表" width="49%">
+<img src="docs/screenshots/light-overview.png" alt="整块磁盘的树图，浅色模式" width="49%">
+<img src="docs/screenshots/dark-options.png" alt="显示选项菜单" width="49%">
 </p>
 
 <p>
 <img src="docs/screenshots/light-menu.png" alt="浅色模式下的右键菜单" width="49%">
-<img src="docs/screenshots/dark-options.png" alt="显示选项菜单" width="49%">
+<img src="docs/screenshots/dark-trash.png" alt="移到废纸篓前先确认" width="49%">
 </p>
+
+在演示盘上，「打开」和「在 Finder 中显示」是灰的：并没有这样的文件可打开、可显示。
 
 ## 鼠标与键盘
 
@@ -167,6 +202,9 @@ snout **从不**写日志、历史、最近打开列表或设置文件，也**�
 为了看起来像 macOS 自己的应用，它会读系统自带的字体文件，并向 macOS 询问颜色和图标；
 除了你扫描的目录之外，它不会自己去打开别的文件。
 
+演示盘（`--demo`）是在内存里现编的：不为它读硬盘，在它上面做的任何操作——包括
+「移到废纸篓」——都不会碰任何文件。
+
 移到废纸篓直接调用系统 API：snout 不会去操纵 Finder，所以 macOS 不会弹「想要控制 Finder」
 的授权框，文件路径也不会交给别的进程。
 
@@ -192,16 +230,17 @@ Scanning DemoDisk ...
 
 ## 先拿一块演示盘试试
 
-还不想指向自己的文件？可以造一块用得很久的 Mac 风格的假盘——Xcode、各种缓存、照片图库、
-虚拟机、几个中文和日文目录名——所有名字都是编的：
+还不想指向自己的文件？让 snout 打开一块在内存里现编的盘：一台用得很久的 Mac 该有的
+文件和目录——Xcode、各种缓存、照片图库、虚拟机、几个中文和日文目录名——名字全是编的，
+也不从硬盘读任何东西。
 
 ```sh
-python3 scripts/demo_tree.py ~/Desktop/DemoDisk
-./target/release/snout ~/Desktop/DemoDisk
+./target/release/snout --demo
 ```
 
-需要两三分钟，生成约 41 万个文件，号称 366 GiB。它们都是几个小 blob 的 APFS 克隆，
-实际只占约 530 MiB。删掉这个目录就能收回空间。
+在它上面一切照常，只有一点不同：什么都不会离开它。「移到废纸篓」只是把文件从地图上拿掉，
+你的 Mac 上什么都没动；「打开」和「在 Finder 中显示」是灰的。这个窗口只显示这块盘——
+把文件夹拖上去，它会告诉你这一点。
 
 ## 参与开发
 
@@ -211,6 +250,7 @@ python3 scripts/selftest.py      # 驱动真实界面：100 多项检查 + 截�
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 ./target/release/snout --bench DemoDisk   # 量一帧的代价；加 --headless 在离屏量
+python3 scripts/make-pictures.py    # 录这个页面里的动图和截图，在演示盘上（需要 Pillow）
 ```
 
 `scripts/selftest.py` 会在临时目录里建一块小的演示盘，让应用以深色和浅色模式各跑两遍：
@@ -222,6 +262,13 @@ cargo fmt --all --check
 「关掉窗口就什么都不剩」靠的就是这个。每一趟都会把演示盘里的一个文件
 移进废纸篓，验证完立刻原样放回，不留任何东西。只跑不开窗口的那一遍：
 `snout --selftest --headless DemoDisk`。
+
+`snout --selftest --headless DemoDisk`。
+
+`scripts/make-pictures.py` 生成这个页面里的动图和截图，全部在演示盘上。
+`snout --showcase zoom --demo` 让应用在自己的窗口里把某一项功能演一遍——指针、点击的涟漪、
+按键提示都是它自己画的，不向系统发送任何输入；脚本只录这个窗口（屏幕上别的都不录），
+写进 `docs/gif/` 和 `docs/screenshots/`。
 
 ### 环境变量
 

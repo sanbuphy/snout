@@ -65,7 +65,7 @@ pub struct Selftest {
 
 /// Where to click `node` to hit its own cell: its name band when it has one
 /// (the cells inside start below the band), else its middle.
-fn cell_point(app: &App, node: u32) -> Option<egui::Pos2> {
+pub(super) fn cell_point(app: &App, node: u32) -> Option<egui::Pos2> {
     let r = app.cells.iter().rev().find(|c| c.node == Some(node))?.rect;
     Some(if super::layout::header_h(r) > 0.0 {
         egui::pos2(r.left() + 14.0, r.top() + super::layout::HEADER_H / 2.0)
@@ -109,7 +109,7 @@ pub fn offscreen(opts: &super::Options) -> ! {
 }
 
 /// A file cell big enough to read and click.
-fn visible_file(app: &App) -> Option<u32> {
+pub(super) fn visible_file(app: &App) -> Option<u32> {
     app.cells
         .iter()
         .filter(|c| c.rect.width() > 50.0 && c.rect.height() > 24.0)
@@ -191,7 +191,7 @@ fn search_query(app: &App, inside: u32) -> String {
 /// Whether the scanned tree lives in the system temp folder — the only place
 /// the self-test may really move a file to the Trash from. Both sides are
 /// resolved (`/var/…` is `/private/var/…` on macOS), or nothing would match.
-fn root_under_temp(app: &App) -> bool {
+pub(super) fn root_under_temp(app: &App) -> bool {
     let temp = std::env::temp_dir();
     let temp = temp.canonicalize().unwrap_or(temp);
     app.roots
@@ -202,12 +202,12 @@ fn root_under_temp(app: &App) -> bool {
 
 /// A file's identity on disk; moving it to the Trash keeps it.
 #[derive(Clone, Copy)]
-struct FileId {
+pub(super) struct FileId {
     dev: u64,
     ino: u64,
 }
 
-fn file_id(path: impl AsRef<std::path::Path>) -> Option<FileId> {
+pub(super) fn file_id(path: impl AsRef<std::path::Path>) -> Option<FileId> {
     use std::os::unix::fs::MetadataExt;
     let m = std::fs::metadata(path).ok()?;
     Some(FileId {
@@ -216,7 +216,7 @@ fn file_id(path: impl AsRef<std::path::Path>) -> Option<FileId> {
     })
 }
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -242,7 +242,7 @@ fn local_hms(epoch: libc::time_t) -> (u32, u32, u32) {
 /// is already taken, macOS keeps the old file and names the new one after the
 /// time of the move (`lime.pdf 09-50-09-909.pdf`), so every millisecond
 /// between `moved.start` and `moved.end` is tried as well.
-fn take_back(
+pub(super) fn take_back(
     name: &str,
     id: FileId,
     moved: std::ops::Range<u64>,
@@ -1163,8 +1163,43 @@ impl Selftest {
                 }
                 self.bump();
             }
-            // 13: the menu is open; pick "Move to Trash…"
+            // 13: the menu is open; pick "Open"
             13 if self.wait(0.5) => {
+                self.check(
+                    "right-click opens the menu",
+                    self.file
+                        .is_some_and(|f| app.menu.as_ref().is_some_and(|m| m.node == f)),
+                    "",
+                );
+                println!("[selftest] CLICK 'Open'");
+                self.click_hotspot("Open");
+                self.bump();
+            }
+            // 14: it asked, as a double-click does; Cancel
+            14 if self.wait(0.5) => {
+                self.check(
+                    "the menu's Open asks before opening",
+                    self.file.is_some_and(|f| app.confirm_open == Some(f)),
+                    "",
+                );
+                self.click_hotspot("open-cancel");
+                self.bump();
+            }
+            // 15: the dialog is gone; right-click the file again
+            15 if self.wait(0.5) => {
+                self.check(
+                    "Cancel closes the ask-to-open dialog",
+                    app.confirm_open.is_none(),
+                    "",
+                );
+                if let Some(p) = self.file.and_then(|f| cell_point(app, f)) {
+                    println!("[selftest] RIGHT-CLICK the file");
+                    self.click_at(p, egui::PointerButton::Secondary, 1);
+                }
+                self.bump();
+            }
+            // 16: the menu is open; pick "Move to Trash…"
+            16 if self.wait(0.5) => {
                 self.check(
                     "right-click opens the menu",
                     self.file
@@ -1175,8 +1210,8 @@ impl Selftest {
                 self.click_hotspot("Move to Trash…");
                 self.bump();
             }
-            // 14: it asks first: answer (only a temp folder's file is really trashed)
-            14 if self.wait(0.5) => {
+            // 17: it asks first: answer (only a temp folder's file is really trashed)
+            17 if self.wait(0.5) => {
                 self.check(
                     "the menu item asks before trashing",
                     self.file.is_some_and(|f| app.confirm_trash == Some(f)) && app.menu.is_none(),
@@ -1218,8 +1253,8 @@ impl Selftest {
                 });
                 self.bump();
             }
-            // 15: what the answer did
-            15 if self.wait(0.8) => {
+            // 18: what the answer did
+            18 if self.wait(0.8) => {
                 if self.under_temp {
                     self.verify_delete(app);
                 } else {
@@ -1233,9 +1268,9 @@ impl Selftest {
                 }
                 self.bump();
             }
-            // 16: find a folder to open the contents browser for (zoom out
+            // 19: find a folder to open the contents browser for (zoom out
             // when the current one holds files only); right-click it
-            16 => {
+            19 => {
                 let folder = app
                     .cells
                     .iter()
@@ -1276,8 +1311,8 @@ impl Selftest {
                     }
                 }
             }
-            // 17: pick "List contents…"
-            17 if self.wait(0.5) => {
+            // 20: pick "List contents…"
+            20 if self.wait(0.5) => {
                 self.check(
                     "right-click opens the menu for a folder",
                     self.list_node
@@ -1288,8 +1323,8 @@ impl Selftest {
                 self.click_hotspot("List contents…");
                 self.bump();
             }
-            // 18: the list is open; click a row
-            18 if self.wait(0.6) => {
+            // 21: the list is open; click a row
+            21 if self.wait(0.6) => {
                 self.check(
                     "the menu item opens the contents browser",
                     self.list_node
@@ -1330,8 +1365,8 @@ impl Selftest {
                     }
                 }
             }
-            // 19: verify what the click did
-            19 if self.wait(0.8) => {
+            // 22: verify what the click did
+            22 if self.wait(0.8) => {
                 if let Some(k) = self.list_row {
                     let kn = &app.arena.nodes[k as usize];
                     let expected = if kn.is_dir { Some(k) } else { kn.parent.get() };
@@ -1360,9 +1395,9 @@ impl Selftest {
                 self.key(egui::Key::Escape, none);
                 self.bump();
             }
-            // 20: it is gone and the map did not move; ⌘R — which must go
+            // 23: it is gone and the map did not move; ⌘R — which must go
             // through with nothing holding the keyboard
-            20 if self.wait(0.3) && self.queue.is_empty() => {
+            23 if self.wait(0.3) && self.queue.is_empty() => {
                 self.check(
                     "Esc closes the contents window",
                     app.list_view.is_none(),
@@ -1378,9 +1413,9 @@ impl Selftest {
                 self.key(egui::Key::R, egui::Modifiers::COMMAND);
                 self.bump();
             }
-            // 21: the tree is in again; the pointer onto the location's row,
+            // 24: the tree is in again; the pointer onto the location's row,
             // where its buttons live
-            21 if self.wait(1.5) && !app.any_scanning() && self.queue.is_empty() => {
+            24 if self.wait(1.5) && !app.any_scanning() && self.queue.is_empty() => {
                 self.verify_rescan(app);
                 self.before = Before::of(app, None);
                 match super::hotspot("location-row", 0) {
@@ -1389,22 +1424,22 @@ impl Selftest {
                 }
                 self.bump();
             }
-            // 22: its buttons are up: click the one that reads it again
-            22 if self.wait(0.4) => {
+            // 25: its buttons are up: click the one that reads it again
+            25 if self.wait(0.4) => {
                 println!("[selftest] CLICK location-rescan");
                 self.click_hotspot("location-rescan");
                 self.bump();
             }
-            // 23: read again it was; the pointer is still on the row: click
+            // 26: read again it was; the pointer is still on the row: click
             // the button that removes the location
-            23 if self.wait(1.5) && !app.any_scanning() && self.queue.is_empty() => {
+            26 if self.wait(1.5) && !app.any_scanning() && self.queue.is_empty() => {
                 self.verify_rescan(app);
                 println!("[selftest] CLICK location-remove");
                 self.click_hotspot("location-remove");
                 self.bump();
             }
-            // 24: it is gone, with everything it showed
-            24 if self.wait(0.8) => {
+            // 27: it is gone, with everything it showed
+            27 if self.wait(0.8) => {
                 self.verify_removed(app);
                 self.conclude();
             }

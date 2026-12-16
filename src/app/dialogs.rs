@@ -197,6 +197,11 @@ fn trash_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     let n = app.arena.nodes[node as usize].clone();
     let path = app.node_path(node);
     let mut answer: Option<bool> = None;
+    let blurb = if app.is_demo(node) {
+        "It is a file of the demo disk, made up in memory: it only leaves the map. Nothing on this Mac is moved."
+    } else {
+        "You can put it back from the Trash. The space is freed once the Trash is emptied."
+    };
     modal(ctx, "modal-trash", pal, |ui| {
         headline(
             ui,
@@ -208,7 +213,7 @@ fn trash_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
             } else {
                 "Move this file to the Trash?"
             },
-            "You can put it back from the Trash. The space is freed once the Trash is emptied.",
+            blurb,
         );
         ui.add_space(16.0);
         subject(ui, pal, &n, &path);
@@ -284,25 +289,33 @@ enum Pick {
 }
 
 /// One item of a menu: a symbol and its title — in the accent colour, on the
-/// accent colour, while it is the one under the pointer.
+/// accent colour, while it is the one under the pointer. One that cannot be
+/// done (`enabled`) is faint, and does nothing.
 fn menu_item(
     ui: &mut egui::Ui,
     icon: Icon,
     label: &'static str,
     danger: bool,
+    enabled: bool,
     pal: &Palette,
 ) -> bool {
     let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), metrics::ROW),
-        Sense::click(),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
     );
     super::hit(label, rect);
-    let hovered = resp.hovered();
+    let hovered = enabled && gfx::hovered(&resp);
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
         let fg = if hovered {
             p.rect_filled(rect, 6.0, pal.accent);
             pal.on_accent
+        } else if !enabled {
+            pal.text_faint
         } else if danger {
             pal.danger
         } else {
@@ -327,8 +340,10 @@ fn menu_item(
             fg,
         );
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    enabled
+        && resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
 }
 
 /// The hairline between two groups of menu items.
@@ -404,15 +419,18 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                 ));
                 ui.add_space(1.0);
                 menu_separator(ui);
+                // a file of the demo disk is in no folder of this Mac: there
+                // is nothing to open, nothing to show in the file manager
+                let real = !app.is_demo(node);
                 if n.is_dir && n.first_child.is_some() {
-                    if menu_item(ui, Icon::Folder, "Zoom in", false, pal) {
+                    if menu_item(ui, Icon::Folder, "Zoom in", false, true, pal) {
                         pick = Some(Pick::Zoom);
                     }
-                    if menu_item(ui, Icon::List, "List contents…", false, pal) {
+                    if menu_item(ui, Icon::List, "List contents…", false, true, pal) {
                         pick = Some(Pick::List);
                     }
                 }
-                if !n.is_dir && menu_item(ui, Icon::Eye, "Open", false, pal) {
+                if !n.is_dir && menu_item(ui, Icon::Eye, "Open", false, real, pal) {
                     pick = Some(Pick::Open);
                 }
                 let reveal = if cfg!(target_os = "macos") {
@@ -420,14 +438,14 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                 } else {
                     "Show in file manager"
                 };
-                if menu_item(ui, Icon::Locate, reveal, false, pal) {
+                if menu_item(ui, Icon::Locate, reveal, false, real, pal) {
                     pick = Some(Pick::Reveal);
                 }
-                if menu_item(ui, Icon::Copy, "Copy path", false, pal) {
+                if menu_item(ui, Icon::Copy, "Copy path", false, true, pal) {
                     pick = Some(Pick::Copy);
                 }
                 menu_separator(ui);
-                if menu_item(ui, Icon::Trash, "Move to Trash…", true, pal) {
+                if menu_item(ui, Icon::Trash, "Move to Trash…", true, true, pal) {
                     pick = Some(Pick::Trash);
                 }
                 ui.add_space(3.0);
@@ -447,10 +465,8 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                 sort: ListSort::SizeDesc,
             });
         }
-        Pick::Open => {
-            crate::util::dlog(format_args!("[ui] opening file '{}'", shorten(&n.name, 48)));
-            app.open_path(&path);
-        }
+        // the way a double-click does: it asks first
+        Pick::Open => app.ask_open(node),
         Pick::Reveal => app.reveal_path(&path, n.is_dir),
         Pick::Copy => {
             ctx.output_mut(|o| o.copied_text = path.clone());
@@ -475,7 +491,7 @@ fn title_strip(ui: &mut egui::Ui, title: &str, pal: &Palette) -> bool {
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
         p.circle_filled(button.center(), 6.5, Color32::from_rgb(0xFF, 0x5F, 0x57));
-        if resp.hovered() {
+        if gfx::hovered(&resp) {
             gfx::icon(&p, Icon::Close, button.center(), 8.0, theme::black(150));
         }
         let g = gfx::text_galley(
@@ -535,10 +551,11 @@ fn list_header(
         Pos2::new(left, row.top()),
         Vec2::new(w + 14.0, row.height()),
     );
+    super::hit("list-sort", r);
     let resp = ui.interact(r, ui.id().with(("list-sort", label)), Sense::click());
     if ui.is_rect_visible(r) {
         let p = ui.painter_at(r);
-        if resp.hovered() {
+        if gfx::hovered(&resp) {
             p.rect_filled(r, 5.0, gfx::quiet_fill(pal));
         }
         p.galley(
@@ -748,7 +765,7 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                         let selected = app.focus_node == Some(k);
                         if ui.is_rect_visible(rect) {
                             let p = ui.painter_at(rect);
-                            let hovered = resp.hovered();
+                            let hovered = gfx::hovered(&resp);
                             if selected {
                                 p.rect_filled(rect, 5.0, pal.selected);
                             } else if hovered {
@@ -838,7 +855,7 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                                 );
                             }
                         }
-                        let resp = if resp.hovered() {
+                        let resp = if gfx::hovered(&resp) {
                             resp.on_hover_text(app.node_path(k))
                         } else {
                             resp
@@ -849,7 +866,7 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                         if resp.secondary_clicked() {
                             menu = Some(MenuState {
                                 node: k,
-                                pos: resp.hover_pos().unwrap_or(rect.center()),
+                                pos: gfx::hover_pos(&resp).unwrap_or(rect.center()),
                             });
                         }
                     }

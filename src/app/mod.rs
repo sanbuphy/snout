@@ -7,6 +7,7 @@ mod canvas;
 mod dialogs;
 mod layout;
 pub(crate) mod selftest;
+pub(crate) mod showcase;
 mod sidebar;
 mod toolbar;
 
@@ -71,6 +72,8 @@ pub struct Options {
     /// `x, y, w, h` of the window in screen points (screenshots, self-tests)
     pub window: Option<[f32; 4]>,
     pub selftest: bool,
+    /// open on the demo disk and show nothing else (`--demo`)
+    pub demo: bool,
 }
 
 pub fn run(opts: Options) -> Result<(), eframe::Error> {
@@ -91,6 +94,7 @@ pub fn run(opts: Options) -> Result<(), eframe::Error> {
                 theme: opts.theme,
                 window: opts.window,
                 selftest: opts.selftest,
+                demo: opts.demo,
             },
         );
         // before the first frame, so the window never shows the bare title bar
@@ -157,6 +161,9 @@ pub struct Root {
     pub identity: Option<(u64, u64)>,
     /// `/` or `/Volumes/X`: progress can be estimated from used space
     pub volume_root: bool,
+    /// the demo disk, made up in memory: nothing of it is on disk, and
+    /// nothing done to it leaves the tree
+    pub demo: bool,
 }
 
 impl Root {
@@ -348,6 +355,8 @@ pub struct App {
     pub focus_at: Instant,
     pub confirm_trash: Option<u32>,
     pub confirm_open: Option<u32>,
+    /// this window shows the demo disk and nothing else (`--demo`)
+    demo_mode: bool,
     pub menu: Option<MenuState>,
     pub list_view: Option<ListState>,
     /// top-left corner where the view-options popover is anchored
@@ -472,6 +481,7 @@ impl App {
             focus_at: Instant::now(),
             confirm_trash: None,
             confirm_open: None,
+            demo_mode: opts.demo,
             menu: None,
             list_view: None,
             view_menu: None,
@@ -515,6 +525,9 @@ impl App {
         };
         theme::install_fonts(ctx, &app.scripts, app.sys_fonts.as_deref());
         app.fonts_dirty = false;
+        if opts.demo {
+            app.add_demo();
+        }
         for p in &opts.initial {
             app.add_root(p.clone());
         }
@@ -1015,6 +1028,10 @@ impl App {
     // -- root management ----------------------------------------------------
 
     pub fn add_root(&mut self, path: PathBuf) {
+        if self.demo_mode {
+            self.go_in_demo(&path);
+            return;
+        }
         let p = scan::expand_tilde(&path);
         let p = p.canonicalize().unwrap_or(p);
         if !p.is_dir() {
@@ -1099,9 +1116,75 @@ impl App {
             volume,
             identity,
             volume_root,
+            demo: false,
         });
         dlog(format_args!("[ui] scan started (rid {rid})"));
         self.navigate_to(Some(node));
+    }
+
+    /// The demo disk: a whole Mac's worth of files and folders made up in
+    /// memory (`crate::demo`), read the way a tree on disk is read. Nothing
+    /// on this Mac is opened for it.
+    pub fn add_demo(&mut self) {
+        let p = PathBuf::from(crate::demo::ROOT);
+        if let Some(rid) = self.roots.iter().find(|r| r.demo).map(|r| r.rid) {
+            self.rescan_root(rid);
+            return;
+        }
+        let node = self.arena.add_root(&p);
+        self.dir_index.insert_root(&p, node);
+        let handle = scan::spawn_demo(self.tx.clone());
+        let scan_id = handle.scan_id;
+        let rid = self.rid_counter;
+        self.rid_counter += 1;
+        self.scanners.insert(scan_id, handle);
+        self.scan_to_root.insert(scan_id, rid);
+        self.roots.push(Root {
+            rid,
+            path: p,
+            node,
+            scan_id,
+            status: RootStatus::Scanning,
+            start: Instant::now(),
+            volume: Some(crate::demo::volume()),
+            identity: None,
+            volume_root: false,
+            demo: true,
+        });
+        self.navigate_to(Some(node));
+    }
+
+    /// A demo window shows the demo disk and nothing else. A path into it is
+    /// gone to; any other is refused — a folder of this Mac would bring its
+    /// files into a demo.
+    fn go_in_demo(&mut self, path: &Path) {
+        let p = scan::expand_tilde(path);
+        let Ok(rel) = p.strip_prefix(crate::demo::ROOT) else {
+            self.show_error(
+                "This window shows the demo disk, which is made up. To scan your own folders, start snout without --demo.",
+            );
+            return;
+        };
+        let node = if rel.as_os_str().is_empty() {
+            self.add_demo();
+            return;
+        } else {
+            self.dir_index
+                .get(&self.arena.nodes, &p)
+                .filter(|&n| !self.arena.nodes[n as usize].dead)
+        };
+        match node {
+            Some(node) => self.navigate_to(Some(node)),
+            None => self.show_error(format!(
+                "The demo disk has no folder at {}",
+                shorten(&p.display().to_string(), 56)
+            )),
+        }
+    }
+
+    /// Whether `node` is part of the demo disk.
+    pub fn is_demo(&self, node: u32) -> bool {
+        self.root_of_node(node).is_some_and(|r| r.demo)
     }
 
     pub fn rescan_root(&mut self, rid: u64) {
@@ -1123,12 +1206,25 @@ impl App {
 
         let new_node = self.arena.add_root(&path);
         self.dir_index.insert_root(&path, new_node);
-        let identity = scan::dir_identity(&path);
-        let handle = scan::spawn(path.clone(), self.tx.clone());
+        let demo = self.roots[pos].demo;
+        let identity = if demo {
+            None
+        } else {
+            scan::dir_identity(&path)
+        };
+        let handle = if demo {
+            scan::spawn_demo(self.tx.clone())
+        } else {
+            scan::spawn(path.clone(), self.tx.clone())
+        };
         let scan_id = handle.scan_id;
         self.scanners.insert(scan_id, handle);
         self.scan_to_root.insert(scan_id, rid);
-        let volume = volume_info(&path);
+        let volume = if demo {
+            Some(crate::demo::volume())
+        } else {
+            volume_info(&path)
+        };
         let r = &mut self.roots[pos];
         r.node = new_node;
         r.scan_id = scan_id;
@@ -1300,12 +1396,17 @@ impl App {
                     let rid = self.scan_to_root.remove(&scan_id);
                     self.scanners.remove(&scan_id);
                     let mut name = String::new();
+                    let mut demo = false;
                     if let Some(rid) = rid {
                         for r in self.roots.iter_mut() {
                             if r.rid == rid && r.scan_id == scan_id {
                                 r.status = RootStatus::Done { ms, errors };
-                                r.volume = volume_info(&r.path);
+                                // the demo disk's capacity is made up, and does not change
+                                if !r.demo {
+                                    r.volume = volume_info(&r.path);
+                                }
                                 name = r.display_name();
+                                demo = r.demo;
                             }
                         }
                     }
@@ -1317,6 +1418,9 @@ impl App {
                             human_count(files),
                             human_count(dirs)
                         );
+                        if demo {
+                            msg.push_str(" · the demo disk, made up in memory");
+                        }
                         if errors > 0 {
                             msg.push_str(&format!(" · {} unreadable", human_count(errors)));
                         }
@@ -1372,6 +1476,17 @@ impl App {
         let path = self.node_path(node);
         let name = self.arena.nodes[node as usize].name.clone();
         let size = self.arena.nodes[node as usize].size;
+        // on the demo disk it only leaves the tree: there is no such file, and
+        // no system's Trash for it to go to
+        if self.is_demo(node) {
+            self.remove_node(node);
+            self.set_status(format!(
+                "Took {} ({}) out of the demo disk — a made-up file; nothing on this Mac moved",
+                shorten(&name, 36),
+                human_size(size)
+            ));
+            return;
+        }
         match move_to_trash(std::path::Path::new(&path)) {
             Ok(()) => {
                 self.remove_node(node);
@@ -1437,16 +1552,32 @@ impl App {
         self.lists_stale = true;
         self.search_stale = true;
         self.lists_at = a_second_ago();
-        // the volume's free space is what actually changed on disk
-        if let Some((rid, path)) = self.root_of_node(parent).map(|r| (r.rid, r.path.clone())) {
-            let v = volume_info(&path);
-            if let Some(r) = self.roots.iter_mut().find(|r| r.rid == rid) {
-                r.volume = v;
+        // the volume's free space is what actually changed on disk — except
+        // on the demo disk, whose capacity is made up
+        if let Some((rid, path, demo)) = self
+            .root_of_node(parent)
+            .map(|r| (r.rid, r.path.clone(), r.demo))
+        {
+            if !demo {
+                let v = volume_info(&path);
+                if let Some(r) = self.roots.iter_mut().find(|r| r.rid == rid) {
+                    r.volume = v;
+                }
             }
         }
     }
 
     // -- external actions -----------------------------------------------------
+
+    /// Ask before opening `node` — which a file of the demo disk cannot be:
+    /// there is no such file on any disk.
+    pub fn ask_open(&mut self, node: u32) {
+        if self.is_demo(node) {
+            self.set_status("A file of the demo disk — made up, so there is nothing to open");
+            return;
+        }
+        self.confirm_open = Some(node);
+    }
 
     /// Open `path` with its default application (or in Finder for a folder).
     pub fn open_path(&mut self, path: &str) {
@@ -1455,8 +1586,15 @@ impl App {
         }
     }
 
-    /// System folder picker; scans the chosen folder.
+    /// System folder picker; scans the chosen folder. A demo window has no
+    /// folder of this Mac to scan.
     pub fn browse_folder(&mut self) {
+        if self.demo_mode {
+            self.show_error(
+                "This window shows the demo disk, which is made up. To scan your own folders, start snout without --demo.",
+            );
+            return;
+        }
         if let Some(p) = rfd::FileDialog::new()
             .set_title("Choose a folder to scan")
             .pick_folder()
@@ -2016,7 +2154,7 @@ impl App {
                 if self.arena.nodes[n as usize].is_dir {
                     self.enter_node(n);
                 } else {
-                    self.confirm_open = Some(n);
+                    self.ask_open(n);
                 }
             }
         }

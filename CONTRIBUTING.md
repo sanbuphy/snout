@@ -33,6 +33,25 @@ file of that throwaway tree** to your Trash — that is the feature it is
 testing — and puts it back right after. Adding a check there is the best way
 to show that a bug is fixed.
 
+## The animations in the README
+
+The animations and the stills in the README are recordings of the real
+interface, and all of them are made on the demo disk (`snout --demo`): a disk
+snout makes up in memory, so no file of yours — or of anyone's — can be in a
+picture. `snout --showcase SCENE --demo` replays one feature in a window of
+snout's own — it moves a pointer it draws itself, clicks and types — and
+`python3 scripts/make-pictures.py` plays every scene and every still and
+records that window, and nothing else on screen, into `docs/gif/` and
+`docs/screenshots/` (needs Pillow and screen-recording permission). Run it
+when a change makes the interface look different, and look at every picture
+before you commit it.
+
+Never make a picture on a real folder. The picture shows whatever the window
+shows: a real folder would put your paths in the repository.
+
+The demo disk itself is `src/demo.rs`. A file type or a folder that is
+missing from it is welcome — with a test in the same file.
+
 ## Cutting a release
 
 A release is a tag; the
@@ -58,7 +77,7 @@ files end up as artifacts of the run.
 
 - File-type table in `src/kind.rs`: add extensions you meet in the wild,
   with a test.
-- The demo disk in `scripts/demo_tree.py`: make it look more like a real Mac.
+- The demo disk in `src/demo.rs`: make it look more like a real Mac.
 - Translations of the README.
 
 Bigger ideas (Quick Look in the list window, a native menu bar, a Linux

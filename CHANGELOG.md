@@ -4,6 +4,32 @@ All notable changes to snout are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **The demo disk: `snout --demo`.** A whole Mac's worth of files and folders
+  — 368,033 of them, Xcode, caches, a photo library, virtual machines, the
+  system's own folders — made up in memory. Nothing is read from disk for it,
+  and nothing done to it touches a file: *Move to Trash* takes the file out
+  of the map and nothing is moved on the Mac, and *Open* and *Reveal in
+  Finder* are greyed out. The window shows that disk and nothing else, and
+  its Favorites lead into it. For trying snout out, and for every picture in
+  this repository: a recording or a screenshot of the demo disk cannot show
+  anyone's files.
+- **The README shows the features in motion.** Six animated pictures and nine
+  stills, all recordings of the real interface on the demo disk.
+  `snout --showcase SCENE --demo` replays one feature in a window, with a
+  pointer, click rings and key caps of its own; `scripts/make-pictures.py`
+  records that window, and nothing else on screen. None of it is in the way
+  in normal use: the pointer a scene moves is one snout draws itself, and
+  nothing is sent to the system.
+
+### Fixed
+
+- **"Open" in the right-click menu asks first**, as a double-click and
+  `Enter` do. It opened the file at once.
+
 ## [0.2.3] — 2026-12-16
 
 Releases are made by the repository's own workflow now, for both kinds of

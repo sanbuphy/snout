@@ -204,7 +204,7 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
                         Icon::Clear,
                         clear_at,
                         14.0,
-                        if clear.hovered() {
+                        if gfx::hovered(&clear) {
                             pal.text_weak
                         } else {
                             pal.text_faint
@@ -362,7 +362,7 @@ fn draw_crumbs(
     let mut clicked: Option<Target> = None;
     for (n, seg) in segs.iter().enumerate() {
         let resp = ui.interact(seg.rect, egui::Id::new(("crumb", n)), Sense::click());
-        let resp = if resp.hovered() {
+        let resp = if gfx::hovered(&resp) {
             hovered.push(seg.rect);
             resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         } else {
@@ -481,7 +481,7 @@ fn search_popup(ctx: &egui::Context, app: &mut App, field: Rect, pal: &Palette) 
                                 continue;
                             }
                             // the row under the pointer is the one a click opens: lit like a menu item
-                            let lit = ui.rect_contains_pointer(rect);
+                            let lit = gfx::rect_contains_pointer(ui, rect);
                             let (name_color, path_color, size_color) = if lit {
                                 (pal.on_accent, pal.on_accent, pal.on_accent)
                             } else {
@@ -715,7 +715,7 @@ fn toggle_row(ui: &mut egui::Ui, text: &str, on: bool, tip: &str) -> egui::Respo
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
-        if resp.hovered() {
+        if gfx::hovered(&resp) {
             p.rect_filled(rect, metrics::CORNER, gfx::hover_fill(&pal));
         }
         let g = gfx::text_galley(ui.ctx(), text, &font, pal.text);

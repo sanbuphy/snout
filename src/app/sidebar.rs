@@ -96,7 +96,7 @@ fn scan_row(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
                 Icon::More,
                 browse_at,
                 14.0,
-                if pick.hovered() {
+                if gfx::hovered(&pick) {
                     pal.text_weak
                 } else {
                     pal.text_faint
@@ -211,10 +211,45 @@ fn places() -> &'static [Place] {
     })
 }
 
+/// The same five rows where they lead in a demo window: into the demo disk,
+/// so that no folder of this Mac is named on screen or scanned.
+fn demo_places() -> &'static [Place] {
+    static PLACES: OnceLock<Vec<Place>> = OnceLock::new();
+    PLACES.get_or_init(|| {
+        let root = PathBuf::from(crate::demo::ROOT);
+        let home = root.join("Users/demo");
+        [
+            ("Home", home.clone(), Icon::Home, false),
+            ("Downloads", home.join("Downloads"), Icon::Downloads, false),
+            ("Documents", home.join("Documents"), Icon::Documents, false),
+            (
+                "Applications",
+                root.join("Applications"),
+                Icon::Applications,
+                false,
+            ),
+            ("Entire Disk", root, Icon::Disk, true),
+        ]
+        .into_iter()
+        .map(|(label, path, icon, whole_disk)| Place {
+            label,
+            path,
+            icon,
+            whole_disk,
+        })
+        .collect()
+    })
+}
+
 fn favorites(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
     section(ui, "Favorites");
+    let list: &[Place] = if app.demo_mode {
+        demo_places()
+    } else {
+        places()
+    };
     let mut open: Vec<PathBuf> = Vec::new();
-    for place in places() {
+    for place in list {
         let tint = if place.whole_disk {
             pal.warning
         } else {
@@ -249,7 +284,7 @@ fn place_row(
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
-        if resp.hovered() {
+        if gfx::hovered(&resp) {
             p.rect_filled(rect, metrics::CORNER, gfx::quiet_fill(pal));
         }
         gfx::icon(
@@ -333,7 +368,7 @@ fn row_button(
     );
     if ui.is_rect_visible(resp.rect) {
         let p = ui.painter_at(resp.rect);
-        if resp.hovered() {
+        if gfx::hovered(&resp) {
             p.rect_filled(resp.rect, 5.0, gfx::hover_fill(pal));
         }
         gfx::icon(
@@ -341,7 +376,7 @@ fn row_button(
             icon,
             at,
             12.0,
-            if resp.hovered() {
+            if gfx::hovered(&resp) {
                 pal.text
             } else {
                 pal.text_weak
@@ -388,12 +423,13 @@ fn location_row(
     // they would be made every other frame, and let every other click
     // through to the row. The pointer's position rules first — the layer
     // lookup, which says whether anything is on top of the row, is not free.
-    let hovered = resp.hovered()
+    let hovered = gfx::hovered(&resp)
         || (ui
             .ctx()
             .input(|i| i.pointer.latest_pos())
+            .or_else(gfx::demo_pointer)
             .is_some_and(|p| rect.contains(p))
-            && ui.rect_contains_pointer(rect));
+            && gfx::rect_contains_pointer(ui, rect));
     // on the grey of a selected row the quieter greys would not read
     let (weak, faint) = if selected {
         (pal.text, pal.text_weak)
@@ -573,7 +609,7 @@ fn largest_files(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click());
         if ui.is_rect_visible(rect) {
             let p = ui.painter_at(rect);
-            let lit = app.focus_node == Some(*node) || resp.hovered();
+            let lit = app.focus_node == Some(*node) || gfx::hovered(&resp);
             if lit {
                 p.rect_filled(rect, metrics::CORNER, gfx::quiet_fill(pal));
             }
@@ -640,7 +676,7 @@ fn largest_files(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
             jump.push(*node);
         }
         if resp.secondary_clicked() {
-            let pos = resp.hover_pos().unwrap_or_else(|| rect.center());
+            let pos = gfx::hover_pos(&resp).unwrap_or_else(|| rect.center());
             menu = Some(MenuState { node: *node, pos });
         }
     }
@@ -689,6 +725,7 @@ pub fn kind_legend(ui: &mut egui::Ui, app: &mut App) {
             );
             let size = Vec2::new(22.0 + name_g.size().x + 5.0 + size_g.size().x, 22.0);
             let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+            super::hit(k.label(), rect);
             if ui.is_rect_visible(rect) {
                 let p = ui.painter_at(rect);
                 if active {
@@ -698,7 +735,7 @@ pub fn kind_legend(ui: &mut egui::Ui, app: &mut App) {
                         pal.accent_soft,
                         Stroke::new(1.0_f32, pal.accent),
                     );
-                } else if ui.rect_contains_pointer(rect) {
+                } else if gfx::rect_contains_pointer(ui, rect) {
                     p.rect_filled(rect, 11.0, gfx::quiet_fill(&pal));
                 }
                 p.circle_filled(

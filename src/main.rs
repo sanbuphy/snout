@@ -8,6 +8,7 @@ mod app;
 #[cfg(target_os = "macos")]
 #[allow(dead_code, unused_imports)]
 mod bulk;
+mod demo;
 mod fmtutil;
 mod fonts;
 mod gfx;
@@ -34,6 +35,7 @@ snout — sniff out what's eating your disk
 
 USAGE:
     snout [PATH...]                 Launch the GUI (paths are scanned on startup)
+    snout --demo                    Launch the GUI on a demo disk, made up in memory
     snout --headless [OPT] PATH...  Print a disk usage report, no GUI
 
 OPTIONS:
@@ -44,7 +46,14 @@ OPTIONS:
         --depth <N>         Report depth for --headless, 1..=8 (default 1)
         --no-progress       Hide the progress line of --headless
         --bench             Measure what a frame costs: off screen with
-                            --headless, in a real window without it
+                            --headless, otherwise in a real window without it
+        --demo              Open on the demo disk: a whole Mac's worth of files
+                            and folders made up in memory. Nothing on this Mac
+                            is read, moved or opened
+        --showcase <NAME>   Play a scene in a window, for the README's pictures
+                            (scripts/make-pictures.py), on the demo disk
+                            (--demo) or on a folder: scan · zoom · search ·
+                            trash · list · types · stills
 
 IN THE WINDOW:
     Click a folder to zoom in · Esc or ⌘↑ to go up · ⌘[ / ⌘] back / forward
@@ -63,6 +72,8 @@ struct Args {
     progress: bool,
     selftest: bool,
     bench: bool,
+    demo: bool,
+    showcase: Option<String>,
     depth: usize,
     theme: Option<ThemeMode>,
     window: Option<[f32; 4]>,
@@ -95,6 +106,8 @@ fn parse(args: Vec<String>) -> Result<Args, String> {
             "--no-progress" => a.progress = false,
             "--selftest" => a.selftest = true,
             "--bench" => a.bench = true,
+            "--demo" => a.demo = true,
+            "--showcase" => a.showcase = Some(value("--showcase")?),
             "--depth" => {
                 let v = value("--depth")?;
                 a.depth = v
@@ -147,6 +160,17 @@ fn main() {
         }
     };
 
+    if args.demo {
+        if args.headless || args.bench || args.selftest {
+            eprintln!("error: --demo opens a window on the demo disk: it goes with the window, or with --showcase\n");
+            std::process::exit(2);
+        }
+        if !args.paths.is_empty() {
+            eprintln!("error: --demo takes no folder — the disk it shows is made up\n");
+            std::process::exit(2);
+        }
+    }
+
     if let Some(path) = &args.write_icon {
         let size = args.icon_size.clamp(16, 2048);
         match icon::write_png(&icon::render(size), path) {
@@ -168,11 +192,37 @@ fn main() {
             theme: args.theme.unwrap_or(ThemeMode::Dark),
             window: if args.headless { None } else { args.window },
             selftest: false,
+            demo: false,
         };
         if args.headless {
             app::bench::offscreen(&opts);
         }
         if let Err(e) = app::bench::windowed(&opts) {
+            eprintln!("Could not open the window: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if let Some(name) = &args.showcase {
+        let Some(scene) = app::showcase::scene_named(name) else {
+            eprintln!("error: --showcase: '{name}' is not a scene");
+            eprintln!("The scenes are: {}\n", app::showcase::SCENES.join(" · "));
+            std::process::exit(2);
+        };
+        let places = if args.demo { 0 } else { 1 };
+        if args.headless || args.paths.len() != places {
+            eprintln!("error: --showcase plays on the demo disk (--demo) or on one folder, and opens a window\n");
+            std::process::exit(2);
+        }
+        let opts = app::Options {
+            initial: args.paths,
+            theme: args.theme.unwrap_or(ThemeMode::Dark),
+            window: args.window,
+            selftest: false,
+            demo: args.demo,
+        };
+        if let Err(e) = app::showcase::run(&opts, scene) {
             eprintln!("Could not open the window: {e}");
             std::process::exit(1);
         }
@@ -191,6 +241,7 @@ fn main() {
                 theme: args.theme.unwrap_or(ThemeMode::Dark),
                 window: None,
                 selftest: false,
+                demo: false,
             });
         }
         if args.paths.is_empty() {
@@ -208,6 +259,7 @@ fn main() {
         theme: args.theme.unwrap_or(ThemeMode::System),
         window: args.window,
         selftest: args.selftest,
+        demo: args.demo,
     };
     if let Err(e) = app::run(opts) {
         eprintln!("Could not open the window: {e}");

@@ -11,6 +11,53 @@ use egui::{
 use crate::platform::{self, Weight};
 use crate::theme::{self, metrics, num, palette_for, semibold, Palette};
 
+thread_local! {
+    /// Where the pointer is while the interface is being recorded for a
+    /// picture (`--showcase`), which has no mouse of its own: a hover, and
+    /// the cursor drawn on top, come from here. Empty whenever the app is
+    /// used.
+    static DEMO_POINTER: std::cell::Cell<Option<Pos2>> = const { std::cell::Cell::new(None) };
+}
+
+/// Move the pointer a recording works with; `None` leaves the real one in
+/// charge.
+pub fn set_demo_pointer(pos: Option<Pos2>) {
+    DEMO_POINTER.with(|p| p.set(pos));
+}
+
+/// Where the pointer is while a recording moves it.
+pub fn demo_pointer() -> Option<Pos2> {
+    DEMO_POINTER.with(|p| p.get())
+}
+
+/// Whether a pointer at `pos` reaches `rect` on `layer`, judged the way egui
+/// judges the real one: whatever is on top, where the pointer is, comes
+/// first — the shield behind a context menu or a dialog, a window.
+fn reaches(ctx: &egui::Context, layer: egui::LayerId, rect: Rect, pos: Pos2) -> bool {
+    rect.contains(pos) && ctx.layer_id_at(pos) == Some(layer)
+}
+
+/// Whether the pointer is over `resp` — the real one, or the one a recording
+/// moves, when nothing is in the way.
+pub fn hovered(resp: &Response) -> bool {
+    resp.hovered()
+        || demo_pointer().is_some_and(|p| reaches(&resp.ctx, resp.layer_id, resp.interact_rect, p))
+}
+
+/// Where the pointer is over `resp`: the real one, or the one a recording
+/// moves.
+pub fn hover_pos(resp: &Response) -> Option<Pos2> {
+    resp.hover_pos()
+        .or_else(|| demo_pointer().filter(|_| hovered(resp)))
+}
+
+/// [`egui::Ui::rect_contains_pointer`], for the real pointer and for the one
+/// a recording moves.
+pub fn rect_contains_pointer(ui: &egui::Ui, rect: Rect) -> bool {
+    ui.rect_contains_pointer(rect)
+        || demo_pointer().is_some_and(|p| reaches(ui.ctx(), ui.layer_id(), rect, p))
+}
+
 /// A symbol of the system's set (SF Symbols), with the weight the system
 /// draws it at in the same place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -245,7 +292,7 @@ pub fn push_button_if(
 }
 
 fn button_colors(pal: &Palette, kind: Button, resp: &Response) -> (Color32, Stroke, Color32) {
-    let over = resp.hovered();
+    let over = hovered(resp);
     let down = over && resp.is_pointer_button_down_on();
     match kind {
         Button::Accent => {
@@ -313,7 +360,7 @@ pub fn toolbar_item(
         if enabled {
             if resp.is_pointer_button_down_on() {
                 p.rect_filled(rect, metrics::CORNER, pal.card_hover);
-            } else if resp.hovered() {
+            } else if hovered(&resp) {
                 p.rect_filled(rect, metrics::CORNER, pal.card);
             }
         }
@@ -425,7 +472,7 @@ fn segment_control(
             if !pal.dark {
                 p.rect_stroke(inner, inner_h / 2.0, Stroke::new(1.0_f32, theme::black(26)));
             }
-        } else if seg.enabled && resp.hovered() && !resp.is_pointer_button_down_on() {
+        } else if seg.enabled && hovered(&resp) && !resp.is_pointer_button_down_on() {
             p.rect_filled(inner, inner_h / 2.0, hover_fill(pal));
         }
         let color = if seg.enabled {

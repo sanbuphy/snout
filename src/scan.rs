@@ -844,6 +844,22 @@ pub fn spawn(root: PathBuf, tx: Sender<Msg>) -> ScannerHandle {
     ScannerHandle { scan_id, cancel }
 }
 
+/// The same for the demo disk, which is made up in memory (`crate::demo`):
+/// the tree arrives on `tx` as one from disk would, and no file is opened.
+pub fn spawn_demo(tx: Sender<Msg>) -> ScannerHandle {
+    let scan_id = SCAN_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel2 = cancel.clone();
+    std::thread::Builder::new()
+        .name("snout-scan-demo".into())
+        .spawn(move || {
+            let disk = crate::demo::Disk::build(1.0);
+            disk.walk(scan_id, &cancel2, &tx, Some(1.0));
+        })
+        .expect("failed to spawn scanner thread");
+    ScannerHandle { scan_id, cancel }
+}
+
 /// (st_dev, st_ino) identity of a path, used to detect firmlinks and bind
 /// mounts that expose the same directory under two paths (e.g. /Users and
 /// /System/Volumes/Data/Users on macOS).

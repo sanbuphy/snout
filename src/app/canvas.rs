@@ -69,7 +69,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     }
 
     // ---- 2. decide: hover, tooltip contents, actions -----------------------
-    let pointer = resp.hover_pos();
+    let pointer = gfx::hover_pos(&resp);
     app.hovered = pointer.and_then(|p| layout::hit_test(&app.cells, p));
     let h: Option<HoverInfo> = app.hovered.map(|i| {
         let c = &app.cells[i];
@@ -271,7 +271,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 .last_file_click
                 .is_some_and(|(n2, t)| n2 == node && t.elapsed() < Duration::from_millis(600));
             if dbl {
-                app.confirm_open = Some(node);
+                app.ask_open(node);
                 app.last_file_click = None;
             } else {
                 app.last_file_click = Some((node, Instant::now()));

@@ -98,6 +98,7 @@ pub fn windowed(opts: &super::Options) -> Result<(), eframe::Error> {
                         theme,
                         window,
                         selftest: false,
+                        demo: false,
                     },
                 ),
                 path,
@@ -288,6 +289,7 @@ pub fn offscreen(opts: &super::Options) -> ! {
             theme: opts.theme,
             window: None,
             selftest: false,
+            demo: false,
         },
     );
     let built = start.elapsed();

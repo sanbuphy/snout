@@ -20,11 +20,15 @@ One executable, about 10 MB · up to half a million files and folders a second �
 
 </div>
 
-![snout showing a whole disk as a treemap](docs/screenshots/dark-overview.png)
+![A whole disk filling in while snout reads it](docs/gif/scan.gif)
 
 Every file becomes a rectangle, sized by the space it really occupies on
 disk. Big things look big. Click one to zoom in, and the culprit is usually
 two clicks away.
+
+The animation is the real interface at its own speed, on snout's demo disk:
+368,033 files and 67,688 folders that it makes up in memory (`snout --demo`)
+— none of them on anyone's Mac.
 
 The window is built the way macOS builds its own: a unified toolbar with the
 folder path in the middle, a source-list sidebar, the system font, SF
@@ -77,24 +81,59 @@ confirmed on an Intel Mac itself yet — reports are welcome.
 
 ## Features
 
+The animations and the stills below are recordings of the real interface on
+the demo disk — a whole Mac's worth of files and folders that snout makes up
+in memory (`snout --demo`). Every name in it is invented, so a picture can
+show none of yours.
+
+### Zoom, don't navigate
+
+![Clicking into a folder twice, then pressing ⌘↑ twice to come back out](docs/gif/zoom.gif)
+
+Click a folder to zoom into it; `Esc` or `⌘↑` to zoom out; `⌘[` / `⌘]` to go
+back and forward. The old map animates into the new one, so you never lose
+your bearings.
+
+### Search as you type
+
+![Searching for vmdk: the matches listed largest first, outlined on the map, Enter jumping to the top one](docs/gif/search.gif)
+
+`⌘F`, case-insensitive, ranked by size. Every match on screen gets an amber
+outline; `Enter` jumps to the largest one.
+
+### Move to the Trash, safely
+
+![The right-click menu, the confirmation, and the map updating in place](docs/gif/trash.gif)
+
+Right-click anything: Open, Reveal in Finder, Copy path, Move to Trash….
+Deleting goes through the Trash and asks first, and the map updates in place
+without a rescan. Opening a file asks first too.
+
+### A contents browser
+
+![A cache folder of 2,294 items as a sortable list](docs/gif/list.gif)
+
+A sortable list of any folder, for when a tree of ten thousand cache files
+is easier to read as rows.
+
+### File types
+
+![Clicking Video in the legend highlights every video file](docs/gif/types.gif)
+
+A legend under the map; click *Video* to highlight every video file, click
+again to clear.
+
+### …and more
+
 - **A treemap that reads well** — squarified layout, folder headers, names
   only where they fit, and tiny siblings merged into one dotted block instead
   of noise. Hover such a block for a roster of what is inside.
-- **Zoom, don't navigate** — click a folder to zoom into it, `Esc` or `⌘↑`
-  to zoom out, `⌘[` / `⌘]` to go back and forward. The old map animates into
-  the new one, so you never lose your bearings.
-- **Search as you type** — `⌘F`, case-insensitive, ranked by size. Every
-  match on screen gets an amber outline; `Enter` jumps to the largest one.
 - **Several places at once** — scan your home folder, `/Applications` and a
   USB disk side by side. Each shows how full its volume is.
 - **Free space is part of the picture** — on a whole-disk scan the unused
   space sits next to the files, hatched, to scale.
 - **Largest files** — the 50 biggest files of everything scanned, one click
   to locate them on the map.
-- **File types** — a legend under the map; click *Video* to highlight every
-  video file, click again to clear.
-- **Contents browser** — a sortable list of any folder, for when a tree of
-  ten thousand cache files is easier to read as rows.
 - **View options** in the toolbar's `…` menu — files, free space, the
   appearance, and how small an item must be to be merged into a dotted
   block. They apply at once and are never saved.
@@ -105,14 +144,17 @@ confirmed on an Intel Mac itself yet — reports are welcome.
 - **Headless mode** for scripts and SSH: `snout --headless ~/Library`.
 
 <p>
-<img src="docs/screenshots/dark-trash.png" alt="Asking before moving a file to the Trash" width="49%">
-<img src="docs/screenshots/dark-list.png" alt="The contents browser" width="49%">
+<img src="docs/screenshots/light-overview.png" alt="A whole disk as a treemap, light mode" width="49%">
+<img src="docs/screenshots/dark-options.png" alt="The view options menu" width="49%">
 </p>
 
 <p>
 <img src="docs/screenshots/light-menu.png" alt="The right-click menu, light mode" width="49%">
-<img src="docs/screenshots/dark-options.png" alt="The view options menu" width="49%">
+<img src="docs/screenshots/dark-trash.png" alt="Asking before moving a file to the Trash" width="49%">
 </p>
+
+On the demo disk, *Open* and *Reveal in Finder* are greyed out: there is no
+such file to open or to show.
 
 ## Keyboard and mouse
 
@@ -204,6 +246,9 @@ To look the part it reads the system's own font files and asks macOS for its
 colours and symbols; besides the folders you scan, it opens nothing else by
 itself.
 
+The demo disk (`--demo`) is made up in memory: nothing is read from disk for
+it, and nothing done to it — *Move to Trash* included — touches a file.
+
 Moving a file to the Trash calls the system's own API. snout does not script
 the Finder, so macOS never asks you to let it control Finder, and the file's
 path is not handed to another process.
@@ -231,18 +276,19 @@ Scanning DemoDisk ...
 
 ## Try it on a demo disk
 
-Don't want to point it at your own files yet? Build a disposable disk that
-looks like a well-used Mac — Xcode, caches, a photo library, virtual machines,
-a few Chinese and Japanese folder names — with every name made up:
+Don't want to point it at your own files yet? Open snout on a disk that is
+made up in memory: a well-used Mac's worth of files and folders — Xcode,
+caches, a photo library, virtual machines, a few Chinese and Japanese folder
+names — with every name invented and nothing read from disk.
 
 ```sh
-python3 scripts/demo_tree.py ~/Desktop/DemoDisk
-./target/release/snout ~/Desktop/DemoDisk
+./target/release/snout --demo
 ```
 
-It takes two or three minutes and builds about 410,000 files that *claim*
-366 GiB. They are APFS clones of a few small blobs, so it really uses about
-530 MiB. Delete the folder to get that back.
+Everything works on it as on a real disk, with one difference: nothing
+leaves it. *Move to Trash* takes the file out of the map and moves nothing on
+your Mac; *Open* and *Reveal in Finder* are greyed out. The window shows that
+disk and nothing else — drop a folder on it and it says so.
 
 ## Develop
 
@@ -252,6 +298,7 @@ python3 scripts/selftest.py      # drives the real interface: 100+ checks + scre
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 ./target/release/snout --bench DemoDisk   # what a frame costs; --headless to measure off screen
+python3 scripts/make-pictures.py    # this page's animations and stills, on the demo disk (Pillow)
 ```
 
 `scripts/selftest.py` builds a small demo disk in your temp folder and runs
@@ -268,6 +315,15 @@ later: closing the window is what makes snout leave nothing behind. Every pass m
 file of the demo disk to your Trash and puts it back right after, so nothing
 is left behind. The off-screen pass alone: `snout --selftest --headless
 DemoDisk`.
+
+`snout --selftest --headless
+DemoDisk`.
+
+`scripts/make-pictures.py` makes the animations and the stills of this page,
+all on the demo disk. `snout --showcase zoom --demo` replays one feature in a
+window of snout's own — with a pointer, click rings and key caps that it
+draws itself; nothing is sent to the system — and the script records that
+window, and nothing else on screen, into `docs/gif/` and `docs/screenshots/`.
 
 ### How the scan works
 
@@ -306,16 +362,19 @@ src/
     sidebar.rs  scan controls, locations, largest files, type legend
     dialogs.rs  context menu, confirmation dialogs, contents browser
     selftest.rs drives the interface for --selftest (real input, off screen)
+    showcase.rs plays a feature in a window, for the README's pictures (--showcase)
     bench.rs    measures what a frame costs (--bench)
+  demo.rs       the demo disk: a Mac's worth of files and folders made up in memory (--demo)
   kind.rs       file-type table
   theme.rs      colours, fonts, text styles
   gfx.rs        icons, buttons, text fitting
 scripts/
-  demo_tree.py       build a disposable demo disk from APFS clones
+  demo_tree.py       build a demo disk out of real files, for the tests and the bench
   selftest.py        run the GUI self-test and keep the screenshots
   ci-selftest.sh     the self-test off screen, as CI and a release run it
   make-app.sh        build and wrap snout.app
   make-zip.sh        fold it into the release archive, and check what unzip gets out of it
+  make-pictures.py   the README's animations and stills, on the demo disk
   release-gate.sh    the tag, Cargo.toml and the changelog have to say one version
   release-notes.py   a release's notes, from the changelog
   accuracy.sh        the byte total of a scan is du -l's, with either walker
