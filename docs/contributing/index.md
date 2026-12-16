@@ -39,7 +39,7 @@ there is room for help on every side of it.
 - **Translations** — of the README, and of these pages.
 - **A clearer picture** in the README or here, made on the demo disk only.
 
-Bigger ideas (Quick Look in the list window, a native menu bar, a Linux engine)
+Bigger ideas (Quick Look in the list window, a Linux engine)
 are welcome — open an issue first so we agree on the approach.
 
 ## What every change goes by

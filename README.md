@@ -209,6 +209,7 @@ greyed out: there is no such file to look at, to open, to show or to copy.
 | Quick Look | hover a file or folder and press `Space` |
 | Copy | hover it and press `⌘C`; `⌥⌘C` copies its path |
 | Show / hide the sidebar | `⌃⌘S`, the Finder's shortcut for it |
+| Menu bar | **snout** · **File** · **Edit** · **View** · **Window** · **Help** — the view options are in View too |
 | Open a file | double-click — it asks first |
 | Actions | right-click: Quick Look, Open, Reveal in Finder, Copy, Copy path, Move to Trash… |
 | Rescan | `⌘R` |

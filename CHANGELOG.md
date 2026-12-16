@@ -50,6 +50,14 @@ All notable changes to snout are documented here. The format follows
 - **`Esc` clears the search first.** With the cursor in the search field, it
   clears the search and keeps the cursor there, as it does in the Finder,
   and leaves the field the next time.
+- **The menu bar**, as every Mac app has one: snout, File, Edit, View, Window
+  and Help. View holds the view options of the `…` menu — files, free
+  space, the sidebar, the appearance, the theme, the width below which
+  items are merged — and *Enter Full Screen* (`⌃⌘F`); File has *Rescan* and
+  *Close Window*; the Edit items live while the cursor is in a text field
+  and work on that field; Help opens these pages and the issue tracker.
+  *About snout* shows the version, and the app's own icon — which a binary
+  outside a bundle now has in the Dock as well.
 - **macOS's *Reduce Motion* is followed.** With it on, the map goes from one
   view to the next without the zoom, and the ring of a located item is
   steady instead of pulsing. A double-click is two clicks within the

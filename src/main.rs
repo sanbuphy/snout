@@ -14,6 +14,7 @@ mod fonts;
 mod gfx;
 mod icon;
 mod kind;
+mod menu;
 #[cfg(target_os = "macos")]
 mod platform;
 mod scan;

@@ -173,7 +173,10 @@ pub fn double_click_interval() -> Duration {
 /// A key a check can press.
 #[derive(Clone, Copy)]
 pub enum KeyPress {
+    A,
     C,
+    R,
+    S,
     Down,
     Space,
     Escape,
@@ -184,7 +187,7 @@ pub enum KeyPress {
 /// window, then the toolkit, and so through everything a real key goes
 /// through. For the self-test in a window. `false` while there is no
 /// window to send it to.
-pub fn press_key(key: KeyPress, command: bool, option: bool) -> bool {
+pub fn press_key(key: KeyPress, command: bool, option: bool, control: bool) -> bool {
     let Some(main) = objc2::MainThreadMarker::new() else {
         return false;
     };
@@ -197,7 +200,10 @@ pub fn press_key(key: KeyPress, command: bool, option: bool) -> bool {
     };
     // what the keyboard sends: the key's code, and its character
     let (code, characters): (u16, &str) = match key {
+        KeyPress::A => (0x00, "a"),
         KeyPress::C => (0x08, "c"),
+        KeyPress::R => (0x0F, "r"),
+        KeyPress::S => (0x01, "s"),
         KeyPress::Down => (0x7D, "\u{F701}"),
         KeyPress::Space => (0x31, " "),
         KeyPress::Escape => (0x35, "\u{1B}"),
@@ -205,6 +211,7 @@ pub fn press_key(key: KeyPress, command: bool, option: bool) -> bool {
     let mut flags = NSEventModifierFlags::empty();
     flags.set(NSEventModifierFlags::Command, command);
     flags.set(NSEventModifierFlags::Option, option);
+    flags.set(NSEventModifierFlags::Control, control);
     let characters = NSString::from_str(characters);
     for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
         let Some(event) = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(

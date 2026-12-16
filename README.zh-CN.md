@@ -179,6 +179,7 @@ scripts/make-app.sh               # 或者打包成 target/dist/snout.app
 | 快速查看 | 悬停后按 `Space` |
 | 拷贝 | 悬停后按 `⌘C`；`⌥⌘C` 拷贝路径 |
 | 显示 / 隐藏侧栏 | `⌃⌘S`，和 Finder 用的是同一个 |
+| 菜单栏 | **snout** · **File** · **Edit** · **View** · **Window** · **Help**——显示选项在 View 里也有 |
 | 打开文件 | 双击——会先问 |
 | 操作菜单 | 右键：快速查看、打开、在 Finder 中显示、拷贝、拷贝路径、移到废纸篓… |
 | 重新扫描 | `⌘R` |

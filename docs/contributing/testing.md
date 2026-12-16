@@ -12,7 +12,7 @@ every one:
 
 ## Unit tests
 
-`cargo test --release` runs the 61 tests that live next to the code they
+`cargo test --release` runs the 65 tests that live next to the code they
 test, in the same file, under `#[cfg(test)]`: the treemap, the scanner's tree
 and its batching, the layout, the file types, the demo disk, the themes. Most
 of them need
@@ -35,7 +35,10 @@ app in dark and light mode, each twice:
 - **In a window**, for a screenshot of every step in `target/selftest/` —
   and, at the end, with the keys pressed as the keyboard would press them:
   the events go through the system's own dispatch, the menu bar and the
-  toolkit included, and so through everything a real key goes through.
+  toolkit included, and so through everything a real key goes through. The
+  menu bar is checked there: what it holds, an item chosen as a click would
+  choose it, and the keys its items carry — each of which must change
+  things once, not twice.
 
 Both go through scanning, zooming, searching, the context menu, both
 confirmation dialogs, a real move-to-Trash, the contents browser, a rescan, the

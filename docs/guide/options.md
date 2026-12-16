@@ -2,7 +2,8 @@
 
 ![The view options menu](../screenshots/dark-options.png)
 
-Open the toolbar's `…` menu:
+Open the toolbar's `…` menu — or the **View** menu of the menu bar, which
+holds the same:
 
 - **Show Files** — lay out files as tiles. Off, only folders are laid out: the
   structure of a disk without its noise.

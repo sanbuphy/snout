@@ -662,8 +662,9 @@ fn options_ui(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
     ui.add_space(14.0);
     setting_title(ui, "Merge Items Smaller Than", None);
     ui.add_space(6.0);
-    const TINY: [f32; 5] = [0.0, 4.0, 8.0, 16.0, 32.0];
-    let at = TINY
+    // the widths the View menu offers too
+    let tiny = &crate::menu::MERGE;
+    let at = tiny
         .iter()
         .position(|&v| (v - app.tiny_px).abs() < 0.5)
         .unwrap_or(2);
@@ -685,7 +686,7 @@ fn options_ui(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
             segment(4, "32 px"),
         ],
     ) {
-        app.tiny_px = TINY[k];
+        app.tiny_px = tiny[k];
     }
 
     ui.add_space(12.0);

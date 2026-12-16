@@ -158,6 +158,7 @@ pub fn run(opts: Options) -> Result<(), eframe::Error> {
         );
         // before the first frame, so the window never shows the bare title bar
         crate::platform::dress_window();
+        crate::menu::install(&cc.egui_ctx);
         Ok(Box::new(app) as Box<dyn eframe::App>)
     };
     // Prefer the wgpu renderer: on macOS this drives the UI through Metal
@@ -174,6 +175,7 @@ pub fn run(opts: Options) -> Result<(), eframe::Error> {
                 Box::new(move |cc| {
                     let app = App::new(&cc.egui_ctx, &opts);
                     crate::platform::dress_window();
+                    crate::menu::install(&cc.egui_ctx);
                     Ok(Box::new(app) as Box<dyn eframe::App>)
                 }),
             )
@@ -1930,8 +1932,13 @@ fn window(opts: &Options) -> egui::ViewportBuilder {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // what the menu bar was asked for, before the frame reads anything
+        for action in crate::menu::take() {
+            self.menu_action(ctx, action);
+        }
         self.ui(ctx);
         self.dress();
+        crate::menu::sync(self, ctx);
     }
 }
 
@@ -1950,6 +1957,22 @@ thread_local! {
     /// menu items, rows — so the self-test can click them like a user would.
     static HITS: std::cell::RefCell<Vec<(&'static str, egui::Rect)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Give the frame a key, pressed and released, for the text field that has
+/// the keyboard — as a menu item does for the key it stands in for.
+fn key(ctx: &egui::Context, key: egui::Key, modifiers: egui::Modifiers) {
+    ctx.input_mut(|i| {
+        for pressed in [true, false] {
+            i.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            });
+        }
+    });
 }
 
 /// Remember that the control called `name` covers `rect` this frame.
@@ -2275,7 +2298,7 @@ impl App {
             self.focus_search = true;
         }
         if sidebar {
-            self.sidebar_hidden = !self.sidebar_hidden;
+            self.toggle_sidebar();
             ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::COMMAND, Key::S));
         }
         // Esc closes the Contents window first, as it closes a sheet — and
@@ -2394,13 +2417,56 @@ impl App {
             }
         }
         if rescan {
-            if let Some(cur) = self.current {
-                if let Some(rid) = self.root_of_node(cur).map(|r| r.rid) {
-                    self.rescan_root(rid);
-                }
-            } else if let Some(rid) = self.roots.first().map(|r| r.rid) {
-                self.rescan_root(rid);
+            self.rescan_shown();
+        }
+    }
+
+    /// Hide the sidebar, or show it again: `⌃⌘S`, and the View menu.
+    pub fn toggle_sidebar(&mut self) {
+        self.sidebar_hidden = !self.sidebar_hidden;
+    }
+
+    /// Read the location on screen in again — or, from the overview, the
+    /// first one: `⌘R`, and the File menu.
+    pub fn rescan_shown(&mut self) {
+        let rid = self
+            .current
+            .and_then(|cur| self.root_of_node(cur).map(|r| r.rid))
+            .or_else(|| self.roots.first().map(|r| r.rid));
+        if let Some(rid) = rid {
+            self.rescan_root(rid);
+        }
+    }
+
+    /// Do what an item of the menu bar asks for: what the key it carries
+    /// would have done, had the menu not taken it from the window.
+    fn menu_action(&mut self, ctx: &egui::Context, action: crate::menu::Action) {
+        use crate::menu::Action;
+        use egui::{Key, Modifiers, ViewportCommand};
+        match action {
+            Action::About => crate::menu::show_about(),
+            Action::Rescan => self.rescan_shown(),
+            Action::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Action::Fullscreen => {
+                let on = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!on));
             }
+            // the field that has the keyboard does the editing: the
+            // toolkit's own requests for the clipboard, keys for the rest
+            Action::Cut => ctx.send_viewport_cmd(ViewportCommand::RequestCut),
+            Action::Copy => ctx.send_viewport_cmd(ViewportCommand::RequestCopy),
+            Action::Paste => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
+            Action::Undo => key(ctx, Key::Z, Modifiers::COMMAND),
+            Action::Redo => key(ctx, Key::Z, Modifiers::COMMAND | Modifiers::SHIFT),
+            Action::SelectAll => key(ctx, Key::A, Modifiers::COMMAND),
+            Action::ShowFiles => self.show_files = !self.show_files,
+            Action::ShowFree => self.show_free = !self.show_free,
+            Action::Sidebar => self.toggle_sidebar(),
+            Action::Appearance(mode) => self.theme = mode,
+            Action::Theme(style) => self.style = style,
+            Action::Merge(k) => self.tiny_px = crate::menu::MERGE[k],
+            Action::Documentation => crate::menu::documentation(),
+            Action::Report => crate::menu::report(),
         }
     }
 

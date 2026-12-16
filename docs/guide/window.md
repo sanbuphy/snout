@@ -5,7 +5,8 @@
 *The whole window, on snout's demo disk — every name in it is invented.*
 
 The window is built the way macOS builds its own: a unified toolbar with the
-folder path in the middle, a source-list sidebar, the system font and symbols,
+folder path in the middle, a source-list sidebar, a menu bar, the system font and
+symbols,
 and — in its *System* theme — the accent colour you picked in System Settings.
 Dark or light, it follows the system.
 
@@ -39,6 +40,24 @@ the window, as in other Mac apps.
   Click one to highlight its files on the map.
 
 At the very bottom: *No logs · no history · nothing is written to disk.*
+
+## The menu bar
+
+As in every Mac app: **snout**, **File**, **Edit**, **View**, **Window** and
+**Help**.
+
+- **snout** — *About snout*, with the version and the licence; Hide; Quit.
+- **File** — **Rescan** (`⌘R`) and **Close Window** (`⌘W`).
+- **Edit** — Undo, Redo, Cut, Copy, Paste and Select All. They are alive only
+  while the cursor is in a text field, and they work on that field.
+- **View** — the [view options](./options), the same ones as the toolbar's
+  `…` menu: files, free space, the sidebar (`⌃⌘S`), the appearance, the
+  theme, and the width below which items are merged. And **Enter Full
+  Screen** (`⌃⌘F`).
+- **Window** — Minimize, Zoom.
+- **Help** — these pages, and where to report a problem.
+
+What an item does is what the key beside it does.
 
 ## The map
 

@@ -41,7 +41,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std", "NSAppearance", "NSApplication", "NSBitmapImageRep", "NSColor", "NSColorSpace",
   "NSEvent", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep",
-  "NSAccessibility", "NSPasteboard", "NSResponder", "NSToolbar", "NSToolbarItem", "NSView", "NSWindow",
+  "NSAccessibility", "NSCell", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSToolbar",
+  "NSToolbarItem", "NSView", "NSWindow",
   "NSWorkspace",
 ] }
 objc2-quick-look-ui = { version = "0.3", default-features = false, features = [

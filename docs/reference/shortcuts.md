@@ -36,11 +36,13 @@ Everything the window takes, on one page. `⌘` is Command, `⌃` is Control,
 | Rescan the location on screen | `⌘R` |
 | Rescan or remove one location | hover its row in the sidebar, click ↻ or ✕ |
 | Show / hide the sidebar | `⌃⌘S`, the Finder's shortcut for it |
+| Full screen | `⌃⌘F`, or **View → Enter Full Screen** |
 | Open the view options | the toolbar's `…` |
 | Close a menu, a dialog or the contents window | `Esc` |
 | Move the window | drag the toolbar's empty stretch |
 | Zoom the window | double-click the toolbar's empty stretch |
 | Close the window | `⌘W`, `⌘Q`, or the red button — nothing stays behind |
+| The menu bar | **snout**, **File**, **Edit**, **View**, **Window**, **Help**. [The menu bar](../guide/window#the-menu-bar) says what each holds |
 
 ## The contents browser
 

@@ -4,7 +4,7 @@
 
 *snout 演示盘上的整个窗口——里面每个名字都是编的。*
 
-窗口按 macOS 自己的规矩来搭：顶部是统一工具栏，中间放当前路径；左侧是源列表侧栏；
+窗口按 macOS 自己的规矩来搭：顶部是统一工具栏，中间放当前路径；左侧是源列表侧栏；还有菜单栏；
 字体、图标（SF Symbols）和强调色都取自系统（System 主题下）。深色浅色跟随系统。
 
 ## 工具栏
@@ -28,6 +28,21 @@
 - **文件类型图例**——每一种文件的颜色和总量。点一种，地图上这种文件就被高亮。
 
 最底下写着：*No logs · no history · nothing is written to disk.*
+
+## 菜单栏
+
+和每个 Mac 应用一样：**snout**、**File**、**Edit**、**View**、**Window**、**Help**。
+
+- **snout**——*About snout*（版本和许可证）、隐藏、退出。
+- **File**——**Rescan**（`⌘R`）、**Close Window**（`⌘W`）。
+- **Edit**——Undo、Redo、Cut、Copy、Paste、Select All。只有光标在文本框里时才可用，
+  作用的也是那个文本框。
+- **View**——[显示选项](./options)，和工具栏 `…` 菜单里的一样：文件、剩余空间、
+  侧栏（`⌃⌘S`）、外观、主题、合并小项目的宽度；还有 **Enter Full Screen**（`⌃⌘F`）。
+- **Window**——Minimize、Zoom。
+- **Help**——这些页面，以及报告问题的入口。
+
+菜单项做的事，就是它旁边那个按键做的事。
 
 ## 地图
 

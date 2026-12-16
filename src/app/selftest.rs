@@ -76,6 +76,8 @@ pub struct Selftest {
     /// the file and the folder the keys are tried on
     file_for_keys: Option<u32>,
     folder_for_keys: Option<u32>,
+    /// whether the sidebar was hidden, before a key or the menu was asked
+    sidebar_before: Option<bool>,
     /// the location the run starts with: read in again at the end, once the
     /// checks have removed it, for the keys that act on what is under the
     /// pointer
@@ -385,6 +387,7 @@ impl Selftest {
             worn: None,
             file_for_keys: None,
             folder_for_keys: None,
+            sidebar_before: None,
             root,
         }
     }
@@ -724,7 +727,7 @@ impl Selftest {
                 app.hovered = file.and_then(|f| hover_cell(app, f));
                 self.check(
                     "⌥⌘C is pressed on the keyboard",
-                    crate::platform::press_key(Key::C, true, true),
+                    crate::platform::press_key(Key::C, true, true, false),
                     "no window to send it to",
                 );
                 self.bump();
@@ -741,7 +744,7 @@ impl Selftest {
                 app.hovered = self.file_for_keys.and_then(|f| hover_cell(app, f));
                 self.check(
                     "⌘C is pressed on the keyboard",
-                    crate::platform::press_key(Key::C, true, false),
+                    crate::platform::press_key(Key::C, true, false, false),
                     "no window to send it to",
                 );
                 self.bump();
@@ -769,7 +772,7 @@ impl Selftest {
                 app.hovered = folder;
                 self.check(
                     "⌘↓ is pressed on the keyboard",
-                    crate::platform::press_key(Key::Down, true, false),
+                    crate::platform::press_key(Key::Down, true, false, false),
                     "no window to send it to",
                 );
                 self.bump();
@@ -798,7 +801,7 @@ impl Selftest {
                 );
                 self.check(
                     "Esc is pressed on the keyboard",
-                    crate::platform::press_key(Key::Escape, false, false),
+                    crate::platform::press_key(Key::Escape, false, false, false),
                     "no window to send it to",
                 );
                 self.bump();
@@ -816,7 +819,7 @@ impl Selftest {
                 );
                 self.check(
                     "Esc is pressed again",
-                    crate::platform::press_key(Key::Escape, false, false),
+                    crate::platform::press_key(Key::Escape, false, false, false),
                     "no window to send it to",
                 );
                 self.bump();
@@ -831,7 +834,7 @@ impl Selftest {
                 app.hovered = self.file_for_keys.and_then(|f| hover_cell(app, f));
                 self.check(
                     "the space bar is pressed on the keyboard",
-                    crate::platform::press_key(Key::Space, false, false),
+                    crate::platform::press_key(Key::Space, false, false, false),
                     "no window to send it to",
                 );
                 self.mark = Instant::now();
@@ -844,6 +847,144 @@ impl Selftest {
                     app.status.as_ref().is_some_and(|(s, _)| s == "Quick Look"),
                     format!("{:?}", app.status.as_ref().map(|(s, _)| s.as_str())),
                 );
+                self.mark = Instant::now();
+                self.phase = 103;
+            }
+            // 103–109 (in a window only): the menu bar. Its shape; an item
+            // chosen as a click on it would choose it; and keys that the menu
+            // carries, sent the way the keyboard sends them — which must
+            // change things once, not twice
+            103 if self.wait(0.5) => {
+                let outline = crate::menu::outline();
+                let tops: Vec<&str> = outline.iter().map(|(t, _)| t.as_str()).collect();
+                self.check(
+                    "the menu bar has snout, File, Edit, View, Window and Help",
+                    tops == ["snout", "File", "Edit", "View", "Window", "Help"],
+                    format!("{tops:?}"),
+                );
+                let view = outline
+                    .iter()
+                    .find(|(t, _)| t == "View")
+                    .map(|(_, items)| items.clone());
+                self.check(
+                    "View holds the view options of the … menu",
+                    view.as_deref().is_some_and(|items| {
+                        [
+                            "Show Files",
+                            "Show Free Space",
+                            "Show Sidebar",
+                            "Appearance",
+                            "Theme",
+                            "Merge Items Smaller Than",
+                            "Enter Full Screen",
+                        ]
+                        .iter()
+                        .all(|want| items.iter().any(|t| t == want))
+                    }),
+                    format!("{view:?}"),
+                );
+                self.sidebar_before = Some(app.sidebar_hidden);
+                self.check(
+                    "the menu's Show Sidebar is chosen",
+                    crate::menu::click("Show Sidebar"),
+                    "no such item",
+                );
+                self.bump();
+            }
+            // 104: the sidebar changed by it — and ⌃⌘S, which the menu carries
+            104 if self.wait(0.5) => {
+                self.check(
+                    "choosing Show Sidebar in the menu hides the sidebar, or shows it",
+                    self.sidebar_before == Some(!app.sidebar_hidden),
+                    format!(
+                        "hidden is {}, was {:?}",
+                        app.sidebar_hidden, self.sidebar_before
+                    ),
+                );
+                self.sidebar_before = Some(app.sidebar_hidden);
+                self.check(
+                    "⌃⌘S is pressed on the keyboard",
+                    crate::platform::press_key(Key::S, true, false, true),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            // 105: changed once — by the menu, which takes the key before the
+            // window does, or by the window: by neither both nor none. ⌘R next
+            105 if self.wait(0.6) => {
+                self.check(
+                    "⌃⌘S, pressed on the keyboard, changes the sidebar once",
+                    self.sidebar_before == Some(!app.sidebar_hidden),
+                    format!(
+                        "hidden is {}, was {:?}",
+                        app.sidebar_hidden, self.sidebar_before
+                    ),
+                );
+                self.check(
+                    "⌘R is pressed on the keyboard",
+                    crate::platform::press_key(Key::R, true, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            // 106: read in again; then the search field is given the
+            // keyboard, for the menu's Copy
+            106 if self.wait(0.6) => {
+                self.check(
+                    "⌘R, pressed on the keyboard, reads the location in again",
+                    app.status
+                        .as_ref()
+                        .is_some_and(|(s, _)| s.starts_with("Scanned")),
+                    format!("{:?}", app.status.as_ref().map(|(s, _)| s.as_str())),
+                );
+                // the tree has read the restored file in again since
+                self.restored = false;
+                app.focus_search = true;
+                app.search_query = "abc".into();
+                self.bump();
+            }
+            // 107: the field has the keyboard, the menu's Copy is alive and
+            // carries its key; Select All first
+            107 if self.wait(0.6) => {
+                self.check(
+                    "the search field has the focus",
+                    search_focused(app, ctx),
+                    "",
+                );
+                self.check(
+                    "the menu's Copy is alive while a field has the keyboard",
+                    crate::menu::enabled(crate::menu::Action::Copy),
+                    "",
+                );
+                self.check(
+                    "⌘A is pressed on the keyboard",
+                    crate::platform::press_key(Key::A, true, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            // 108: then ⌘C
+            108 if self.wait(0.5) => {
+                forget_copied();
+                self.check(
+                    "⌘C is pressed on the keyboard",
+                    crate::platform::press_key(Key::C, true, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            // 109: the field's text — "abc", and no path — went to the
+            // check; on to the end of the run
+            109 if self.wait(0.6) => {
+                self.check(
+                    "⌘A and ⌘C with the search field focused copy the field's text, as the menu's Edit items ask",
+                    copied().as_deref() == Some("abc"),
+                    format!("{:?}", copied()),
+                );
+                app.search_query.clear();
+                if let Some(id) = app.search_box {
+                    ctx.memory_mut(|m| m.surrender_focus(id));
+                }
                 self.mark = Instant::now();
                 self.phase = 80;
             }
@@ -2172,11 +2313,13 @@ impl Selftest {
             "rescan brings back the same folder",
             n.files == files && n.size == size && app.arena.child_count(new) == b.children,
             format!(
-                "{} files, {} (was {}, {})",
+                "{} files, {} (was {}, {}); {} folders in the root (was {})",
                 human_count(n.files),
                 human_size(n.size),
                 human_count(b.files),
-                human_size(b.size)
+                human_size(b.size),
+                human_count(app.arena.child_count(new) as u64),
+                human_count(b.children as u64)
             ),
         );
         self.check(
