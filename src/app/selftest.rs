@@ -1,12 +1,17 @@
-//! Automated GUI self-test (`snout --selftest PATH…`): drives the real app
-//! through navigation, search, the open dialog, an incremental delete and
-//! the list browser — without a pointer — checks every result, prints
-//! `[selftest] SHOT <name>` wherever a screenshot belongs, and exits with 0
-//! when every check passed and 1 otherwise.
+//! Automated GUI self-test, in two forms.
 //!
-//! The destructive step only runs when the scanned folder lives under the
-//! system temp directory; elsewhere it is skipped. `scripts/selftest.py`
-//! builds a disposable demo tree and feeds it to this.
+//! `snout --selftest --headless PATH` runs the interface off screen and
+//! operates it with real input events — clicks, right-clicks, double-clicks
+//! and keystrokes — through egui's input pipeline. Nothing is faked at the
+//! level of application state, and no window or screen is needed.
+//!
+//! `snout --selftest PATH` opens the window, walks through the same steps by
+//! setting state directly, and prints `[selftest] SHOT <name>` wherever a
+//! screenshot belongs, for `scripts/selftest.py` to capture.
+//!
+//! Both print one `[selftest] CHECK` line per check and exit with 0 when
+//! every check passed, 1 otherwise. A file is really moved to the Trash only
+//! when the scanned folder lives under the system temp directory.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -32,8 +37,65 @@ pub struct Selftest {
     list_row: Option<u32>,
     /// the visible file the menu and the dialogs are shown for
     file: Option<u32>,
+    // offscreen pass
+    /// input still to inject: (frames to wait first, event)
+    queue: std::collections::VecDeque<(u32, egui::Event)>,
+    /// the folders clicked on the way down to a file
+    path: Vec<u32>,
+    /// (view before the last click, folder clicked): the click must move the view
+    clicked: Option<(Option<u32>, u32)>,
+    list_node: Option<u32>,
+    under_temp: bool,
+    /// the file in the Trash, to put it back: its identity on disk, and the
+    /// time the move happened between (epoch ms)
+    trash_facts: Option<(FileId, u64, u64)>,
     /// when every scan was first seen finished (lets the UI settle first)
     settled_at: Option<Instant>,
+}
+
+/// Where to click `node` to hit its own cell: its name band when it has one
+/// (the cells inside start below the band), else its middle.
+fn cell_point(app: &App, node: u32) -> Option<egui::Pos2> {
+    let r = app.cells.iter().rev().find(|c| c.node == Some(node))?.rect;
+    Some(if super::layout::header_h(r) > 0.0 {
+        egui::pos2(r.left() + 14.0, r.top() + super::layout::HEADER_H / 2.0)
+    } else {
+        r.center()
+    })
+}
+
+const OFFSCREEN_W: f32 = 1320.0;
+const OFFSCREEN_H: f32 = 860.0;
+
+/// Run the self-test without opening a window. The interface runs off screen
+/// and is driven by real input events — clicks, right-clicks, double-clicks
+/// and keystrokes — through egui's own input pipeline, so nothing is faked at
+/// the level of application state. Exits with 0 when every check passed.
+pub fn offscreen(opts: &super::Options) -> ! {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&ctx, opts);
+    let mut test = Selftest::new();
+    let start = Instant::now();
+    println!("[selftest] offscreen pass: the interface is driven by input events");
+    loop {
+        let (events, modifiers) = test.drive(&mut app);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(OFFSCREEN_W, OFFSCREEN_H),
+            )),
+            time: Some(start.elapsed().as_secs_f64()),
+            predicted_dt: 1.0 / 120.0,
+            modifiers,
+            events,
+            focused: true,
+            system_theme: Some(egui::Theme::Dark),
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| app.ui(ctx));
+        // let the scanner threads and the clock-based animations move on
+        std::thread::sleep(Duration::from_millis(6));
+    }
 }
 
 /// A file cell big enough to read and click.
@@ -45,9 +107,34 @@ fn visible_file(app: &App) -> Option<u32> {
         .find(|&n| !app.arena.nodes[n as usize].is_dir)
 }
 
+/// The largest folder on screen that has a file somewhere below it, and
+/// where to click it: the next step on the way down to a file. Cells come
+/// parents-first, so of two equally large folders the outer one is taken.
+fn folder_on_the_way_down(app: &App) -> Option<(u32, egui::Pos2)> {
+    let mut best: Option<(u64, u32, egui::Pos2)> = None;
+    for c in &app.cells {
+        let Some(n) = c.node else {
+            continue;
+        };
+        if c.rect.width() <= 30.0 || c.rect.height() <= 30.0 {
+            continue;
+        }
+        let node = &app.arena.nodes[n as usize];
+        if !node.is_dir || node.files == 0 || best.is_some_and(|b| node.size <= b.0) {
+            continue;
+        }
+        if let Some(p) = cell_point(app, n) {
+            best = Some((node.size, n, p));
+        }
+    }
+    best.map(|(_, n, p)| (n, p))
+}
+
 /// The path below the current view to the folder with the largest file in it,
 /// at most three levels down. Hidden folders are skipped so the screenshots
-/// look like everyday browsing.
+/// look like everyday browsing. (The windowed pass, which navigates by setting
+/// the view, can follow such a path; the offscreen pass clicks instead and
+/// takes one step at a time.)
 fn folder_with_files(app: &App) -> Option<Vec<u32>> {
     let size = |i: u32| app.arena.nodes[i as usize].size;
     let mut best: Option<(u64, Vec<u32>)> = None;
@@ -91,6 +178,91 @@ fn search_query(app: &App, inside: u32) -> String {
         .unwrap_or_else(|| "e".into())
 }
 
+/// Whether the scanned tree lives in the system temp folder — the only place
+/// the self-test may really move a file to the Trash from. Both sides are
+/// resolved (`/var/…` is `/private/var/…` on macOS), or nothing would match.
+fn root_under_temp(app: &App) -> bool {
+    let temp = std::env::temp_dir();
+    let temp = temp.canonicalize().unwrap_or(temp);
+    app.roots
+        .first()
+        .map(|r| r.path.canonicalize().unwrap_or_else(|_| r.path.clone()))
+        .is_some_and(|p| p.starts_with(temp))
+}
+
+/// A file's identity on disk; moving it to the Trash keeps it.
+#[derive(Clone, Copy)]
+struct FileId {
+    dev: u64,
+    ino: u64,
+}
+
+fn file_id(path: impl AsRef<std::path::Path>) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).ok()?;
+    Some(FileId {
+        dev: m.dev(),
+        ino: m.ino(),
+    })
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Hour, minute and second of `epoch` in the local time zone.
+fn local_hms(epoch: libc::time_t) -> (u32, u32, u32) {
+    // SAFETY: `localtime_r` only writes into the `tm` it is given.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&epoch, &mut tm).is_null() {
+            return (99, 0, 0);
+        }
+        (tm.tm_hour as u32, tm.tm_min as u32, tm.tm_sec as u32)
+    }
+}
+
+/// Move the file the self-test put in the Trash back to `to`, so that a run
+/// leaves nothing behind. The Trash cannot be listed without Full Disk Access,
+/// but an exact path in it can be stat'ed and moved: the file is found by name
+/// and told from the demo files of earlier runs by its identity. When the name
+/// is already taken, macOS keeps the old file and names the new one after the
+/// time of the move (`lime.pdf 09-50-09-909.pdf`), so every millisecond
+/// between `moved.start` and `moved.end` is tried as well.
+fn take_back(
+    name: &str,
+    id: FileId,
+    moved: std::ops::Range<u64>,
+    to: &std::path::Path,
+) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let Some(home) = std::env::var_os("HOME") else {
+        return Err("no home folder".into());
+    };
+    let trash = std::path::Path::new(&home).join(".Trash");
+    let ext = name
+        .rfind('.')
+        .filter(|&i| i > 0)
+        .map(|i| &name[i..])
+        .unwrap_or("");
+    let timed = (moved.start / 1000..=moved.end / 1000).flat_map(|sec| {
+        let (h, m, s) = local_hms(sec as libc::time_t);
+        (0..1000).map(move |ms| format!("{name} {h:02}-{m:02}-{s:02}-{ms:03}{ext}"))
+    });
+    std::iter::once(name.to_string())
+        .chain(timed)
+        .find_map(|c| {
+            let p = trash.join(&c);
+            let m = std::fs::metadata(&p).ok()?;
+            ((m.dev(), m.ino()) == (id.dev, id.ino)).then_some(p)
+        })
+        .ok_or_else(|| "not found in the Trash".to_string())
+        .and_then(|p| std::fs::rename(&p, to).map_err(|e| e.to_string()))
+}
+
 impl Selftest {
     pub fn new() -> Self {
         let now = Instant::now();
@@ -106,6 +278,12 @@ impl Selftest {
             view_before_delete: None,
             list_row: None,
             file: None,
+            queue: std::collections::VecDeque::new(),
+            path: Vec::new(),
+            clicked: None,
+            list_node: None,
+            under_temp: false,
+            trash_facts: None,
             settled_at: None,
         }
     }
@@ -373,7 +551,11 @@ impl Selftest {
                         app.current == expected,
                         format!("view is {:?}, expected {expected:?}", app.current),
                     );
-                    self.check("list row click focuses it", app.focus_node == Some(k), "");
+                    self.check(
+                        "list row click focuses it",
+                        app.focus_node == Some(k),
+                        format!("focus is {:?}", app.focus_node),
+                    );
                     let drilled = app.list_view.as_ref().map(|l| l.node);
                     self.check(
                         "list row click drills the list",
@@ -429,6 +611,13 @@ impl Selftest {
             "map has cells",
             !app.cells.is_empty(),
             format!("{} cells", app.cells.len()),
+        );
+        // the tree is a folder, not a whole disk: its map is only what was scanned
+        let free_cells = app.cells.iter().filter(|c| c.free).count();
+        self.check(
+            "a folder's map shows no free space",
+            free_cells == 0,
+            format!("{free_cells} free-space cells"),
         );
         self.check_labels(app);
         // the root's total is exactly the sum of its children
@@ -530,17 +719,10 @@ impl Selftest {
             self.check("incremental delete", false, "nothing scanned");
             return;
         };
-        let temp = std::env::temp_dir();
-        let temp = temp.canonicalize().unwrap_or(temp);
-        let under_temp = app
-            .roots
-            .first()
-            .map(|r| r.path.canonicalize().unwrap_or_else(|_| r.path.clone()))
-            .is_some_and(|p| p.starts_with(&temp));
-        if !under_temp {
+        if !root_under_temp(app) {
             println!(
                 "[selftest] DELETE skipped (root is not under {})",
-                temp.display()
+                std::env::temp_dir().display()
             );
             return;
         }
@@ -560,7 +742,9 @@ impl Selftest {
         let parent = std::path::Path::new(&path)
             .parent()
             .map(|p| p.to_path_buf());
-        match trash::delete(&path) {
+        let id = file_id(std::path::Path::new(&path));
+        let moved_from = now_ms();
+        match super::move_to_trash(std::path::Path::new(&path)) {
             Ok(()) => {
                 println!(
                     "[selftest] DELETE trash '{}' ({})",
@@ -569,6 +753,8 @@ impl Selftest {
                 );
                 app.remove_node(i);
                 self.trashed = Some((name, parent.unwrap_or_default()));
+                self.trash_facts =
+                    id.map(|id| (id, moved_from.saturating_sub(500), now_ms() + 500));
             }
             Err(e) => self.check("incremental delete", false, format!("trash failed: {e}")),
         }
@@ -612,9 +798,582 @@ impl Selftest {
                 .all(|r| !matches!(r.status, RootStatus::Scanning)),
             "",
         );
+        self.put_back();
     }
 
-    fn finish(&mut self, _ctx: &egui::Context) {
+    /// Undo the move once it has been verified, so no demo file is left in
+    /// the Trash. Not a check on the app: a failure is only reported.
+    fn put_back(&mut self) {
+        let (Some((name, parent)), Some((id, from, to))) =
+            (self.trashed.take(), self.trash_facts.take())
+        else {
+            return;
+        };
+        let moved = from..now_ms().max(to) + 500;
+        let to = parent.join(&name);
+        match take_back(&name, id, moved, &to) {
+            Ok(()) => println!("[selftest] put '{name}' back from the Trash"),
+            Err(e) => println!(
+                "[selftest] NOTE '{name}' stays in the Trash ({e}); empty the Trash to get rid of it"
+            ),
+        }
+    }
+
+    // -- offscreen pass ------------------------------------------------------
+    //
+    // Called once per frame, before the frame runs: it checks what the
+    // previous input did and returns the input for the frame about to run.
+
+    pub fn drive(&mut self, app: &mut App) -> (Vec<egui::Event>, egui::Modifiers) {
+        self.frames += 1;
+        if self.start.elapsed() > Duration::from_secs(120) {
+            self.check("timeout", false, "the run exceeded 120s");
+            self.conclude();
+        }
+        if self.settled_at.is_none() {
+            if app.roots.is_empty() {
+                // a folder that cannot be scanned shows an error instead of a root
+                if self.start.elapsed() > Duration::from_secs(2) {
+                    let why = app
+                        .error
+                        .as_ref()
+                        .map(|e| e.0.as_str())
+                        .unwrap_or("nothing was scanned");
+                    self.check("scan finished", false, why);
+                    self.conclude();
+                }
+            } else if app
+                .roots
+                .iter()
+                .all(|r| !matches!(r.status, RootStatus::Scanning))
+            {
+                self.settled_at = Some(Instant::now());
+            }
+        }
+        let settled = self
+            .settled_at
+            .is_some_and(|t| t.elapsed() >= Duration::from_millis(300));
+        let primary = egui::PointerButton::Primary;
+        let none = egui::Modifiers::NONE;
+        let at =
+            |app: &App, want: Option<u32>| format!("view is {:?}, expected {want:?}", app.current);
+
+        match self.phase {
+            // 0: wait for the scan, report
+            0 if settled => {
+                self.report(app);
+                self.bump();
+            }
+            // 1: click the name band of the biggest folder
+            1 if self.wait(0.2) => {
+                let kids = app
+                    .current
+                    .map(|c| app.arena.child_list(c))
+                    .unwrap_or_default();
+                let best = kids
+                    .into_iter()
+                    .filter(|&i| {
+                        let n = &app.arena.nodes[i as usize];
+                        n.is_dir && n.first_child.is_some()
+                    })
+                    .max_by_key(|i| app.arena.nodes[*i as usize].size);
+                self.nav_from = app.current;
+                match best.and_then(|b| cell_point(app, b).map(|p| (b, p))) {
+                    Some((b, p)) => {
+                        println!(
+                            "[selftest] CLICK '{}' ({})",
+                            app.arena.nodes[b as usize].name,
+                            human_size(app.arena.nodes[b as usize].size)
+                        );
+                        self.entered = Some(b);
+                        self.click_at(p, primary, 1);
+                        self.bump();
+                    }
+                    None => {
+                        self.check("click zooms into a folder", false, "no folder on screen");
+                        self.conclude();
+                    }
+                }
+            }
+            // 2: the click zoomed in; then type into the search field
+            2 if self.wait(0.7) => {
+                self.check(
+                    "click zooms into a folder",
+                    app.current == self.entered,
+                    at(app, self.entered),
+                );
+                self.check("zoom animation ends", app.zoom.is_none(), "");
+                match super::hotspot("search", 0) {
+                    Some(r) => {
+                        self.click_at(r.center(), primary, 1);
+                        let q = search_query(app, self.entered.unwrap_or_default());
+                        println!("[selftest] TYPE {q:?} into the search field");
+                        self.after(4, egui::Event::Text(q));
+                        self.bump();
+                    }
+                    None => {
+                        self.check(
+                            "typing in the search field searches",
+                            false,
+                            "no search field on screen",
+                        );
+                        self.conclude();
+                    }
+                }
+            }
+            // 3: typing searched; then erase the query with Backspace
+            3 if self.wait(0.6) => {
+                let q = app.search_query.clone();
+                self.check(
+                    "typing in the search field searches",
+                    app.matcher.is_some()
+                        && !app.search_results.is_empty()
+                        && q.chars().count() == 1,
+                    format!("query {q:?}: {} results", app.search_results.len()),
+                );
+                println!("[selftest] KEY Backspace (in the search field)");
+                self.key(egui::Key::Backspace, none);
+                self.bump();
+            }
+            // 4: the query is gone and the view did not move; then ⌘[ while the field still has the focus
+            4 if self.wait(0.5) => {
+                self.check(
+                    "erasing the query clears the search",
+                    app.search_query.is_empty() && app.matcher.is_none(),
+                    format!(
+                        "query {:?}, matcher {}",
+                        app.search_query,
+                        app.matcher.is_some()
+                    ),
+                );
+                println!("[selftest] KEY ⌘[ (the search field still has the focus)");
+                self.key(egui::Key::OpenBracket, egui::Modifiers::COMMAND);
+                self.bump();
+            }
+            // 5: ⌘[ went back; then Esc leaves the field
+            5 if self.wait(0.6) => {
+                self.check(
+                    "⌘[ goes back while the search field has the focus",
+                    app.current == self.nav_from,
+                    at(app, self.nav_from),
+                );
+                println!("[selftest] KEY Escape (leaves the search field)");
+                self.key(egui::Key::Escape, none);
+                self.bump();
+            }
+            // 6: the field is out of focus: Alt+→ goes forward again
+            6 if self.wait(0.4) => {
+                println!("[selftest] KEY Alt+→");
+                self.key(egui::Key::ArrowRight, egui::Modifiers::ALT);
+                self.bump();
+            }
+            // 7: it did; Alt+← comes back
+            7 if self.wait(0.6) => {
+                self.check(
+                    "Alt+→ goes forward",
+                    app.current == self.entered,
+                    at(app, self.entered),
+                );
+                println!("[selftest] KEY Alt+←");
+                self.key(egui::Key::ArrowLeft, egui::Modifiers::ALT);
+                self.bump();
+            }
+            // 8: back where it started; from here, click down to a folder with files
+            8 if self.wait(0.6) => {
+                self.check(
+                    "Alt+← goes back",
+                    app.current == self.nav_from,
+                    at(app, self.nav_from),
+                );
+                self.path.clear();
+                self.clicked = None;
+                self.bump();
+            }
+            // 9: click the largest folder on screen that holds a file below it,
+            // until a file is big enough to click. One step at a time: a folder
+            // too small to be drawn cannot be clicked, so it is never aimed at.
+            9 => {
+                let walking = "clicks walk down to a folder with files";
+                if !self.queue.is_empty() || app.zoom.is_some() {
+                    if self.wait(8.0) {
+                        self.check(walking, false, "a zoom did not end");
+                        self.conclude();
+                    }
+                } else if !self.wait(0.25) {
+                    // let the new view settle
+                } else if self.clicked.is_some_and(|(from, _)| from == app.current) {
+                    let n = self.clicked.map(|(_, n)| n).unwrap_or_default();
+                    self.check(
+                        walking,
+                        false,
+                        format!(
+                            "clicking '{}' did not zoom in",
+                            shorten(&app.arena.nodes[n as usize].name, 40)
+                        ),
+                    );
+                    self.conclude();
+                } else if let Some(f) = visible_file(app) {
+                    self.check(
+                        walking,
+                        true,
+                        format!(
+                            "'{}' on screen after {} click(s)",
+                            shorten(&app.arena.nodes[f as usize].name, 40),
+                            self.path.len()
+                        ),
+                    );
+                    self.bump();
+                } else if self.path.len() >= 16 {
+                    self.check(
+                        walking,
+                        false,
+                        "16 folders deep and still no file on screen",
+                    );
+                    self.conclude();
+                } else {
+                    match folder_on_the_way_down(app) {
+                        Some((n, p)) => {
+                            println!(
+                                "[selftest] CLICK '{}' ({}) on the way down",
+                                shorten(&app.arena.nodes[n as usize].name, 40),
+                                human_size(app.arena.nodes[n as usize].size)
+                            );
+                            self.clicked = Some((app.current, n));
+                            self.path.push(n);
+                            self.click_at(p, primary, 1);
+                            self.mark = Instant::now();
+                        }
+                        None => {
+                            self.check(
+                                walking,
+                                false,
+                                "no folder with a file below it is on screen",
+                            );
+                            self.conclude();
+                        }
+                    }
+                }
+            }
+            // 10: double-click a file
+            10 if self.wait(0.5) => {
+                match visible_file(app).and_then(|f| cell_point(app, f).map(|p| (f, p))) {
+                    Some((f, p)) => {
+                        println!(
+                            "[selftest] DOUBLE-CLICK '{}'",
+                            shorten(&app.arena.nodes[f as usize].name, 44)
+                        );
+                        self.file = Some(f);
+                        self.click_at(p, primary, 2);
+                        self.bump();
+                    }
+                    None => {
+                        self.check("double-click asks before opening", false, "no visible file");
+                        self.conclude();
+                    }
+                }
+            }
+            // 11: it asked; click Cancel
+            11 if self.wait(0.8) => {
+                self.check(
+                    "double-click asks before opening",
+                    self.file.is_some_and(|f| app.confirm_open == Some(f)),
+                    "",
+                );
+                self.click_hotspot("open-cancel");
+                self.bump();
+            }
+            // 12: the dialog is gone; right-click the file
+            12 if self.wait(0.5) => {
+                self.check(
+                    "Cancel closes the ask-to-open dialog",
+                    app.confirm_open.is_none(),
+                    "",
+                );
+                if let Some(p) = self.file.and_then(|f| cell_point(app, f)) {
+                    println!("[selftest] RIGHT-CLICK the file");
+                    self.click_at(p, egui::PointerButton::Secondary, 1);
+                }
+                self.bump();
+            }
+            // 13: the menu is open; pick "Move to Trash…"
+            13 if self.wait(0.5) => {
+                self.check(
+                    "right-click opens the menu",
+                    self.file
+                        .is_some_and(|f| app.menu.as_ref().is_some_and(|m| m.node == f)),
+                    "",
+                );
+                println!("[selftest] CLICK 'Move to Trash…'");
+                self.click_hotspot("Move to Trash…");
+                self.bump();
+            }
+            // 14: it asks first: answer (only a temp folder's file is really trashed)
+            14 if self.wait(0.5) => {
+                self.check(
+                    "the menu item asks before trashing",
+                    self.file.is_some_and(|f| app.confirm_trash == Some(f)) && app.menu.is_none(),
+                    "",
+                );
+                self.under_temp = root_under_temp(app);
+                let answer = if self.under_temp {
+                    if let Some(f) = self.file {
+                        let path = app.node_path(f);
+                        self.trashed = Some((
+                            app.arena.nodes[f as usize].name.clone(),
+                            std::path::Path::new(&path)
+                                .parent()
+                                .map(|p| p.to_path_buf())
+                                .unwrap_or_default(),
+                        ));
+                        // the click is a few frames away; put_back widens the end
+                        self.trash_facts = file_id(std::path::Path::new(&path))
+                            .map(|id| (id, now_ms().saturating_sub(500), now_ms() + 1500));
+                    }
+                    self.view_before_delete = Some(app.current);
+                    "Move to Trash"
+                } else {
+                    "Cancel"
+                };
+                println!(
+                    "[selftest] CLICK '{answer}'{}",
+                    if self.under_temp {
+                        ""
+                    } else {
+                        " (the file is not under the temp folder, so it must stay)"
+                    }
+                );
+                self.click_hotspot(if self.under_temp {
+                    "trash-confirm"
+                } else {
+                    "trash-cancel"
+                });
+                self.bump();
+            }
+            // 15: what the answer did
+            15 if self.wait(0.8) => {
+                if self.under_temp {
+                    self.verify_delete(app);
+                } else {
+                    self.check(
+                        "Cancel keeps the file",
+                        self.file.is_some_and(|f| {
+                            app.confirm_trash.is_none() && !app.arena.nodes[f as usize].dead
+                        }),
+                        "",
+                    );
+                }
+                self.bump();
+            }
+            // 16: find a folder to open the contents browser for (zoom out
+            // when the current one holds files only); right-click it
+            16 => {
+                let folder = app
+                    .cells
+                    .iter()
+                    .filter(|c| c.rect.width() > 60.0 && c.rect.height() > 30.0)
+                    .filter_map(|c| c.node)
+                    .filter(|&n| {
+                        let kn = &app.arena.nodes[n as usize];
+                        kn.is_dir && kn.first_child.is_some()
+                    })
+                    .max_by_key(|n| app.arena.nodes[*n as usize].size);
+                match folder.and_then(|n| cell_point(app, n).map(|p| (n, p))) {
+                    Some((n, p)) => {
+                        println!(
+                            "[selftest] RIGHT-CLICK the folder '{}'",
+                            shorten(&app.arena.nodes[n as usize].name, 44)
+                        );
+                        self.list_node = Some(n);
+                        self.click_at(p, egui::PointerButton::Secondary, 1);
+                        self.bump();
+                    }
+                    None if self.queue.is_empty()
+                        && app.zoom.is_none()
+                        && !self.wait(4.0)
+                        && !app
+                            .current
+                            .is_none_or(|c| app.arena.nodes[c as usize].is_root) =>
+                    {
+                        println!("[selftest] KEY Escape (zoom out to find a folder)");
+                        self.key(egui::Key::Escape, none);
+                    }
+                    None => {
+                        self.check(
+                            "the menu item opens the contents browser",
+                            false,
+                            "no folder with contents on screen",
+                        );
+                        self.conclude();
+                    }
+                }
+            }
+            // 17: pick "List contents…"
+            17 if self.wait(0.5) => {
+                self.check(
+                    "right-click opens the menu for a folder",
+                    self.list_node
+                        .is_some_and(|n| app.menu.as_ref().is_some_and(|m| m.node == n)),
+                    "",
+                );
+                println!("[selftest] CLICK 'List contents…'");
+                self.click_hotspot("List contents…");
+                self.bump();
+            }
+            // 18: the list is open; click a row
+            18 if self.wait(0.6) => {
+                self.check(
+                    "the menu item opens the contents browser",
+                    self.list_node
+                        .is_some_and(|n| app.list_view.as_ref().is_some_and(|l| l.node == n)),
+                    format!("{:?}", app.list_view.as_ref().map(|l| l.node)),
+                );
+                let mut cache = std::collections::HashMap::new();
+                let kids = self
+                    .list_node
+                    .map(|n| super::layout::sorted_children(&app.arena, n, &mut cache))
+                    .unwrap_or_default();
+                let row = kids
+                    .iter()
+                    .take(12)
+                    .enumerate()
+                    .find(|(_, k)| {
+                        let kn = &app.arena.nodes[**k as usize];
+                        kn.is_dir && kn.first_child.is_some()
+                    })
+                    .or_else(|| kids.first().map(|k| (0, k)));
+                match row.and_then(|(i, k)| super::hotspot("list-row", i).map(|r| (*k, r))) {
+                    Some((k, r)) => {
+                        println!(
+                            "[selftest] CLICK the row '{}'{}",
+                            app.arena.nodes[k as usize].name,
+                            if app.arena.nodes[k as usize].is_dir {
+                                "/"
+                            } else {
+                                ""
+                            }
+                        );
+                        self.list_row = Some(k);
+                        self.click_at(r.center(), primary, 1);
+                        self.bump();
+                    }
+                    None => {
+                        self.check("list row click enters it in the map", false, "no row");
+                        self.conclude();
+                    }
+                }
+            }
+            // 19: verify what the click did
+            19 if self.wait(0.8) => {
+                if let Some(k) = self.list_row {
+                    let kn = &app.arena.nodes[k as usize];
+                    let expected = if kn.is_dir { Some(k) } else { kn.parent };
+                    self.check(
+                        "list row click enters it in the map",
+                        app.current == expected,
+                        format!("view is {:?}, expected {expected:?}", app.current),
+                    );
+                    self.check(
+                        "list row click focuses it",
+                        app.focus_node == Some(k),
+                        format!("focus is {:?}", app.focus_node),
+                    );
+                    let drilled = app.list_view.as_ref().map(|l| l.node);
+                    self.check(
+                        "list row click drills the list",
+                        kn.first_child.is_none() || !kn.is_dir || drilled == Some(k),
+                        format!("list shows {drilled:?}, row is {k}"),
+                    );
+                }
+                app.list_view = None;
+                self.conclude();
+            }
+            _ => {}
+        }
+
+        let events = self.due();
+        // key handling reads the frame's modifier state, not the event's
+        let modifiers = events
+            .iter()
+            .find_map(|e| match e {
+                egui::Event::Key {
+                    modifiers,
+                    pressed: true,
+                    ..
+                } => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or(none);
+        (events, modifiers)
+    }
+
+    /// Input to inject after `frames` more frames.
+    fn after(&mut self, frames: u32, event: egui::Event) {
+        self.queue.push_back((frames, event));
+    }
+
+    /// Move the pointer to `p` and press and release `button` `times` times,
+    /// press and release one frame apart.
+    fn click_at(&mut self, p: egui::Pos2, button: egui::PointerButton, times: u32) {
+        self.after(0, egui::Event::PointerMoved(p));
+        let mut wait = 1;
+        for _ in 0..times {
+            for pressed in [true, false] {
+                self.after(
+                    wait,
+                    egui::Event::PointerButton {
+                        pos: p,
+                        button,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                );
+                wait += 1;
+            }
+        }
+    }
+
+    /// Click the control called `name`.
+    fn click_hotspot(&mut self, name: &'static str) {
+        match super::hotspot(name, 0) {
+            Some(r) => self.click_at(r.center(), egui::PointerButton::Primary, 1),
+            None => self.check(name, false, "the control is not on screen"),
+        }
+    }
+
+    fn key(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+        for pressed in [true, false] {
+            self.after(
+                0,
+                egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers,
+                },
+            );
+        }
+    }
+
+    /// The events whose wait is over.
+    fn due(&mut self) -> Vec<egui::Event> {
+        let mut out = Vec::new();
+        while let Some((wait, _)) = self.queue.front() {
+            if *wait > 0 {
+                if let Some(front) = self.queue.front_mut() {
+                    front.0 -= 1;
+                }
+                break;
+            }
+            if let Some((_, event)) = self.queue.pop_front() {
+                out.push(event);
+            }
+        }
+        out
+    }
+
+    /// Print the verdict and exit: 0 when every check passed, 1 otherwise.
+    fn conclude(&mut self) -> ! {
         let failed: Vec<&str> = self.checks.iter().filter(|c| !c.1).map(|c| c.0).collect();
         let pass = !self.checks.is_empty() && failed.is_empty();
         println!(
@@ -628,8 +1387,10 @@ impl Selftest {
             }
         );
         println!("[selftest] RESULT {}", if pass { "PASS" } else { "FAIL" });
-        self.phase = u32::MAX;
-        // the exit code tells scripts how it went
         std::process::exit(if pass { 0 } else { 1 });
+    }
+
+    fn finish(&mut self, _ctx: &egui::Context) {
+        self.conclude();
     }
 }

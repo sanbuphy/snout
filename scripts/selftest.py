@@ -4,6 +4,11 @@
     python3 scripts/selftest.py                 # screenshots in target/selftest
     python3 scripts/selftest.py OUT_DIR
 
+Each theme runs twice. First off screen, with the interface driven by real
+clicks and keystrokes (no window); then in a window, to take a screenshot of
+every step. One demo file is moved to your Trash on each pass and put back
+right after, so nothing stays behind.
+
 Needs macOS with an APFS disk (the demo tree is built from clones) and a
 release build: `cargo build --release` first. Exits with 1 when any check
 fails.
@@ -39,15 +44,18 @@ def window_id():
     return ids[0] if ids else None
 
 
-def run(theme, tree, out):
-    cmd = [BIN, "--selftest", "--theme", theme, "--window", GEOMETRY, tree]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, bufsize=1)
-    shot_at = None
+def run(theme, tree, out, windowed):
+    """One pass. Off screen the interface is driven by input events; in a
+    window it is driven through its state, pausing wherever a screenshot
+    belongs."""
+    cmd = [BIN, "--selftest", "--theme", theme]
+    cmd += ["--window", GEOMETRY] if windowed else ["--headless"]
+    proc = subprocess.Popen(cmd + [tree], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, bufsize=1)
     for line in proc.stdout:
         line = line.rstrip()
         print("  " + line)
-        if "[selftest] SHOT " in line:
+        if windowed and "[selftest] SHOT " in line:
             name = line.split("SHOT ")[1].strip()
             # the view stays up for a couple of seconds; give it a moment to settle
             time.sleep(1.2)
@@ -73,7 +81,10 @@ def main():
         ok = True
         for theme in ("dark", "light"):
             print("== %s theme" % theme)
-            ok = run(theme, tree, out) and ok
+            print(" -- off screen, driven by clicks and keystrokes")
+            ok = run(theme, tree, out, windowed=False) and ok
+            print(" -- in a window, with screenshots")
+            ok = run(theme, tree, out, windowed=True) and ok
         print("RESULT %s — screenshots in %s" % ("PASS" if ok else "FAIL", out))
         sys.exit(0 if ok else 1)
     finally:

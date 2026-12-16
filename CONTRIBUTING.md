@@ -22,12 +22,16 @@ anywhere else.
 cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 cargo test --release
-python3 scripts/selftest.py      # drives the real window through 21 checks
+python3 scripts/selftest.py      # drives the real interface through 100+ checks
 ```
 
 All four must pass. The self-test builds a throwaway demo tree in your temp
-folder, takes screenshots into `target/selftest/`, and moves **one file of
-that throwaway tree** to your Trash — that is the feature it is testing.
+folder and runs the app in dark and light mode, each twice: off screen,
+driven by real clicks and keystrokes (the pass CI runs on every change), and
+in a window, for screenshots into `target/selftest/`. Every pass moves **one
+file of that throwaway tree** to your Trash — that is the feature it is
+testing — and puts it back right after. Adding a check there is the best way
+to show that a bug is fixed.
 
 ## Good first issues
 
@@ -44,8 +48,9 @@ engine) are welcome — open an issue first so we agree on the approach.
 - **Privacy is the product.** No logs, no history, no settings files, no
   network, no telemetry. Not even "anonymised". If a feature seems to need
   one of these, it needs to ask first and default to off.
-- **Never lose data.** Deleting goes through the Trash and asks first.
-  Opening a file asks first.
+- **Never lose data.** Deleting goes through the Trash — the system's own
+  API, never by scripting the Finder — and asks first. Opening a file asks
+  first.
 - **A path is personal data.** Thread names, window titles you print in
   tests, screenshots in pull requests: check twice that none of them carries
   a real path, user name or file name of yours.

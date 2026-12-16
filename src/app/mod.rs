@@ -5,7 +5,7 @@
 mod canvas;
 mod dialogs;
 mod layout;
-mod selftest;
+pub(crate) mod selftest;
 mod sidebar;
 mod toolbar;
 
@@ -68,7 +68,7 @@ pub fn run(opts: Options) -> Result<(), eframe::Error> {
     let initial = opts.initial.clone();
     let creator = move |cc: &eframe::CreationContext<'_>| {
         let app = App::new(
-            cc,
+            &cc.egui_ctx,
             &Options {
                 initial: initial.clone(),
                 theme: opts.theme,
@@ -89,10 +89,23 @@ pub fn run(opts: Options) -> Result<(), eframe::Error> {
             eframe::run_native(
                 NAME,
                 native(eframe::Renderer::Glow),
-                Box::new(move |cc| Ok(Box::new(App::new(cc, &opts)) as Box<dyn eframe::App>)),
+                Box::new(move |cc| {
+                    Ok(Box::new(App::new(&cc.egui_ctx, &opts)) as Box<dyn eframe::App>)
+                }),
             )
         }
     }
+}
+
+/// Move `path` to the Trash through the system's own API (`NSFileManager`).
+/// The trash crate would otherwise script the Finder, which needs an
+/// automation permission the first time, plays the Finder's sound and starts
+/// another process for every file.
+pub fn move_to_trash(path: &std::path::Path) -> Result<(), trash::Error> {
+    use trash::macos::{DeleteMethod, TrashContextExtMacos};
+    let mut trash = trash::TrashContext::new();
+    trash.set_delete_method(DeleteMethod::NsFileManager);
+    trash.delete(path)
 }
 
 // ---------------------------------------------------------------------------
@@ -363,7 +376,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, opts: &Options) -> Self {
+    pub fn new(ctx: &egui::Context, opts: &Options) -> Self {
         // GUI apps swallow stderr; keep panics visible in the sidebar so a
         // dying thread is never invisible (kept in memory only)
         std::panic::set_hook(Box::new(|info| {
@@ -447,7 +460,7 @@ impl App {
                 None
             },
         };
-        theme::install_fonts(&cc.egui_ctx, &app.scripts);
+        theme::install_fonts(ctx, &app.scripts);
         app.fonts_dirty = false;
         for p in &opts.initial {
             app.add_root(p.clone());
@@ -482,10 +495,39 @@ impl App {
 
     /// Switch the view with browser-style history tracking and a zoom
     /// transition from/to the rectangle of the folder being entered/left.
+    /// Show `view` as a new destination: the way here is remembered, and
+    /// the way forward is dropped.
     pub fn navigate_to(&mut self, view: Option<u32>) {
         if view == self.current {
             return;
         }
+        self.nav_back.push(self.current);
+        if self.nav_back.len() > 256 {
+            self.nav_back.remove(0);
+        }
+        // a new destination: there is no way forward from here any more
+        self.nav_forward.clear();
+        self.switch(view);
+    }
+
+    pub fn go_back(&mut self) {
+        if let Some(prev) = self.nav_back.pop() {
+            self.nav_forward.push(self.current);
+            self.switch(prev);
+        }
+    }
+
+    pub fn go_forward(&mut self) {
+        if let Some(next) = self.nav_forward.pop() {
+            self.nav_back.push(self.current);
+            self.switch(next);
+        }
+    }
+
+    /// Change the view, with its zoom animation. The history is left alone:
+    /// `navigate_to` records a new destination, `go_back` and `go_forward`
+    /// move along the recorded one.
+    fn switch(&mut self, view: Option<u32>) {
         if let Some(canvas) = self.layout_rect {
             let entering = view.is_some();
             let old_cells = std::mem::take(&mut self.cells);
@@ -511,11 +553,6 @@ impl App {
         } else {
             self.zoom = None;
         }
-        self.nav_back.push(self.current);
-        if self.nav_back.len() > 256 {
-            self.nav_back.remove(0);
-        }
-        self.nav_forward.clear();
         self.current = view;
         self.focus_node = None;
         self.menu = None;
@@ -530,20 +567,6 @@ impl App {
         }
         self.navigate_to(Some(node));
         true
-    }
-
-    pub fn go_back(&mut self) {
-        if let Some(prev) = self.nav_back.pop() {
-            self.nav_forward.push(self.current);
-            self.navigate_to(prev);
-        }
-    }
-
-    pub fn go_forward(&mut self) {
-        if let Some(next) = self.nav_forward.pop() {
-            self.nav_back.push(self.current);
-            self.navigate_to(next);
-        }
     }
 
     pub fn zoom_out(&mut self) {
@@ -1159,7 +1182,7 @@ impl App {
         let path = self.node_path(node);
         let name = self.arena.nodes[node as usize].name.clone();
         let size = self.arena.nodes[node as usize].size;
-        match trash::delete(&path) {
+        match move_to_trash(std::path::Path::new(&path)) {
             Ok(()) => {
                 self.remove_node(node);
                 self.set_status(format!(
@@ -1350,6 +1373,40 @@ fn keep_top_by_size(v: &mut Vec<(u64, u32)>, k: usize) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.ui(ctx);
+    }
+}
+
+thread_local! {
+    /// Where the named controls ended up in the frame being built — buttons,
+    /// menu items, rows — so the self-test can click them like a user would.
+    static HITS: std::cell::RefCell<Vec<(&'static str, egui::Rect)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Remember that the control called `name` covers `rect` this frame.
+pub fn hit(name: &'static str, rect: egui::Rect) {
+    HITS.with(|h| h.borrow_mut().push((name, rect)));
+}
+
+/// Where the control called `name` was in the frame that just ran; the `n`-th
+/// one, counted from the top, when several share a name (the rows of the
+/// contents browser).
+pub fn hotspot(name: &str, n: usize) -> Option<egui::Rect> {
+    HITS.with(|h| {
+        h.borrow()
+            .iter()
+            .filter(|(k, _)| *k == name)
+            .nth(n)
+            .map(|(_, r)| *r)
+    })
+}
+
+impl App {
+    /// One frame of the whole interface. It runs the same on screen and off
+    /// screen, which is what lets the self-test drive it with real input.
+    pub fn ui(&mut self, ctx: &egui::Context) {
+        HITS.with(|h| h.borrow_mut().clear());
         self.drain_messages();
         self.handle_drops(ctx);
         if self.fonts_dirty {
@@ -1524,6 +1581,19 @@ impl App {
             return;
         }
         if typing {
+            // ⌘[ and ⌘] edit no text, so they still go back and forward while
+            // the search field has the focus. Alt+← and Alt+→ move the caret
+            // by word in a text field, so those stay with the field.
+            if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::OpenBracket))
+                && self.can_back()
+            {
+                self.go_back();
+            }
+            if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::CloseBracket))
+                && self.can_forward()
+            {
+                self.go_forward();
+            }
             return;
         }
         if escape || backspace || up {

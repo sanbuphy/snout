@@ -152,8 +152,17 @@ fn main() {
 
     if args.headless {
         if args.selftest {
-            eprintln!("error: --selftest runs the window; drop --headless\n");
-            std::process::exit(2);
+            // with --headless the self-test runs the interface off screen
+            if args.paths.is_empty() {
+                eprintln!("error: --selftest needs a folder to scan\n");
+                std::process::exit(2);
+            }
+            app::selftest::offscreen(&app::Options {
+                initial: args.paths,
+                theme: args.theme.unwrap_or(ThemeMode::Dark),
+                window: None,
+                selftest: false,
+            });
         }
         if args.paths.is_empty() {
             eprintln!("error: --headless needs at least one folder\n\n{USAGE}");

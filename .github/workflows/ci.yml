@@ -13,7 +13,7 @@ concurrency:
 # sit in the queue until GitHub drops it.
 jobs:
   ci:
-    name: Format, lint, test, build
+    name: Format, lint, test, self-test, build
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +25,12 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --release
       - run: ./scripts/make-app.sh target/dist
+      # the interface off screen, driven by real clicks and keystrokes
+      - run: python3 scripts/demo_tree.py target/demo --scale 0.02 --blob-mib 32
+      - run: |
+          for theme in dark light; do
+            ./target/release/snout --selftest --headless --theme "$theme" target/demo | grep -v 'CHECK .* OK'
+          done
       - run: cd target/dist && ditto -c -k --keepParent snout.app snout-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:

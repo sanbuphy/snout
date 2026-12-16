@@ -112,11 +112,15 @@ pub fn build(
         .filter(|&i| include_node(&arena.nodes[i as usize], opts.show_files))
         .map(|i| arena.nodes[i as usize].size)
         .sum();
-    // root views include the volume's free space as a real-sized block
+    // The view of a whole volume includes its free space as a real-sized
+    // block. A folder's map shows only what was scanned: a 13 GiB folder on a
+    // disk with 90 GiB free would otherwise be a thin strip beside the
+    // hatching. (How full the volume is stays on the folder's card.)
     let free_bytes: Option<u64> = match current {
         Some(c) if opts.show_free && arena.nodes[c as usize].is_root => roots
             .iter()
             .find(|r| r.node == c)
+            .filter(|r| r.volume_root)
             .and_then(|r| r.volume)
             .filter(|v| v.free > 0)
             .map(|v| v.free),

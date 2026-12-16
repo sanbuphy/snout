@@ -329,6 +329,7 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
             );
             app.search_box = Some(resp.id);
             app.search_rect = Some(resp.rect);
+            super::hit("search", resp.rect);
             // Enter in the field opens the top match
             if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 if let Some(top) = app.search_results.first().map(|h| h.node) {

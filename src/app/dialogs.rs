@@ -175,11 +175,15 @@ fn trash_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         subject(ui, pal, &n, &path);
         ui.add_space(18.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if gfx::danger_button(ui, "Move to Trash").clicked() {
+            let yes = gfx::danger_button(ui, "Move to Trash");
+            super::hit("trash-confirm", yes.rect);
+            if yes.clicked() {
                 answer = Some(true);
             }
             ui.add_space(4.0);
-            if ui.button("Cancel").clicked() {
+            let no = ui.button("Cancel");
+            super::hit("trash-cancel", no.rect);
+            if no.clicked() {
                 answer = Some(false);
             }
         });
@@ -221,11 +225,15 @@ fn open_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         subject(ui, pal, &n, &path);
         ui.add_space(18.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if gfx::primary_button(ui, "Open").clicked() {
+            let yes = gfx::primary_button(ui, "Open");
+            super::hit("open-confirm", yes.rect);
+            if yes.clicked() {
                 answer = Some(true);
             }
             ui.add_space(4.0);
-            if ui.button("Cancel").clicked() {
+            let no = ui.button("Cancel");
+            super::hit("open-cancel", no.rect);
+            if no.clicked() {
                 answer = Some(false);
             }
         });
@@ -252,9 +260,16 @@ enum Pick {
     Trash,
 }
 
-fn menu_item(ui: &mut egui::Ui, icon: Icon, label: &str, danger: bool, pal: &Palette) -> bool {
+fn menu_item(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &'static str,
+    danger: bool,
+    pal: &Palette,
+) -> bool {
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
+    super::hit(label, rect);
     let hovered = ui.rect_contains_pointer(rect);
     if hovered {
         let bg = if danger {
@@ -612,6 +627,7 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                         Vec2::new(ui.available_width(), ROW_H),
                         Sense::click(),
                     );
+                    super::hit("list-row", rect);
                     if ui.rect_contains_pointer(rect) {
                         ui.painter().rect_filled(rect, 5.0, pal.card_hover);
                     }

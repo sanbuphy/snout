@@ -98,7 +98,7 @@ are welcome.
 |---|---|
 | Zoom into a folder | click it, or hover it and press `Enter` |
 | Zoom out | `Esc`, `Backspace`, `⌘↑` |
-| Back / forward | `⌘[`, `⌘]`, `Alt+←`, `Alt+→`, or the toolbar buttons |
+| Back / forward | `⌘[`, `⌘]`, `Alt+←`, `Alt+→`, or the toolbar buttons. `⌘[` and `⌘]` also work while you type in the search field |
 | Search | `⌘F`, then type; `Enter` opens the largest match |
 | Open a file | double-click — it asks first |
 | Actions | right-click: Open, Reveal in Finder, Copy path, Move to Trash… |
@@ -143,6 +143,10 @@ file, and never opens a network connection. Close the window and it is gone.
 The only traces are the ones you ask for: a file you moved to the Trash, a
 file you chose to open.
 
+Moving a file to the Trash calls the system's own API. snout does not script
+the Finder, so macOS never asks you to let it control Finder, and the file's
+path is not handed to another process.
+
 `SNOUT_DEBUG=1` turns on a diagnostic trace on stderr while it runs. It is
 off by default; when on, it prints the paths you scan, so read it before you
 paste it anywhere.
@@ -183,15 +187,22 @@ It takes two or three minutes and builds about 410,000 files that *claim*
 
 ```sh
 cargo test --release             # unit tests
-python3 scripts/selftest.py      # drives the real window: 21 checks + screenshots
+python3 scripts/selftest.py      # drives the real interface: 100+ checks + screenshots
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-`scripts/selftest.py` builds a small demo disk in your temp folder, runs the
-app in dark and light mode through scanning, zooming, searching, the context
-menu, both confirmation dialogs, a real move-to-Trash and the contents
-browser, and saves a screenshot of each step to `target/selftest/`.
+`scripts/selftest.py` builds a small demo disk in your temp folder and runs
+the app in dark and light mode, each twice: **off screen**, where the
+interface is driven by real clicks, right-clicks, double-clicks and
+keystrokes through the GUI library's own input pipeline — no window, no
+screen-recording permission, and the pass CI runs on every change; and **in a
+window**, for a screenshot of every step in `target/selftest/`. Both go
+through scanning, zooming, searching, the context menu, both confirmation
+dialogs, a real move-to-Trash and the contents browser. Every pass moves one
+file of the demo disk to your Trash and puts it back right after, so nothing
+is left behind. The off-screen pass alone: `snout --selftest --headless
+DemoDisk`.
 
 ### How the scan works
 
@@ -226,7 +237,7 @@ src/
     toolbar.rs  toolbar, breadcrumb, search, view options
     sidebar.rs  scan controls, locations, largest files, type legend
     dialogs.rs  context menu, confirmation dialogs, contents browser
-    selftest.rs the --selftest harness
+    selftest.rs drives the interface for --selftest (real input, off screen)
   kind.rs       file-type table
   theme.rs      colours, fonts, text styles
   gfx.rs        icons, buttons, text fitting
