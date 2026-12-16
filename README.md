@@ -317,6 +317,7 @@ scripts/
   make-zip.sh        fold it into the release archive, and check what unzip gets out of it
   release-gate.sh    the tag, Cargo.toml and the changelog have to say one version
   release-notes.py   a release's notes, from the changelog
+  accuracy.sh        the byte total of a scan is du -l's, with either walker
 ```
 
 ## Contributing

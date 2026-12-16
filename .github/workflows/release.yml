@@ -7,7 +7,8 @@ name: Release
 # runner of their own kind and taken through the same tests; the files that
 # pass are published with their checksums and a note of which run made them.
 # "Run workflow" on the Actions tab does all of it but publishing, and leaves
-# the files as artifacts of the run.
+# the files as artifacts of the run. Nothing is published before the byte
+# totals of its build have been measured against `du -l`'s.
 
 on:
   push:
@@ -51,6 +52,12 @@ jobs:
       - run: ./scripts/make-app.sh target/dist
       - name: The self-test, on the binary that is about to be published
         run: ./scripts/ci-selftest.sh target/dist/snout.app/Contents/MacOS/snout
+      - name: The byte totals are du -l's, with either walker
+        run: |
+          demo="$RUNNER_TEMP/snout-demo-accuracy"
+          python3 scripts/demo_tree.py "$demo" --scale 0.02 --blob-mib 32
+          ./scripts/accuracy.sh target/dist/snout.app/Contents/MacOS/snout \
+            "$demo" /Applications /System/Library
       - run: ./scripts/make-zip.sh target/dist
       - uses: actions/upload-artifact@v7
         with:
