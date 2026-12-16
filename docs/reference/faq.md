@@ -1,5 +1,8 @@
 # Questions and answers
 
+Something not working as it should, rather than a question?
+[When something goes wrong](./troubleshooting) takes them one by one.
+
 ## macOS says it cannot open snout, or cannot verify its developer
 
 The app is not notarized, and macOS holds such an app back once. Right-click
@@ -11,12 +14,26 @@ every release is built by the repository's own workflow from its tag, and
 comes with `SHA256SUMS` and a signed note of which commit made it.
 [Getting started](../guide/getting-started) says how to check a download.
 
+## macOS says snout is damaged and cannot be opened
+
+Something else is inside the app — a `._` file left behind by the unzipper.
+The archives on the Releases page were made again without them: take the app
+from the latest release, and unpack it in the Finder.
+[When something goes wrong](./troubleshooting) says more.
+
 ## A folder is unreadable, or the total is less than the disk holds
 
 macOS keeps a few folders to itself — `~/Library/Mail`, Time Machine backups,
 other users' homes. Let snout have **Full Disk Access** in *System Settings →
 Privacy & Security*, then rescan with `⌘R`. Running the binary from a terminal?
 It is the terminal that needs it. [Scanning](../guide/scanning) says more.
+
+## Where does "System Data" come from?
+
+Mostly space that belongs to no file you can open — local Time Machine
+snapshots above all — and files in places macOS keeps to itself, which a scan
+with Full Disk Access shows. [When something goes wrong](./troubleshooting)
+has it in detail.
 
 ## The map adds up to more than the disk's used space
 
@@ -83,3 +100,19 @@ its output before you post it.
 
 Yes, as with anything else in the Trash. The space is freed once the Trash is
 emptied — which is also when there is no going back.
+
+## How do I remove snout?
+
+Put `snout.app` in the Trash; there is nothing else of it. macOS's own note
+that you once granted it Full Disk Access is under *System Settings → Privacy
+& Security*, and goes with the **−** button.
+
+## How is it different from DaisyDisk, GrandPerspective or ncdu?
+
+In one table, in the README:
+[snout and the others](https://github.com/sanbuphy/snout#snout-and-the-others).
+
+## Why "snout"?
+
+A snout sniffs out what is hidden. This one sniffs out what is taking the
+space.

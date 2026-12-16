@@ -18,7 +18,7 @@ snout 把磁盘画成一张地图：每个文件是一个矩形，面积等于�
 每个版本都由仓库自己的
 [Release 工作流](https://github.com/sanbuphy/snout/actions/workflows/release.yml)
 从标签构建，在 GitHub 的机器上完成，并附有 `SHA256SUMS` 和一份签名说明，
-记下是哪次提交生成了这些文件。下载后可以核对：
+记下是哪次提交生成了这些文件。下载后可以核对——在压缩包解压出来的那个目录里：
 
 ```sh
 shasum -a 256 -c SHA256SUMS

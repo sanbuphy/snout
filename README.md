@@ -36,12 +36,17 @@ folder path in the middle, a source-list sidebar, the system font, SF
 Symbols, and the accent colour you picked in System Settings. Dark or light,
 it follows the system.
 
+[Why snout](#why-snout) · [Install](#install) · [Features](#features) · [Keyboard and mouse](#keyboard-and-mouse) · [How accurate is it](#how-accurate-is-it) · [How fast](#how-fast) · [Privacy](#privacy) · [Questions](#questions) · [Documentation](#documentation) · [Develop](#develop) · [Contributing](#contributing)
+
 ## Why snout
 
 There are good disk analyzers. SpaceSniffer and WinDirStat are for Windows,
 DaisyDisk is lovely but closed. snout is the one that is **native on Apple
 Silicon, open source, and leaves no trace**: no log files, no history, no
 settings, no network.
+
+The name says what it does: a snout sniffs out what is hidden — here, what is
+taking the space.
 
 | | |
 |---|---|
@@ -54,7 +59,23 @@ settings, no network.
 | **Safe** | deleting goes through the Trash and asks first; opening a file asks first |
 | **Free** | MIT. No account, no nag screen |
 
+### snout and the others
+
+As each one was when this was written; each one's own site says more.
+
+| | Runs on | Price | Source | What you see |
+|---|---|---|---|---|
+| **snout** | macOS | free | open, MIT | a treemap |
+| [DaisyDisk](https://daisydiskapp.com/) | macOS | paid | closed | a sunburst map |
+| [GrandPerspective](https://sourceforge.net/projects/grandperspectiv/) | macOS | free | open | a treemap |
+| [OmniDiskSweeper](https://www.omnigroup.com/omnidisksweeper/) | macOS | free | closed | a list, biggest first |
+| [ncdu](https://dev.yorhel.nl/ncdu) | macOS, Linux and others, in a terminal | free | open | a list, in text |
+| [SpaceSniffer](https://www.uderzo.it/main_products/space_sniffer/), [WinDirStat](https://windirstat.net/), [WizTree](https://antibody-software.com/wiztree/) | Windows | free | some of it open | a treemap |
+| *About This Mac → Storage* | macOS | built in | — | categories, with little detail |
+
 ## Install
+
+Needs macOS 12 or later.
 
 **Download:** grab `snout-macos-arm64.zip` (Apple Silicon) or
 `snout-macos-x86_64.zip` (Intel) from the
@@ -182,8 +203,8 @@ such file to open or to show.
 |---|---|
 | Zoom into a folder | click it, or hover it and press `Enter` |
 | Zoom out | `Esc`, `Backspace`, `⌘↑` |
-| Back / forward | `⌘[`, `⌘]`, `Alt+←`, `Alt+→`, or the toolbar buttons. `⌘[` and `⌘]` also work while you type in the search field |
-| Search | `⌘F`, then type; `Enter` opens the largest match |
+| Back / forward | `⌘[`, `⌘]`, `⌥←`, `⌥→`, or the toolbar buttons. `⌘[` and `⌘]` also work while you type in the search field |
+| Search | `⌘F`, then type; `Enter` goes to the largest match |
 | Show / hide the sidebar | `⌃⌘S`, the Finder's shortcut for it |
 | Open a file | double-click — it asks first |
 | Actions | right-click: Open, Reveal in Finder, Copy path, Move to Trash… |
@@ -197,12 +218,13 @@ such file to open or to show.
 Sizes are **allocated blocks** (`blocks × 512`), not logical sizes — the
 number `du` prints, and the number that matters when a disk is full. The
 Release workflow compares the totals with `du -l` before it publishes
-anything (`scripts/accuracy.sh`). One such comparison:
+anything (`scripts/accuracy.sh`). The time each one took, in one such
+comparison:
 
 | Tree | Files + folders | `du -l` | snout | snout with `SNOUT_WALKER=jwalk` |
 |---|---:|---:|---:|---:|
 | `/Applications` (with Xcode) | 960,810 | 17.75 s | **1.89 s** | 6.99 s |
-| demo disk, 366 GiB of APFS clones | 481,471 | 11.34 s | **1.16 s** | 3.66 s |
+| a test tree, 366 GiB of APFS clones | 481,471 | 11.34 s | **1.16 s** | 3.66 s |
 | `/System/Library` | 475,429 | 8.20 s | **1.40 s** | 3.59 s |
 
 Each total matched `du -l` to the byte, with both scanners. Measured with
@@ -218,7 +240,7 @@ A few things work the way `du` works, on purpose:
   2 GB; deleting one frees nothing.
 - **Firmlinks** are followed once: on a whole-disk scan, `/Users` and
   `/System/Volumes/Data/Users` are the same files and are counted once.
-- **Symlinks** are never followed and count as their few bytes.
+- **Symlinks** are never followed and count as nothing, as in `du`.
 - Folders macOS keeps to itself (`~/Library/Mail`, Time Machine backups,
   other users' homes) are only readable with **Full Disk Access**. Grant it to
   your terminal (or to snout.app) in *System Settings → Privacy & Security*.
@@ -233,7 +255,7 @@ with `--headless`, otherwise in a real window that opens, scans, zooms and
 closes by itself. Apple M4 with ten cores, dark appearance, in a window on
 screen, three scans of each tree:
 
-| A frame, while the scan fills the map | Demo disk, 481,471 entries | `/System/Library`, 475,429 entries |
+| A frame, while the scan fills the map | Test tree, 481,471 entries | `/System/Library`, 475,429 entries |
 |---|---:|---:|
 | Average | **1.9 ms** | **1.8 ms** |
 | 95th percentile | **3.4 ms** | **3.4 ms** |
@@ -251,7 +273,7 @@ Off screen — where a process gets none of the priority macOS gives a window
 on screen, and where 0.1.1 can be compared like with like — a frame during
 the scan went from 9.0 ms on average (22.9 at the 95th percentile, 93 at
 worst) to 4.9 (13, 24–49). Reading the tree is as fast as ever: 1.2 s for
-the demo disk, 1.9 s for `/Applications`. And the tree takes less memory
+the test tree, 1.9 s for `/Applications`. And the tree takes less memory
 than it did: the 165,000 folders among `/System/Library`'s 475,000 entries
 are held in 84 MiB, where they took 103.
 
@@ -294,6 +316,10 @@ Scanning DemoDisk ...
   █    3.9 GiB    1.1%  private/
 ```
 
+`DemoDisk` here is a *test tree*: real files, made by `scripts/demo_tree.py`
+out of APFS clones for the self-test and the bench. It is not the disk that
+`--demo` makes up in memory. Any folder goes.
+
 ## Try it on a demo disk
 
 Don't want to point it at your own files yet? Open snout on a disk that is
@@ -310,6 +336,27 @@ leaves it. *Move to Trash* takes the file out of the map and moves nothing on
 your Mac; *Open* and *Reveal in Finder* are greyed out. The window shows that
 disk and nothing else — drop a folder on it and it says so.
 
+## Questions
+
+- **macOS says it cannot open snout, or that it is damaged.** The app is not
+  notarized, so macOS holds it back once: right-click, **Open**. A "damaged"
+  one was unpacked by something other than Archive Utility.
+  [When something goes wrong](https://sanbuphy.github.io/snout/reference/troubleshooting)
+  says what to do.
+- **A folder is empty, or the total is short.** macOS keeps a few folders to
+  itself; they need **Full Disk Access** —
+  [Scanning](https://sanbuphy.github.io/snout/guide/scanning).
+- **Why is a number different from the Finder's?** The Finder shows logical
+  sizes; snout shows the blocks a file occupies —
+  [How sizes are counted](https://sanbuphy.github.io/snout/reference/sizes).
+- **Where are the settings?** There are none, on purpose: nothing is left
+  behind.
+- **Intel Macs?** There is a build. It has not been confirmed on an Intel Mac
+  itself yet — reports are welcome.
+- **How do I remove it?** Put `snout.app` in the Trash. That is all of it.
+
+More in [Questions and answers](https://sanbuphy.github.io/snout/reference/faq).
+
 ## Documentation
 
 Everything about snout is written down at
@@ -319,7 +366,8 @@ and in Chinese:
 - **Guide** — every feature, with the animations: the map, zooming, search,
   the contents browser, file types, freeing space, the demo disk
 - **Reference** — the command line, every shortcut, how sizes are counted,
-  how fast it is, what it touches for privacy, questions and answers
+  how fast it is, what it touches for privacy, questions and answers, and what
+  to do when something goes wrong
 - **Contributing** — the rules of the project, the tests, *Making snout
   faster*, and what a port to **Windows or Linux** takes
 
@@ -332,7 +380,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 ./target/release/snout --bench DemoDisk   # what a frame costs; --headless to measure off screen
 python3 scripts/make-pictures.py    # this page's animations and stills, on the demo disk (Pillow)
-cd docs && npm install && npm run docs:dev    # the documentation site, at http://localhost:5173/snout/
+cd docs && npm ci && npm run docs:dev    # the documentation site, at http://localhost:5173/snout/
 ```
 
 `scripts/selftest.py` builds a small demo disk in your temp folder and runs

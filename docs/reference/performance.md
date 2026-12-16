@@ -13,7 +13,7 @@ for the scan to finish.
 otherwise in a real window that opens, scans, zooms and closes by itself. Apple
 M4 with ten cores, dark appearance, in a window on screen, three scans of each tree:
 
-| A frame, while the scan fills the map | Demo disk, 481,471 entries | `/System/Library`, 475,429 entries |
+| A frame, while the scan fills the map | Test tree, 481,471 entries | `/System/Library`, 475,429 entries |
 |---|---:|---:|
 | Average | **1.9 ms** | **1.8 ms** |
 | 95th percentile | **3.4 ms** | **3.4 ms** |
@@ -30,7 +30,7 @@ repainted while nothing changes.
 Off screen — where a process gets none of the priority macOS gives a window on
 screen, and where 0.1.1 can be compared like with like — a frame during the
 scan went from 9.0 ms on average (22.9 at the 95th percentile, 93 at worst) to
-4.9 (13, 24–49). Reading the tree is as fast as ever: 1.2 s for the demo disk,
+4.9 (13, 24–49). Reading the tree is as fast as ever: 1.2 s for the test tree,
 1.9 s for `/Applications`.
 
 ## How the scan works
@@ -47,6 +47,9 @@ The map is drawn with Metal, through wgpu; zooming is an animation, not a
 redraw.
 
 ## Measure it yourself
+
+`DemoDisk` is a *test tree* — real files, built out of APFS clones — and not
+the disk that `--demo` makes up in memory:
 
 ```sh
 python3 scripts/demo_tree.py DemoDisk --scale 0.1    # a tree to scan: APFS clones, next to no space

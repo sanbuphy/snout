@@ -22,7 +22,8 @@ unzip it, and put `snout.app` in `/Applications`.
 Every release is built by the
 [Release workflow](https://github.com/sanbuphy/snout/actions/workflows/release.yml)
 from its own tag, on GitHub's machines, and comes with `SHA256SUMS` and a
-signed note of which commit made the files. To check a download against them:
+signed note of which commit made the files. To check a download against them,
+in the folder the archive was unpacked into:
 
 ```sh
 shasum -a 256 -c SHA256SUMS

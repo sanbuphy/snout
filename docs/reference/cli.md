@@ -1,8 +1,8 @@
 # Command line
 
 The app is one executable. Run it with no arguments and it opens a window;
-with the options below, it works on a terminal instead. `snout --help` prints
-all of it.
+some of the options below change that window, and `--headless` makes it work
+on a terminal instead. `snout --help` prints all of it.
 
 ```text
 snout [PATH...]                 Launch the GUI (paths are scanned on startup)
@@ -23,7 +23,8 @@ snout --headless [OPT] PATH...  Print a disk usage report, no GUI
 | `--no-progress` | leave the progress line out of the report |
 | `--bench` | measure what a frame costs — [How fast](./performance) |
 | `--showcase NAME` | play a scene in a window, for the README's pictures — [The demo disk and the pictures](../contributing/pictures) |
-| `--help`, `--version` | the help; the version |
+| `--selftest` | drive the interface by itself and report, for the project's own checks — [Tests and checks](../contributing/testing). It moves one file of the folder it is given to the Trash, and puts it back |
+| `--help`, `--version` | the help; the version. `-h` and `-V` for short |
 
 `--demo` is not for `--headless`, `--bench` or `--selftest`: it is a window on
 a disk that does not exist.
@@ -47,6 +48,9 @@ Scanning DemoDisk ...
   █   10.0 GiB    2.7%  opt/
   █    3.9 GiB    1.1%  private/
 ```
+
+`DemoDisk` here is a *test tree*: real files, made by `scripts/demo_tree.py`
+out of APFS clones for the self-test and the bench. Any folder goes.
 
 More than one folder can be given, and `--depth 2` breaks each of them down one
 level further. A path that is not a folder is skipped, with a note.

@@ -12,4 +12,6 @@ Short and simple:
 
 Maintainers may edit, remove or reject contributions and comments that break
 these rules, and may temporarily or permanently ban repeat offenders. If you
-feel treated unfairly, write to the maintainers privately.
+feel treated unfairly, write to the maintainer privately:
+`96160062+sanbuphy@users.noreply.github.com` — the address GitHub gives the
+account. It reaches the maintainer, and no one else.

@@ -41,6 +41,7 @@ const reference: Page[] = [
   { slug: 'performance', en: 'How fast', zh: '有多快' },
   { slug: 'privacy', en: 'Privacy', zh: '隐私' },
   { slug: 'faq', en: 'Questions and answers', zh: '常见问题' },
+  { slug: 'troubleshooting', en: 'When something goes wrong', zh: '出问题时' },
 ]
 
 const contributing: Page[] = [
@@ -246,8 +247,7 @@ export default defineConfig({
     'zh-CN': {
       label: '简体中文',
       lang: 'zh-CN',
-      link: '/zh-CN/',
-      description: '嗅出是谁吃掉了你的磁盘 —— 轻量、高性能的 macOS 树图磁盘空间分析器。',
+      description: '嗅出是谁吃掉了你的磁盘 —— 轻量、快速、高性能的 macOS 树图磁盘空间分析器。',
       themeConfig: {
         ...theme('zh'),
         search: {

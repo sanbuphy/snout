@@ -5,12 +5,12 @@ request. So is a step that is missing, and so is a translation.
 
 ## See them as they will be
 
-The site is [VitePress](https://vitepress.dev). Node is needed for it, and for
-nothing else in the repository:
+The site is [VitePress](https://vitepress.dev). Node 20 or later is needed for
+it, and for nothing else in the repository:
 
 ```sh
 cd docs
-npm install
+npm ci
 npm run docs:dev       # http://localhost:5173/snout/
 npm run docs:build     # into docs/.vitepress/dist — and it fails on a dead link
 npm run docs:check     # reads the pages that were built, and fails on a link that leads nowhere
@@ -31,6 +31,7 @@ runs both.
 docs/
   .vitepress/config.mts    both languages' menus, written once: each page's title in English and in Chinese
   .vitepress/theme/        the look: VitePress's theme, the colours of the app, the system font
+  .vitepress/check-links.mjs   reads the built pages, link by link: docs:check
   index.md                 the home page
   guide/ reference/ contributing/   the pages, in English
   zh-CN/                   the same pages, in Chinese, in the same order

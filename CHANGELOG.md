@@ -23,8 +23,8 @@ All notable changes to snout are documented here. The format follows
   VitePress, published to GitHub Pages by the Docs workflow from every push to
   `main`, and its changelog is this file.
 - **The demo disk: `snout --demo`.** A whole Mac's worth of files and folders
-  — 368,033 of them, Xcode, caches, a photo library, virtual machines, the
-  system's own folders — made up in memory. Nothing is read from disk for it,
+  — 368,033 files in 67,688 folders: Xcode, caches, a photo library, virtual
+  machines, the system's own folders — made up in memory. Nothing is read from disk for it,
   and nothing done to it touches a file: *Move to Trash* takes the file out
   of the map and nothing is moved on the Mac, and *Open* and *Reveal in
   Finder* are greyed out. The window shows that disk and nothing else, and

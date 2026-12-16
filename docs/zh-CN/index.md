@@ -7,7 +7,7 @@ description: 嗅出是谁吃掉了你的磁盘。macOS 上的树图磁盘空间�
 hero:
   name: snout
   text: 嗅出是谁吃掉了你的磁盘。
-  tagline: macOS 上的树图磁盘空间分析器——轻量、高性能：用 GPU 渲染，默认无痕。
+  tagline: macOS 上的树图磁盘空间分析器——轻量、快速、高性能：用 GPU 渲染，默认无痕。
   actions:
     - theme: brand
       text: 快速上手
@@ -80,3 +80,7 @@ features:
 </figure>
 
 </div>
+
+## 为什么叫「snout」？
+
+snout 是口鼻，嗅出藏着的东西。这一个，嗅出是谁占着你磁盘上的空间。

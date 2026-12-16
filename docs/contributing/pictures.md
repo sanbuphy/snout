@@ -1,7 +1,8 @@
 # The demo disk and the pictures
 
-There are two things called a demo disk in this repository, for two different
-jobs.
+Two things in this repository answer to *demo disk*, for two different jobs.
+These pages keep them apart by name: the **demo disk** is the one made up in
+memory, the **test tree** the one of real files.
 
 ## The in-memory demo disk
 
@@ -18,14 +19,14 @@ reproducing a problem without a path of yours in it, and for every picture.
 A file type or a folder that is missing from it is welcome — with a test in
 the same file.
 
-## The tree of real files
+## The test tree
 
 ```sh
 python3 scripts/demo_tree.py DemoDisk --scale 0.1
 ```
 
-builds a tree of real files out of APFS clones, which takes next to no disk
-space. The self-test and the bench need a disk to read; this is that disk.
+builds the test tree — real files out of APFS clones, which takes next to no
+ disk space. The self-test and the bench need a disk to read; this is that disk.
 [Tests and checks](./testing) says where it is used.
 
 ## The pictures in the README and in these pages

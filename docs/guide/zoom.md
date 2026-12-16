@@ -13,7 +13,7 @@ toolbar grows by one segment.
 | To | With |
 |---|---|
 | Go up one level | `Esc`, `Backspace` or `⌘↑` |
-| Back, forward | `⌘[`, `⌘]`, `Alt+←`, `Alt+→`, or the toolbar's arrows |
+| Back, forward | `⌘[`, `⌘]`, `⌥←`, `⌥→`, or the toolbar's arrows |
 | Jump to a folder on the path | click its segment in the toolbar |
 | See every location | click **Overview** at the start of the path |
 

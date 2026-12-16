@@ -10,6 +10,18 @@ What counts here: anything that lets a crafted file system — a directory with
 strange names, symlinks, hard links or malformed metadata — make snout crash,
 hang, show wrong data, or delete more than the one item you confirmed.
 
+## Supported versions
+
+| Version | Fixes |
+|---|---|
+| The latest release | yes |
+| Anything older | update: the next release takes a minute to install, and there is nothing in it to carry over |
+
+There is no branch kept alive for older versions. Each release is built from
+its tag by the
+[Release workflow](https://github.com/sanbuphy/snout/actions/workflows/release.yml),
+and the next one supersedes it.
+
 ## What snout does on purpose
 
 - It only reads file metadata. The only writes it makes are the ones you
@@ -17,7 +29,7 @@ hang, show wrong data, or delete more than the one item you confirmed.
 - Besides the folders you scan, what it opens by itself are the system's
   own fonts — to set its interface in them — and it asks macOS for its
   colours and symbols. Nothing of that is written down or sent on.
-- Symlinks are never followed; they are counted as their own (tiny) size.
+- Symlinks are never followed, and count as nothing.
 - Deleting always goes through the Trash and always asks first.
 - It writes no log, history or settings files, and makes no network
   connections. `SNOUT_DEBUG=1` turns diagnostic output on stderr on; that is

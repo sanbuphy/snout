@@ -12,6 +12,7 @@ macOS 上的树图（treemap）磁盘空间分析器——轻量、快速、高�
 
 [![CI](https://github.com/sanbuphy/snout/actions/workflows/ci.yml/badge.svg)](https://github.com/sanbuphy/snout/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22a41a.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-macOS-111111.svg)](#安装)
 [![Release](https://img.shields.io/github/v/release/sanbuphy/snout?label=download)](https://github.com/sanbuphy/snout/releases)
 [![Documentation](https://img.shields.io/badge/documentation-online-0071e3.svg)](https://sanbuphy.github.io/snout/zh-CN/)
 
@@ -31,11 +32,15 @@ macOS 上的树图（treemap）磁盘空间分析器——轻量、快速、高�
 字体、图标（SF Symbols）和强调色都取自系统——你在「系统设置」里选什么颜色，它就是什么颜色。
 深色浅色跟随系统。
 
+[为什么再造一个](#为什么再造一个) · [安装](#安装) · [功能](#功能) · [鼠标与键盘](#鼠标与键盘) · [有多准](#有多准) · [有多快](#有多快) · [隐私](#隐私) · [常见问题](#常见问题) · [文档](#文档) · [参与开发](#参与开发) · [许可](#许可)
+
 ## 为什么再造一个
 
 好用的磁盘分析工具不少：SpaceSniffer、WinDirStat 只有 Windows 版，DaisyDisk 很漂亮但闭源。
 snout 想做的是那个 **Apple Silicon 原生、开源、不留痕迹** 的选择：不写日志、不留历史、
 不存设置、不联网。
+
+名字说的就是它做的事：snout 是口鼻，嗅出藏着的东西——在这里，嗅出是谁占着空间。
 
 | | |
 |---|---|
@@ -48,7 +53,23 @@ snout 想做的是那个 **Apple Silicon 原生、开源、不留痕迹** 的选
 | **安全** | 删除走废纸篓并且先确认，直接调用系统 API，不操纵 Finder；打开文件也会先问 |
 | **免费** | MIT 许可。没有账号，没有弹窗 |
 
+### snout 和别的工具
+
+以下是写下这段话时各家的情况；更多以各家自己的网站为准。
+
+| | 运行在 | 价格 | 源码 | 看到的是什么 |
+|---|---|---|---|---|
+| **snout** | macOS | 免费 | 开源，MIT | 树图 |
+| [DaisyDisk](https://daisydiskapp.com/) | macOS | 收费 | 闭源 | 向日葵式的环图 |
+| [GrandPerspective](https://sourceforge.net/projects/grandperspectiv/) | macOS | 免费 | 开源 | 树图 |
+| [OmniDiskSweeper](https://www.omnigroup.com/omnidisksweeper/) | macOS | 免费 | 闭源 | 列表，大的在前 |
+| [ncdu](https://dev.yorhel.nl/ncdu) | macOS、Linux 等，在终端里 | 免费 | 开源 | 文字排的列表 |
+| [SpaceSniffer](https://www.uderzo.it/main_products/space_sniffer/)、[WinDirStat](https://windirstat.net/)、[WizTree](https://antibody-software.com/wiztree/) | Windows | 免费 | 部分开源 | 树图 |
+| *关于本机 → 储存空间* | macOS | 系统自带 | — | 按类别，看不细 |
+
 ## 安装
+
+需要 macOS 12 或更高版本。
 
 **下载**：在 [Releases](https://github.com/sanbuphy/snout/releases) 取 `snout-macos-arm64.zip`
 （Apple Silicon）或 `snout-macos-x86_64.zip`（Intel），解压后把 `snout.app` 放进「应用程序」。
@@ -153,8 +174,8 @@ scripts/make-app.sh               # 或者打包成 target/dist/snout.app
 |---|---|
 | 进入文件夹 | 点它，或悬停后按 `Enter` |
 | 返回上级 | `Esc`、`Backspace`、`⌘↑` |
-| 前进 / 后退 | `⌘[`、`⌘]`、`Alt+←`、`Alt+→`，或工具栏按钮；在搜索框里打字时 `⌘[` / `⌘]` 照样可用 |
-| 搜索 | `⌘F` 后输入；`Enter` 打开最大的匹配项 |
+| 前进 / 后退 | `⌘[`、`⌘]`、`⌥←`、`⌥→`，或工具栏按钮；在搜索框里打字时 `⌘[` / `⌘]` 照样可用 |
+| 搜索 | `⌘F` 后输入；`Enter` 跳到最大的匹配项 |
 | 显示 / 隐藏侧栏 | `⌃⌘S`，和 Finder 用的是同一个 |
 | 打开文件 | 双击——会先问 |
 | 操作菜单 | 右键：打开、在 Finder 中显示、拷贝路径、移到废纸篓… |
@@ -167,12 +188,12 @@ scripts/make-app.sh               # 或者打包成 target/dist/snout.app
 
 大小按**实际分配的块**（`blocks × 512`）计算，不是逻辑大小——也就是 `du` 打印的那个数，
 磁盘满了时真正算数的那个数。发布工作流在发布任何东西之前，会先和 `du -l`
-逐字节核对（`scripts/accuracy.sh`）。一次核对的结果：
+逐字节核对（`scripts/accuracy.sh`）。各花的时间，取一次核对的结果：
 
 | 目录 | 文件 + 目录数 | `du -l` | snout | snout（`SNOUT_WALKER=jwalk`） |
 |---|---:|---:|---:|---:|
 | `/Applications`（含 Xcode） | 960,810 | 17.75 s | **1.89 s** | 6.99 s |
-| 演示盘，366 GiB 的 APFS 克隆 | 481,471 | 11.34 s | **1.16 s** | 3.66 s |
+| 一棵测试树，366 GiB 的 APFS 克隆 | 481,471 | 11.34 s | **1.16 s** | 3.66 s |
 | `/System/Library` | 475,429 | 8.20 s | **1.40 s** | 3.59 s |
 
 每一项的字节总数都与 `du -l` 完全一致，两种扫描器都是。用 0.2.0 在一台 Apple M4、
@@ -184,7 +205,7 @@ macOS 27 上测得，缓存是热的；冷缓存和机械盘会更慢。
 - **APFS 克隆与快照**各自显示完整大小，因为文件系统就是这么报告的：一个 1 GB 文件的
   两个克隆显示为 2 GB，删掉一个并不会腾出空间。
 - **Firmlink** 只走一次：整盘扫描时 `/Users` 和 `/System/Volumes/Data/Users` 是同一批文件，只计一次。
-- **符号链接**从不跟随，只算它自己的几个字节。
+- **符号链接**从不跟随，也不计大小，和 `du` 一样。
 - macOS 保护起来的目录（`~/Library/Mail`、Time Machine 备份、别的用户的主目录）需要
   **完全磁盘访问权限**才能读：在「系统设置 → 隐私与安全性」里授给你的终端（或 snout.app）。
   读不到的目录会被计数并显示在状态栏。
@@ -195,7 +216,7 @@ macOS 27 上测得，缓存是热的；冷缓存和机械盘会更慢。
 `snout --bench PATH` 可以量：带 `--headless` 时在离屏量，否则开一个真实窗口，
 自己完成打开、扫描、缩放、关闭。Apple M4（十核），深色外观，屏幕上的真实窗口，每棵树各扫三次：
 
-| 扫描填充地图期间的每一帧 | 演示盘，481,471 项 | `/System/Library`，475,429 项 |
+| 扫描填充地图期间的每一帧 | 测试树，481,471 项 | `/System/Library`，475,429 项 |
 |---|---:|---:|
 | 平均 | **1.9 ms** | **1.8 ms** |
 | 95 分位 | **3.4 ms** | **3.4 ms** |
@@ -208,7 +229,7 @@ macOS 27 上测得，缓存是热的；冷缓存和机械盘会更慢。
 
 离屏的进程拿不到 macOS 给屏幕上窗口的那份优先级，和 0.1.1 的同口径对比也在离屏：
 扫描期间的一帧从平均 9.0 ms（95 分位 22.9，最差 93）降到 4.9（13，24–49）。
-读目录和以前一样快：演示盘 1.2 秒，`/Applications` 1.9 秒。树占的内存也比以前少：
+读目录和以前一样快：测试树 1.2 秒，`/Applications` 1.9 秒。树占的内存也比以前少：
 `/System/Library` 的 47.5 万项里有 16.5 万个目录，现在占 84 MiB，之前是 103。
 
 ## 隐私
@@ -245,6 +266,9 @@ Scanning DemoDisk ...
   █    3.9 GiB    1.1%  private/
 ```
 
+这里的 `DemoDisk` 是一棵*测试树*：真实的文件，由 `scripts/demo_tree.py` 用 APFS 克隆搭成，
+给自测和性能测量用；它不是 `--demo` 在内存里现编的那块盘。换任何目录都行。
+
 ## 先拿一块演示盘试试
 
 还不想指向自己的文件？让 snout 打开一块在内存里现编的盘：一台用得很久的 Mac 该有的
@@ -259,13 +283,29 @@ Scanning DemoDisk ...
 你的 Mac 上什么都没动；「打开」和「在 Finder 中显示」是灰的。这个窗口只显示这块盘——
 把文件夹拖上去，它会告诉你这一点。
 
+## 常见问题
+
+- **macOS 说打不开 snout，或者说它已损坏。** 应用没有经过公证，所以 macOS 会拦一次：
+  点右键，「打开」。说「已损坏」的，是被「归档实用工具」以外的工具解压过。
+  怎么办见[出问题时](https://sanbuphy.github.io/snout/zh-CN/reference/troubleshooting)。
+- **有目录是空的，或者总数偏少。** macOS 把一些目录留给了自己，它们需要
+  **完全磁盘访问权限**——见[扫描](https://sanbuphy.github.io/snout/zh-CN/guide/scanning)。
+- **为什么有个数字和 Finder 的不一样？** Finder 给的是逻辑大小，snout 给的是文件在磁盘上
+  占用的块——见[大小是怎么算的](https://sanbuphy.github.io/snout/zh-CN/reference/sizes)。
+- **设置在哪里？** 没有设置，这是有意的：什么都不留下。
+- **Intel Mac 呢？** 有 Intel 版，但还没有在真实的 Intel Mac 上确认过——欢迎反馈。
+- **怎么删掉它？** 把 `snout.app` 放进废纸篓。就这些。
+
+更多见[常见问题](https://sanbuphy.github.io/snout/zh-CN/reference/faq)。
+
 ## 文档
 
 关于 snout 的一切都写在 [**sanbuphy.github.io/snout**](https://sanbuphy.github.io/snout/zh-CN/)，
 有英文，也有中文：
 
 - **使用指南**——每一项功能，配上动图：地图、缩放、搜索、内容列表、文件类型、腾出空间、演示盘
-- **参考**——命令行、全部快捷键、大小是怎么算的、有多快、为了隐私它做了什么、常见问题
+- **参考**——命令行、全部快捷键、大小是怎么算的、有多快、为了隐私它做了什么、常见问题，
+  以及出问题时怎么办
 - **参与贡献**——项目的规矩、测试、*让 snout 更快*，以及移植到 **Windows 或 Linux** 需要做什么
 
 ## 参与开发
@@ -277,7 +317,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 ./target/release/snout --bench DemoDisk   # 量一帧的代价；加 --headless 在离屏量
 python3 scripts/make-pictures.py    # 录这个页面里的动图和截图，在演示盘上（需要 Pillow）
-cd docs && npm install && npm run docs:dev    # 文档站，在 http://localhost:5173/snout/
+cd docs && npm ci && npm run docs:dev    # 文档站，在 http://localhost:5173/snout/
 ```
 
 `scripts/selftest.py` 会在临时目录里建一块小的演示盘，让应用以深色和浅色模式各跑两遍：
@@ -295,6 +335,14 @@ cd docs && npm install && npm run docs:dev    # 文档站，在 http://localhost
 按键提示都是它自己画的，不向系统发送任何输入；脚本只录这个窗口（屏幕上别的都不录），
 写进 `docs/gif/` 和 `docs/screenshots/`。
 
+### 扫描是怎么做的
+
+在 macOS 上，snout 用 `getattrlistbulk` 一次读一整个目录：一次系统调用就拿到每一项的
+名称、类型和已分配大小，而 `stat` 要每个文件调一次。一小队工作线程——每核一个——
+遍历目录树，结果按到达的先后应用，每帧只应用有限的一部分，所以地图边读边铺开，
+也不拖住界面。jwalk 引擎（`SNOUT_WALKER=jwalk`）是可移植的后备。
+项目的规矩写在 [CONTRIBUTING.md](CONTRIBUTING.md) 里。
+
 ### 环境变量
 
 | 变量 | 作用 |
@@ -303,6 +351,45 @@ cd docs && npm install && npm run docs:dev    # 文档站，在 http://localhost
 | `SNOUT_WALKER=jwalk` | 用可移植的扫描器代替 `getattrlistbulk` |
 | `SNOUT_WORKERS=N` | 扫描线程数（默认：每核一个，4 到 16 之间） |
 | `SNOUT_BULKBUF=N` | 每次读取目录的缓冲区字节数（默认 64 KiB） |
+
+## 项目结构
+
+```
+src/
+  main.rs       命令行：图形界面、无界面报告、性能测量
+  scan.rs       扫描器：线程池、乱序到达的批次、目录树
+  bulk/         自带补丁的 getattrlistbulk 绑定（见 THIRD_PARTY_NOTICES.md）
+  treemap.rs    squarified 树图
+  platform.rs   系统知道的事：强调色、外观、SF Symbols、窗口的工具栏条
+  fonts.rs      系统字体，按界面用到的字重实例化
+  app/
+    canvas.rs   地图：绘制、悬停、缩放动画
+    layout.rs   一帧的格子，小项合并
+    toolbar.rs  工具栏、路径、搜索、显示选项
+    sidebar.rs  扫描控件、位置、最大的文件、类型图例
+    dialogs.rs  右键菜单、确认框、内容列表
+    selftest.rs 为 --selftest 驱动界面（真实输入，离屏）
+    showcase.rs 在窗口里演一项功能，给 README 出图（--showcase）
+    bench.rs    量一帧的代价（--bench）
+  demo.rs       演示盘：在内存里现编的一整台 Mac 的文件和目录（--demo）
+  kind.rs       文件类型表
+  theme.rs      颜色、主题、字体、文字样式
+  gfx.rs        图标、按钮、文字适配
+scripts/
+  demo_tree.py       用真实文件搭一棵测试树，给测试和性能测量用
+  selftest.py        跑图形界面自测并保存截图
+  ci-selftest.sh     离屏自测，CI 和发版跑的就是它
+  make-app.sh        构建并打包成 snout.app
+  make-zip.sh        做成发布压缩包，并核对解压出来的东西
+  make-pictures.py   README 的动图和截图，在演示盘上制作
+  release-gate.sh    标签、Cargo.toml 和更新日志必须是同一个版本
+  release-notes.py   从更新日志生成发布说明
+  accuracy.sh        扫描的字节总数等于 du -l 的，两种扫描器都查
+docs/
+  .vitepress/        文档站 docs/：菜单、外观
+  zh-CN/             同样的页面，中文
+  gif/ screenshots/  动图和截图，全部在演示盘上制作
+```
 
 ## 许可
 

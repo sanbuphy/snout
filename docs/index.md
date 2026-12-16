@@ -80,3 +80,8 @@ features:
 </figure>
 
 </div>
+
+## Why “snout”?
+
+A snout sniffs out what is hidden. This one sniffs out what is taking the
+space on your disk.

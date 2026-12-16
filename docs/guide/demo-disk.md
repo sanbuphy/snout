@@ -43,5 +43,6 @@ file types, the view options, a rescan.
 
 The demo disk is `src/demo.rs`, with tests. `scripts/demo_tree.py` builds a
 different thing — a real tree of files out of APFS clones, for the self-test
-and the bench. [The demo disk and the pictures](../contributing/pictures) says
-which is for what.
+and the bench: the *test tree* of these pages.
+[The demo disk and the pictures](../contributing/pictures) says which is for
+what.

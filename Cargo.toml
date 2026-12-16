@@ -6,6 +6,7 @@ description = "Sniff out what's eating your disk — a fast, GPU-accelerated tre
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/sanbuphy/snout"
+homepage = "https://sanbuphy.github.io/snout/"
 keywords = ["disk-usage", "treemap", "macos", "filesystem", "du"]
 categories = ["filesystem", "command-line-utilities", "os::macos-apis"]
 exclude = ["docs/", "scripts/", ".github/"]

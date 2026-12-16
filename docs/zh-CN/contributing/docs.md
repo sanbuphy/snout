@@ -5,11 +5,11 @@
 
 ## 在它将要呈现的地方看它
 
-这个站点用的是 [VitePress](https://vitepress.dev)。整个仓库里只有它需要 Node：
+这个站点用的是 [VitePress](https://vitepress.dev)。整个仓库里只有它需要 Node（20 或更高版本）：
 
 ```sh
 cd docs
-npm install
+npm ci
 npm run docs:dev       # http://localhost:5173/snout/
 npm run docs:build     # 构建到 docs/.vitepress/dist——遇到死链会失败
 npm run docs:check     # 读构建出来的页面，碰到指向不存在之处的链接就失败
@@ -28,6 +28,7 @@ npm run docs:preview   # 预览构建好的站点
 docs/
   .vitepress/config.mts    两种语言的菜单只写一遍：每一页的英文和中文标题
   .vitepress/theme/        外观：VitePress 的主题、应用的颜色、系统字体
+  .vitepress/check-links.mjs   读构建出来的页面，逐个链接地读：docs:check
   index.md                 首页
   guide/ reference/ contributing/   各个页面，英文
   zh-CN/                   同样的页面，中文，同样的顺序

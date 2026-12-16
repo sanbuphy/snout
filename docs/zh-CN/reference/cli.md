@@ -1,7 +1,7 @@
 # 命令行
 
-这个应用就是一个可执行文件。不带参数运行，它打开窗口；带上下面的选项，它改在终端里
-干活。`snout --help` 会打印全部说明。
+这个应用就是一个可执行文件。不带参数运行，它打开窗口；下面的选项有的改的是这扇窗口，
+`--headless` 则让它在终端里干活。`snout --help` 会打印全部说明。
 
 ```text
 snout [PATH...]                 Launch the GUI (paths are scanned on startup)
@@ -22,7 +22,8 @@ snout --headless [OPT] PATH...  Print a disk usage report, no GUI
 | `--no-progress` | 报告里不带进度行 |
 | `--bench` | 量一帧的代价——见[有多快](./performance) |
 | `--showcase NAME` | 在窗口里演一个场景，给 README 出图用——见[演示盘与文档里的图片](../contributing/pictures) |
-| `--help`、`--version` | 帮助；版本 |
+| `--selftest` | 自己驱动界面并报告结果，给项目自己的检查用——见[测试与检查](../contributing/testing)。它会把给定目录里的一个文件移进废纸篓，再放回去 |
+| `--help`、`--version` | 帮助；版本。简写是 `-h` 和 `-V` |
 
 `--demo` 不能和 `--headless`、`--bench` 或 `--selftest` 一起用：它是一扇窗口，
 里面是一块并不存在的盘。
@@ -45,6 +46,9 @@ Scanning DemoDisk ...
   █   10.0 GiB    2.7%  opt/
   █    3.9 GiB    1.1%  private/
 ```
+
+这里的 `DemoDisk` 是一棵*测试树*：真实的文件，由 `scripts/demo_tree.py` 用 APFS 克隆搭成，
+给自测和性能测量用。换任何目录都行。
 
 可以给出多个目录；`--depth 2` 会把每个目录再多展开一层。不是目录的路径会被跳过，
 并说明一声。
