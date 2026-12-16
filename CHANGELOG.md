@@ -24,7 +24,7 @@ Mac.
   `CONTRIBUTING.md`.
 - **Sizes are checked before anything is published.** The workflow measures
   each build's byte totals against `du -l`, with both walkers, on a demo
-  disk and on the runner's `/Applications` and `/System/Library`
+  disk and on the runner's `/Applications`, Xcode included
   (`scripts/accuracy.sh`). A tree that changes while it is measured is
   reported as such, not as a mismatch.
 - `SHA256SUMS` with every release, and a signed note of which commit and

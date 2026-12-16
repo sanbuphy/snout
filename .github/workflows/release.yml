@@ -52,12 +52,14 @@ jobs:
       - run: ./scripts/make-app.sh target/dist
       - name: The self-test, on the binary that is about to be published
         run: ./scripts/ci-selftest.sh target/dist/snout.app/Contents/MacOS/snout
+      # /Applications of the runner, Xcode included, is the largest tree that
+      # stands still while the job runs. /System/Library does not — its logs
+      # grow — and a tree that changes while it is measured cannot be judged.
       - name: The byte totals are du -l's, with either walker
         run: |
           demo="$RUNNER_TEMP/snout-demo-accuracy"
           python3 scripts/demo_tree.py "$demo" --scale 0.02 --blob-mib 32
-          ./scripts/accuracy.sh target/dist/snout.app/Contents/MacOS/snout \
-            "$demo" /Applications /System/Library
+          ./scripts/accuracy.sh target/dist/snout.app/Contents/MacOS/snout "$demo" /Applications
       - run: ./scripts/make-zip.sh target/dist
       - uses: actions/upload-artifact@v7
         with:
