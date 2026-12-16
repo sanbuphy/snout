@@ -54,11 +54,20 @@ jobs:
           CARGO_TARGET_DIR="$RUNNER_TEMP/msrv" cargo "+$msrv" check --all-targets --locked
 
   # Ubuntu, where runners are plentiful: this one reads the lock file and
-  # builds nothing
+  # builds nothing. cargo-deny is its own release binary of one version,
+  # checked against the SHA-256 that its release publishes — pinned here,
+  # and moved by hand.
   lock:
     name: Licences, advisories, sources
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      - name: cargo-deny 0.22.3
+        run: |
+          archive="cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz"
+          curl -sSfLO "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$archive"
+          echo "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  $archive" | sha256sum -c
+          tar xzf "$archive"
+          echo "$PWD/${archive%.tar.gz}" >> "$GITHUB_PATH"
+      - run: cargo deny check
