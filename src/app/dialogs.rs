@@ -157,11 +157,19 @@ fn subject(ui: &mut egui::Ui, pal: &Palette, n: &crate::scan::Node, path: &str) 
 
 /// The two buttons of a dialog, at the bottom right, as wide as the wider one.
 /// Returns (the way forward, Cancel).
+///
+/// `default_yes` says which of them is the dialog's default, and so wears the
+/// accent — as an alert's default button does, for as long as the keyboard
+/// is not on the other one. `on` is where the keyboard is; that button gets
+/// the system's focus ring.
 fn buttons(
     ui: &mut egui::Ui,
     yes: &str,
     no: &str,
     kind: Button,
+    default_yes: bool,
+    on: Option<bool>,
+    pal: &Palette,
 ) -> (egui::Response, egui::Response) {
     let font = FontId::new(theme::size::BODY, egui::FontFamily::Proportional);
     let width = [yes, no]
@@ -175,14 +183,46 @@ fn buttons(
         })
         .fold(0.0_f32, f32::max)
         .max(80.0);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
-        (
-            gfx::push_button_min(ui, yes, kind, width),
-            gfx::push_button_min(ui, no, Button::Regular, width),
-        )
-    })
-    .inner
+    // the default gives the accent up while the keyboard is on the other one
+    let elsewhere = on == Some(!default_yes);
+    let (yes, no) = ui
+        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+            (
+                gfx::push_button_min(ui, yes, button_look(default_yes, kind, elsewhere), width),
+                gfx::push_button_min(
+                    ui,
+                    no,
+                    button_look(!default_yes, Button::Regular, elsewhere),
+                    width,
+                ),
+            )
+        })
+        .inner;
+    // the system's focus ring: outside the button, a little off its border
+    if let Some(r) = match on {
+        Some(true) => Some(yes.rect),
+        Some(false) => Some(no.rect),
+        None => None,
+    } {
+        ui.painter().rect_stroke(
+            r.expand(3.0),
+            metrics::CORNER + 3.0,
+            Stroke::new(3.0_f32, pal.focus_ring),
+        );
+    }
+    (yes, no)
+}
+
+/// How one of a dialog's buttons is drawn. The dialog's default wears the
+/// accent, as an alert's default button does — unless the keyboard is on the
+/// other button, when each wears its own look.
+fn button_look(is_default: bool, own: Button, keyboard_elsewhere: bool) -> Button {
+    if is_default && !keyboard_elsewhere {
+        Button::Accent
+    } else {
+        own
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -194,6 +234,7 @@ fn trash_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     };
     if node as usize >= app.arena.nodes.len() || app.arena.nodes[node as usize].dead {
         app.confirm_trash = None;
+        app.answer = None;
         return;
     }
     let n = app.arena.nodes[node as usize].clone();
@@ -220,7 +261,17 @@ fn trash_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         ui.add_space(16.0);
         subject(ui, pal, &n, &path);
         ui.add_space(20.0);
-        let (yes, no) = buttons(ui, "Move to Trash", "Cancel", Button::Destructive);
+        // Cancel is the default here, as in an alert whose other button cannot
+        // be undone
+        let (yes, no) = buttons(
+            ui,
+            "Move to Trash",
+            "Cancel",
+            Button::Destructive,
+            false,
+            app.answer,
+            pal,
+        );
         super::hit("trash-confirm", yes.rect);
         super::hit("trash-cancel", no.rect);
         if yes.clicked() {
@@ -231,10 +282,7 @@ fn trash_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         }
     });
     if let Some(yes) = answer {
-        app.confirm_trash = None;
-        if yes {
-            app.trash_confirmed(node);
-        }
+        app.answer_dialog(yes);
     }
 }
 
@@ -244,6 +292,7 @@ fn open_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     };
     if node as usize >= app.arena.nodes.len() || app.arena.nodes[node as usize].dead {
         app.confirm_open = None;
+        app.answer = None;
         return;
     }
     let n = app.arena.nodes[node as usize].clone();
@@ -258,7 +307,7 @@ fn open_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         ui.add_space(16.0);
         subject(ui, pal, &n, &path);
         ui.add_space(20.0);
-        let (yes, no) = buttons(ui, "Open", "Cancel", Button::Accent);
+        let (yes, no) = buttons(ui, "Open", "Cancel", Button::Regular, true, app.answer, pal);
         super::hit("open-confirm", yes.rect);
         super::hit("open-cancel", no.rect);
         if yes.clicked() {
@@ -269,11 +318,7 @@ fn open_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         }
     });
     if let Some(yes) = answer {
-        app.confirm_open = None;
-        if yes {
-            crate::util::dlog(format_args!("[ui] opening file '{}'", shorten(&n.name, 48)));
-            app.open_path(&path);
-        }
+        app.answer_dialog(yes);
     }
 }
 
@@ -505,7 +550,7 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         Pick::Reveal => app.reveal_path(&path, n.is_dir),
         Pick::CopyFile => app.copy_node(ctx, node, false),
         Pick::Copy => app.copy_node(ctx, node, true),
-        Pick::Trash => app.confirm_trash = Some(node),
+        Pick::Trash => app.ask_trash(node),
     }
 }
 
@@ -933,5 +978,36 @@ impl App {
                 l.filter.clear();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{button_look, Button};
+
+    #[test]
+    fn the_trash_dialog_never_sets_off_the_way_forward() {
+        // the pointer opened it, or the keyboard is on Cancel: Cancel is the
+        // default, and the way forward is only ever itself
+        assert_eq!(button_look(true, Button::Regular, false), Button::Accent);
+        assert_eq!(
+            button_look(false, Button::Destructive, false),
+            Button::Destructive
+        );
+        // the keyboard on Move to Trash: Cancel is plain again, and that one
+        // stays red — never the accent
+        assert_eq!(button_look(true, Button::Regular, true), Button::Regular);
+        assert_eq!(
+            button_look(false, Button::Destructive, true),
+            Button::Destructive
+        );
+    }
+
+    #[test]
+    fn the_open_dialog_sets_off_open() {
+        assert_eq!(button_look(true, Button::Regular, false), Button::Accent);
+        assert_eq!(button_look(false, Button::Regular, false), Button::Regular);
+        // the keyboard on Cancel
+        assert_eq!(button_look(true, Button::Regular, true), Button::Regular);
     }
 }

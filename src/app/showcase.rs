@@ -251,6 +251,7 @@ fn where_the_largest_file_is(app: &mut App) {
 fn quiet(app: &mut App) {
     app.menu = None;
     app.confirm_trash = None;
+    app.answer = None;
     app.confirm_open = None;
     app.list_view = None;
     app.view_menu = None;
@@ -284,7 +285,9 @@ fn search(app: &mut App) {
 }
 
 fn trash_dialog(app: &mut App) {
-    app.confirm_trash = biggest_file_cell(app);
+    if let Some(f) = biggest_file_cell(app) {
+        app.ask_trash(f);
+    }
 }
 
 fn list(app: &mut App) {
@@ -604,7 +607,7 @@ impl Showcase {
                             PointerButton::Primary,
                             Box::new(move |app| {
                                 app.menu = None;
-                                app.confirm_trash = Some(f);
+                                app.ask_trash(f);
                             }),
                         ),
                     ),
@@ -750,6 +753,7 @@ impl Showcase {
             Act::Trash(node) => {
                 self.pressed(PointerButton::Primary);
                 self.app.confirm_trash = None;
+                self.app.answer = None;
                 // on the demo disk it leaves the tree, and nothing else: there
                 // is nothing to put back
                 if self.app.is_demo(node) {

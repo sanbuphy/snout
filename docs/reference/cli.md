@@ -23,7 +23,7 @@ snout --headless [OPT] PATH...  Print a disk usage report, no GUI
 | `--no-progress` | leave the progress line out of the report |
 | `--bench` | measure what a frame costs — [How fast](./performance) |
 | `--showcase NAME` | play a scene in a window, for the README's pictures — [The demo disk and the pictures](../contributing/pictures) |
-| `--selftest` | drive the interface by itself and report, for the project's own checks — [Tests and checks](../contributing/testing). It moves one file of the folder it is given to the Trash, and puts it back |
+| `--selftest` | drive the interface by itself and report, for the project's own checks — [Tests and checks](../contributing/testing). It moves two files of the folder it is given to the Trash, and puts them back |
 | `--help`, `--version` | the help; the version. `-h` and `-V` for short |
 
 `--demo` is not for `--headless`, `--bench` or `--selftest`: it is a window on

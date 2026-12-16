@@ -26,28 +26,51 @@ the one the keyboard is on, wherever the pointer is.
 | Bring the keyboard to the map | `Tab`: onto the largest item, or onto the cell the pointer is over. `Tab` again takes it away |
 | Move from cell to cell | `←` `→` `↑` `↓`: the nearest cell in that direction, from a folder into its neighbour as from one file to the next. The first arrow key brings the keyboard, as `Tab` does; at an edge it stays |
 | Enter the ringed folder | `Enter` or `⌘↓`; the keyboard is then on its largest item |
+| Open the ringed file | `Enter` — it asks first, with the keyboard on **Open**. [Dialogs](#dialogs) |
 | Leave the folder | `Esc`, `Backspace` or `⌘↑`; the keyboard is back on the folder it just left |
 | Find one, then go to it | `⌘F`, type, `Enter`: the keyboard is on the largest match |
 | Look at it | `Space` |
+| Move it to the Trash | `⌘⌫` — it asks first, with the keyboard on **Cancel**. [Dialogs](#dialogs) |
 | Copy it, or its path | `⌘C`, `⌥⌘C` |
 | Know where the keyboard is | the status bar names the cell, with its size and its share of the view |
 | Hand back to the pointer | move the pointer onto any cell |
 
 The merged small items and the free space are not stopped at: there is
-nothing to act on in them. The right-click menu and the dialogs still take
-the mouse — [#7](https://github.com/sanbuphy/snout/issues/7) is where that
+nothing to act on in them. The right-click menu, the `…` menu and the
+contents browser still take the mouse — [#7](https://github.com/sanbuphy/snout/issues/7) is where that
 is tracked. In a text field the arrow keys are the field's own.
+
+## Dialogs
+
+The two that ask first — *Move this file to the Trash?* and *Open this
+file?* — can be answered without a mouse. The button the keyboard is on
+is ringed.
+
+| Do this | With |
+|---|---|
+| Choose the button the keyboard is on | `Enter` or `Space` |
+| Move to the other button | `Tab`, `←` or `→` |
+| Cancel | `Esc` — nothing is moved, nothing is opened |
+
+Where the keyboard starts depends on how the dialog was opened. From the
+keyboard — `⌘⌫` on a cell, or `Enter` on a file — it is on a button, and in
+the Trash dialog that button is **Cancel**: moving to the Trash cannot be
+undone, so it is never what `Enter` does first. From the pointer it is on
+neither button, and `Enter` or `Space` chooses the one that stands out —
+**Cancel** for the Trash, **Open** to open — as `Enter` chooses the
+highlighted button of an alert macOS draws. `Tab` brings the keyboard to
+that same button.
 
 ## Files
 
 | Do this | With |
 |---|---|
 | Actions on a file or folder | right-click: Zoom in, List contents…, Quick Look, Open, Reveal in Finder, Copy, Copy path, Move to Trash… |
-| Open a file | double-click — it asks first |
+| Open a file | double-click, or `Enter` with the pointer or the keyboard on it — it asks first |
 | Look at a file or folder without opening it | press `Space` with the pointer or the keyboard on it: Quick Look, the Finder's own panel |
 | Copy a file or folder, to paste it in the Finder | press `⌘C` with the pointer or the keyboard on it |
 | Copy its path | press `⌥⌘C` with the pointer or the keyboard on it, or right-click → **Copy path** |
-| Move to the Trash | right-click → **Move to Trash…** — it asks first |
+| Move to the Trash | right-click → **Move to Trash…**, or `⌘⌫` with the pointer or the keyboard on it — it asks first |
 | See what a dotted block holds | hover it |
 | The details of anything | hover it |
 
@@ -61,7 +84,7 @@ is tracked. In a text field the arrow keys are the field's own.
 | Show / hide the sidebar | `⌃⌘S`, the Finder's shortcut for it |
 | Full screen | `⌃⌘F`, or **View → Enter Full Screen** |
 | Open the view options | the toolbar's `…` |
-| Close a menu, a dialog or the contents window | `Esc` |
+| Close a menu, a dialog or the contents window | `Esc` — a dialog closes as Cancel |
 | Move the window | drag the toolbar's empty stretch |
 | Zoom the window | double-click the toolbar's empty stretch |
 | Close the window | `⌘W`, `⌘Q`, or the red button — nothing stays behind |

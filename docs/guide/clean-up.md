@@ -8,8 +8,11 @@ through a question first: snout does nothing to a file unless you say so.
 ## Move to the Trash
 
 Right-click a file or folder — on the map, or on its row in the
-[contents browser](./contents) — and choose **Move to Trash…**. A dialog says
-what will go; only **Move to Trash** does it.
+[contents browser](./contents) — and choose **Move to Trash…**; or, with the
+pointer or the keyboard on it, press `⌘⌫`. A dialog says what will go;
+only **Move to Trash** does it. It can be answered
+[from the keyboard](../reference/shortcuts#dialogs): the keyboard starts on
+**Cancel**, and `Tab` moves it to **Move to Trash**.
 
 - It goes to the **Trash**, by the system's own API. You can put it back from
   there. The space is freed once the Trash is emptied.
@@ -20,8 +23,9 @@ what will go; only **Move to Trash** does it.
 
 ## Open a file
 
-Double-click a file, or right-click and choose **Open**. Both ask first; only
-after **Open** in the dialog does the file open, with its default app.
+Double-click a file, right-click and choose **Open**, or press `Enter` with
+the pointer or the keyboard on it. All ask first; only after **Open** in
+the dialog does the file open, with its default app.
 
 ## Reveal in Finder
 

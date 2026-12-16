@@ -22,7 +22,7 @@ snout --headless [OPT] PATH...  Print a disk usage report, no GUI
 | `--no-progress` | 报告里不带进度行 |
 | `--bench` | 量一帧的代价——见[有多快](./performance) |
 | `--showcase NAME` | 在窗口里演一个场景，给 README 出图用——见[演示盘与文档里的图片](../contributing/pictures) |
-| `--selftest` | 自己驱动界面并报告结果，给项目自己的检查用——见[测试与检查](../contributing/testing)。它会把给定目录里的一个文件移进废纸篓，再放回去 |
+| `--selftest` | 自己驱动界面并报告结果，给项目自己的检查用——见[测试与检查](../contributing/testing)。它会把给定目录里的两个文件移进废纸篓，再放回去 |
 | `--help`、`--version` | 帮助；版本。简写是 `-h` 和 `-V` |
 
 `--demo` 不能和 `--headless`、`--bench` 或 `--selftest` 一起用：它是一扇窗口，

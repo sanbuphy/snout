@@ -45,10 +45,11 @@ pub struct Selftest {
     entered: Option<u32>,
     /// the file that was trashed: (name, parent path)
     trashed: Option<(String, PathBuf)>,
-    /// how big it was, and whether it is back on disk — a rescan reads it
-    /// in again
+    /// how big it was
     trashed_size: u64,
-    restored: bool,
+    /// how big each file put back on disk since the tree was read is — a
+    /// rescan reads them in again
+    restored: Vec<u64>,
     /// the location as it was just before a rescan
     before: Option<Before>,
     /// the view when Esc closed the contents window: it must not have moved
@@ -89,6 +90,8 @@ pub struct Selftest {
     kb_from: Option<Stop>,
     kb_node: Option<u32>,
     kb_hit: Option<u32>,
+    /// the file ⌘⌫ is tried on
+    kb_file: Option<u32>,
     view_at_jump: Option<Option<u32>>,
 }
 
@@ -280,6 +283,27 @@ pub(super) fn visible_file(app: &App) -> Option<u32> {
         .find(|&n| !app.arena.nodes[n as usize].is_dir)
 }
 
+/// A cell of the view other than the one the pointer is on — a folder
+/// where the view has one — big enough to aim at.
+fn another_cell(app: &App) -> Option<egui::Rect> {
+    let under = app
+        .hovered
+        .and_then(|i| app.cells.get(i))
+        .and_then(|c| c.node);
+    let cell = |folder: bool| {
+        app.cells
+            .iter()
+            .filter(|c| c.rect.width() > 40.0 && c.rect.height() > 24.0)
+            .filter(|c| {
+                c.node
+                    .is_some_and(|n| app.arena.nodes[n as usize].is_dir == folder)
+            })
+            .find(|c| c.node != under)
+            .map(|c| c.rect)
+    };
+    cell(true).or_else(|| cell(false))
+}
+
 /// The largest folder on screen that has a file somewhere below it, and
 /// where to click it: the next step on the way down to a file. Cells come
 /// parents-first, so of two equally large folders the outer one is taken.
@@ -451,7 +475,7 @@ impl Selftest {
             entered: None,
             trashed: None,
             trashed_size: 0,
-            restored: false,
+            restored: Vec::new(),
             before: None,
             esc_view: None,
             view_before_delete: None,
@@ -472,6 +496,7 @@ impl Selftest {
             kb_from: None,
             kb_node: None,
             kb_hit: None,
+            kb_file: None,
             view_at_jump: None,
         }
     }
@@ -641,7 +666,7 @@ impl Selftest {
             6 if self.wait(2.0) => {
                 app.menu = None;
                 if let Some(f) = self.file {
-                    app.confirm_trash = Some(f);
+                    app.ask_trash(f);
                     println!("[selftest] SHOT trash");
                 }
                 self.bump();
@@ -662,7 +687,7 @@ impl Selftest {
                         "[selftest] DIALOG ask-to-open for '{}'",
                         shorten(&app.arena.nodes[f as usize].name, 44)
                     );
-                    app.confirm_open = Some(f);
+                    app.ask_open(f);
                     println!("[selftest] SHOT dialog");
                 }
                 self.bump();
@@ -1026,8 +1051,8 @@ impl Selftest {
                         .is_some_and(|(s, _)| s.starts_with("Scanned")),
                     format!("{:?}", app.status.as_ref().map(|(s, _)| s.as_str())),
                 );
-                // the tree has read the restored file in again since
-                self.restored = false;
+                // the tree has read the files put back in again since
+                self.restored.clear();
                 self.check(
                     "⌘F is pressed on the keyboard",
                     crate::platform::press_key(Key::F, true, false, false),
@@ -1085,7 +1110,7 @@ impl Selftest {
             // 80–82: the location is read again, then removed — the tree
             // either leaves behind must be gone
             80 if self.wait(1.0) => {
-                self.before = Before::of(app, self.restored.then_some(self.trashed_size));
+                self.before = Before::of(app, self.put_back_since());
                 let rid = self.before.as_ref().map_or(0, |b| b.rid);
                 println!("[selftest] RESCAN");
                 app.rescan_root(rid);
@@ -1200,6 +1225,120 @@ impl Selftest {
                     app.keyboard.is_none(),
                     format!("{:?}", app.keyboard),
                 );
+                self.mark = Instant::now();
+                self.phase = 117;
+            }
+            // 117–122 (in a window only): ⌘⌫ on the keyboard's cell asks before
+            // moving it to the Trash, and the dialog is answered from the
+            // keyboard — really, where the file is the test's own. It dwells
+            // on each button for a screenshot of the ring
+            117 if self.wait(0.6) => {
+                // the keyboard goes where a file is, as the pointer was put
+                // before; no field is left holding it
+                let f = visible_file(app);
+                self.kb_file = f;
+                if let Some(f) = f {
+                    app.keyboard_to(f);
+                }
+                if let Some(id) = app.search_box {
+                    ctx.memory_mut(|m| m.surrender_focus(id));
+                }
+                self.check(
+                    "the keyboard rests on a file, for ⌘⌫",
+                    f.is_some() && app.keyboard_node() == f,
+                    format!("file {f:?}, keyboard {:?}", app.keyboard_node()),
+                );
+                self.check(
+                    "⌘⌫ is pressed on the keyboard",
+                    crate::platform::press_key(Key::Backspace, true, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            118 if self.wait(0.6) => {
+                self.check(
+                    "⌘⌫, pressed on the keyboard, asks before moving to the Trash",
+                    self.kb_file.is_some_and(|f| app.confirm_trash == Some(f)),
+                    format!("{:?}", app.confirm_trash),
+                );
+                self.check(
+                    "the keyboard starts on Cancel, where the way forward cannot be undone",
+                    app.answer == Some(false),
+                    format!("{:?}", app.answer),
+                );
+                println!("[selftest] SHOT answer");
+                self.bump();
+            }
+            119 if self.wait(2.0) => {
+                self.check(
+                    "the question waits",
+                    self.kb_file.is_some_and(|f| app.confirm_trash == Some(f))
+                        && app.answer == Some(false),
+                    format!("{:?} on {:?}", app.confirm_trash, app.answer),
+                );
+                self.check(
+                    "Tab is pressed on the keyboard",
+                    crate::platform::press_key(Key::Tab, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            120 if self.wait(0.6) => {
+                self.check(
+                    "Tab, pressed on the keyboard, moves it onto Move to Trash",
+                    self.kb_file.is_some_and(|f| app.confirm_trash == Some(f))
+                        && app.answer == Some(true),
+                    format!("{:?}", app.answer),
+                );
+                println!("[selftest] SHOT answer-move");
+                self.bump();
+            }
+            121 if self.wait(2.0) => {
+                self.check(
+                    "the question still waits",
+                    self.kb_file.is_some_and(|f| app.confirm_trash == Some(f))
+                        && app.answer == Some(true),
+                    format!("{:?} on {:?}", app.confirm_trash, app.answer),
+                );
+                self.under_temp = root_under_temp(app);
+                let (key, name) = if let (true, Some(f)) = (self.under_temp, self.kb_file) {
+                    self.remember_trash(app, f);
+                    (Key::Enter, "Enter (on Move to Trash)")
+                } else {
+                    (
+                        Key::Escape,
+                        "Escape (the file is not under the temp folder, so it must stay)",
+                    )
+                };
+                println!("[selftest] KEY {name}");
+                self.check(
+                    "the answer is pressed on the keyboard",
+                    crate::platform::press_key(key, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            122 if self.wait(0.8) => {
+                self.check(
+                    "the trash dialog is answered from the keyboard",
+                    self.kb_file.is_some() && app.confirm_trash.is_none(),
+                    "",
+                );
+                if self.under_temp {
+                    self.verify_delete(app);
+                    self.check(
+                        "the keyboard stays on the map when its own cell leaves",
+                        app.keyboard.is_some() && app.keyboard_node() != self.kb_file,
+                        format!("{:?}", app.keyboard),
+                    );
+                } else {
+                    self.check(
+                        "Escape, pressed on the keyboard, keeps the file",
+                        self.kb_file
+                            .is_some_and(|f| !app.arena.nodes[f as usize].dead),
+                        "",
+                    );
+                }
                 self.mark = Instant::now();
                 self.phase = 103;
             }
@@ -1451,6 +1590,31 @@ impl Selftest {
         self.put_back();
     }
 
+    /// The files put back on disk since the tree was read: how many, and
+    /// how big they are together.
+    fn put_back_since(&self) -> Option<(u64, u64)> {
+        (!self.restored.is_empty())
+            .then(|| (self.restored.len() as u64, self.restored.iter().sum()))
+    }
+
+    /// Note down the file `node` that is about to be moved to the Trash by
+    /// its own key, so that the move can be verified and undone.
+    fn remember_trash(&mut self, app: &App, node: u32) {
+        let path = app.node_path(node);
+        self.trashed_size = app.arena.nodes[node as usize].size;
+        self.trashed = Some((
+            app.arena.nodes[node as usize].name.clone(),
+            std::path::Path::new(&path)
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_default(),
+        ));
+        // the key is a few frames away; put_back widens the end
+        self.trash_facts = file_id(std::path::Path::new(&path))
+            .map(|id| (id, now_ms().saturating_sub(500), now_ms() + 1500));
+        self.view_before_delete = Some(app.current);
+    }
+
     /// Undo the move once it has been verified, so no demo file is left in
     /// the Trash. Not a check on the app: a failure is only reported.
     fn put_back(&mut self) {
@@ -1464,7 +1628,7 @@ impl Selftest {
         match take_back(&name, id, moved, &to) {
             Ok(()) => {
                 println!("[selftest] put '{name}' back from the Trash");
-                self.restored = true;
+                self.restored.push(self.trashed_size);
             }
             Err(e) => println!(
                 "[selftest] NOTE '{name}' stays in the Trash ({e}); empty the Trash to get rid of it"
@@ -1997,7 +2161,7 @@ impl Selftest {
                     self.esc_view == Some(app.current),
                     format!("view {:?} before {:?}", app.current, self.esc_view),
                 );
-                self.before = Before::of(app, self.restored.then_some(self.trashed_size));
+                self.before = Before::of(app, self.put_back_since());
                 println!("[selftest] KEY ⌘R (rescan)");
                 self.key(egui::Key::R, egui::Modifiers::COMMAND);
                 self.bump();
@@ -2602,6 +2766,304 @@ impl Selftest {
                         app.keyboard
                     ),
                 );
+                // then a file, to be moved to the Trash from the keyboard. The
+                // field still has the keyboard: the file's name goes in as a
+                // search. A file inside a folder of the view is preferred: the
+                // jump then changes the view under the pointer — which lies on
+                // a cell, and must leave the keyboard where the jump put it
+                let view = app.current;
+                self.kb_file = layout::stops(&app.cells)
+                    .filter(|s| !app.arena.nodes[s.node as usize].is_dir)
+                    .max_by_key(|s| {
+                        let n = &app.arena.nodes[s.node as usize];
+                        (n.parent.get() != view, n.size)
+                    })
+                    .map(|s| s.node);
+                match self
+                    .kb_file
+                    .map(|n| app.arena.nodes[n as usize].name.clone())
+                {
+                    Some(name) => {
+                        println!("[selftest] a file's name goes into the search");
+                        app.search_query = name;
+                    }
+                    None => self.check("a file is on the map, for ⌘⌫", false, "no file on the map"),
+                }
+                self.bump();
+            }
+            // 60: the field still has the keyboard, and the results; Enter
+            // jumps to the first — which is the file itself, where no
+            // bigger file shares its name
+            60 if self.wait(0.8) && self.queue.is_empty() => {
+                self.check(
+                    "the search field keeps the keyboard for the next search",
+                    search_focused(app, ctx),
+                    "",
+                );
+                self.kb_hit = app.search_results.first().map(|h| h.node);
+                if self.kb_hit != self.kb_file {
+                    // a name shared with something bigger: the keyboard goes
+                    // onto the file itself, as a pointer would put it
+                    self.kb_hit = self.kb_file;
+                    if let Some(f) = self.kb_file {
+                        app.keyboard_to(f);
+                    }
+                } else {
+                    self.view_at_jump = Some(app.current);
+                    println!("[selftest] KEY Enter (in the search field)");
+                    self.key(egui::Key::Enter, none);
+                }
+                self.bump();
+            }
+            // 61: the keyboard rests on a file — though the view changed under
+            // the pointer, where the jump went into a folder; ⌘⌫
+            61 if self.wait(0.6) && app.zoom.is_none() && self.queue.is_empty() => {
+                self.check(
+                    "Enter in the search puts the keyboard on the file it found, with the pointer resting on the map",
+                    self.kb_hit.is_some()
+                        && app.keyboard_node() == self.kb_hit
+                        && !app.arena.nodes[self.kb_hit.unwrap() as usize].is_dir,
+                    format!(
+                        "hit {:?}, keyboard {:?}, view {:?} (was {:?})",
+                        self.kb_hit,
+                        app.keyboard_node(),
+                        app.current,
+                        self.view_at_jump
+                    ),
+                );
+                println!("[selftest] KEY ⌘⌫ (on the keyboard's cell)");
+                self.key_later(2, egui::Key::Backspace, egui::Modifiers::COMMAND);
+                self.bump();
+            }
+            // 62: it asks first, the keyboard on Cancel; Enter keeps the file
+            62 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "⌘⌫ asks before moving the keyboard's cell to the Trash",
+                    self.kb_hit.is_some_and(|h| app.confirm_trash == Some(h)),
+                    format!("{:?}", app.confirm_trash),
+                );
+                self.check(
+                    "the keyboard starts on Cancel, where the way forward cannot be undone",
+                    app.answer == Some(false),
+                    format!("{:?}", app.answer),
+                );
+                println!("[selftest] KEY Enter (on Cancel)");
+                self.key(egui::Key::Enter, none);
+                self.bump();
+            }
+            // 63: kept; ⌘⌫ once more
+            63 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "Enter on the trash dialog, with the keyboard on Cancel, keeps the file",
+                    self.kb_hit.is_some_and(|h| {
+                        app.confirm_trash.is_none() && !app.arena.nodes[h as usize].dead
+                    }),
+                    "",
+                );
+                println!("[selftest] KEY ⌘⌫ (once more)");
+                self.key_later(2, egui::Key::Backspace, egui::Modifiers::COMMAND);
+                self.bump();
+            }
+            // 64: it asks every time; Esc
+            64 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "⌘⌫ asks every time",
+                    self.kb_hit.is_some_and(|h| app.confirm_trash == Some(h)),
+                    "",
+                );
+                println!("[selftest] KEY Escape (answering Cancel)");
+                self.key(egui::Key::Escape, none);
+                self.bump();
+            }
+            // 65: Esc was Cancel; ⌘⌫, then Tab — onto Move to Trash
+            65 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check(
+                    "Esc on the trash dialog is Cancel",
+                    self.kb_hit.is_some_and(|h| {
+                        app.confirm_trash.is_none() && !app.arena.nodes[h as usize].dead
+                    }),
+                    "",
+                );
+                println!("[selftest] KEY ⌘⌫, then Tab");
+                self.key_later(2, egui::Key::Backspace, egui::Modifiers::COMMAND);
+                self.key_later(10, egui::Key::Tab, none);
+                self.bump();
+            }
+            // 66: the keyboard is on Move to Trash. The space bar chooses
+            // it — only where the file is the test's own; every other file
+            // stays, by Esc
+            66 if self.wait(0.6) && self.queue.is_empty() => {
+                self.check(
+                    "Tab moves the keyboard onto Move to Trash",
+                    self.kb_hit.is_some_and(|h| app.confirm_trash == Some(h))
+                        && app.answer == Some(true),
+                    format!("{:?}", app.answer),
+                );
+                self.under_temp = root_under_temp(app);
+                match (self.under_temp, self.kb_hit) {
+                    (true, Some(h)) => {
+                        self.remember_trash(app, h);
+                        println!("[selftest] KEY Space (on Move to Trash)");
+                        self.key(egui::Key::Space, none);
+                    }
+                    _ => {
+                        println!(
+                            "[selftest] KEY Escape (the file is not under the temp folder, so it must stay)"
+                        );
+                        self.key(egui::Key::Escape, none);
+                    }
+                }
+                self.bump();
+            }
+            // 67: moved, and put back — the keyboard still on the map
+            67 if self.wait(0.8) && self.queue.is_empty() => {
+                self.check(
+                    "the trash dialog is answered from the keyboard",
+                    self.kb_hit.is_some() && app.confirm_trash.is_none(),
+                    "",
+                );
+                if self.under_temp {
+                    self.check(
+                        "a trash from the keyboard says so in the status line",
+                        app.status
+                            .as_ref()
+                            .is_some_and(|(s, _)| s.starts_with("Moved")),
+                        format!("{:?}", app.status.as_ref().map(|(s, _)| s.as_str())),
+                    );
+                    self.verify_delete(app);
+                    self.check(
+                        "the keyboard stays on the map when its own cell leaves",
+                        app.keyboard.is_some() && app.keyboard_node() != self.kb_hit,
+                        format!("{:?}", app.keyboard),
+                    );
+                } else {
+                    self.check(
+                        "Esc on Move to Trash keeps the file",
+                        self.kb_hit
+                            .is_some_and(|h| !app.arena.nodes[h as usize].dead),
+                        "",
+                    );
+                }
+                self.bump();
+            }
+            // 68: the map has the focus, as it does once a dialog has been
+            // answered by Tab. The pointer goes onto another cell next; where
+            // the view has none — one file alone in its folder — out of it
+            // first, to where there are
+            68 if self.wait(0.4) && self.queue.is_empty() => {
+                if another_cell(app).is_none() {
+                    println!("[selftest] VIEW back out, to where other cells are");
+                    app.go_back();
+                }
+                self.bump();
+            }
+            // 69: the pointer onto another cell — a folder where the view has
+            // one — which takes the keyboard, not the focus
+            69 if self.wait(0.4) && app.zoom.is_none() && self.queue.is_empty() => {
+                self.view_at_jump = Some(app.current);
+                match another_cell(app) {
+                    Some(r) => {
+                        println!("[selftest] POINTER onto another cell, the map still focused");
+                        self.after(0, egui::Event::PointerMoved(r.center()));
+                    }
+                    None => self.check(
+                        "another cell is on the map, for the space bar",
+                        false,
+                        "none but the one the pointer is on",
+                    ),
+                }
+                self.bump();
+            }
+            // 70: the pointer has the keyboard; the map keeps the focus. The
+            // space bar, twice, as a double-click would come: egui reports a
+            // Space under a focused widget as a click, and the map must not
+            // take it for one — which would enter the folder, or ask to open
+            // the file
+            70 if self.wait(0.4) && app.zoom.is_none() && self.queue.is_empty() => {
+                let focus = ctx.memory(|m| m.focused());
+                self.check(
+                    "a pointer that moves onto a cell takes the keyboard, and leaves the map its focus",
+                    app.keyboard.is_none() && focus.is_some() && focus == app.map_id,
+                    format!("focus {focus:?}, map {:?}, keyboard {:?}", app.map_id, app.keyboard),
+                );
+                println!("[selftest] KEY Space, Space (over the cell, the map focused)");
+                self.key_later(2, egui::Key::Space, none);
+                self.key_later(8, egui::Key::Space, none);
+                self.bump();
+            }
+            // 71: looked at — neither entered nor asked to open
+            71 if self.wait(0.6) && self.queue.is_empty() => {
+                self.check(
+                    "the space bar over a cell, with the map focused, looks at it: it neither enters a folder nor asks to open a file",
+                    app.status.as_ref().is_some_and(|(s, _)| s == "Quick Look")
+                        && app.current == self.view_at_jump.flatten()
+                        && app.confirm_open.is_none()
+                        && app.zoom.is_none(),
+                    format!(
+                        "status {:?}, view {:?} (was {:?}), open {:?}, zoom {}",
+                        app.status.as_ref().map(|(s, _)| s.as_str()),
+                        app.current,
+                        self.view_at_jump,
+                        app.confirm_open,
+                        app.zoom.is_some()
+                    ),
+                );
+                self.bump();
+            }
+            // 72: the pointer opens the question, as the menu does: the
+            // keyboard is on neither button. Enter
+            72 if self.wait(0.4) && self.queue.is_empty() => {
+                let node = app
+                    .hovered
+                    .and_then(|i| app.cells.get(i))
+                    .and_then(|c| c.node)
+                    .or_else(|| layout::stops(&app.cells).next().map(|s| s.node));
+                self.kb_file = node;
+                if let Some(n) = node {
+                    println!("[selftest] the menu asks before trashing");
+                    app.ask_trash(n);
+                }
+                self.check(
+                    "a question the pointer opens has the keyboard on neither button",
+                    node.is_some() && app.answer.is_none() && app.confirm_trash == node,
+                    format!("{:?} on {:?}", app.answer, app.confirm_trash),
+                );
+                println!("[selftest] KEY Enter (on neither button)");
+                self.key(egui::Key::Enter, none);
+                self.bump();
+            }
+            // 73: Enter was Cancel there; the question about opening, opened
+            // the same way
+            73 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "Enter in the Trash question the pointer opened is Cancel",
+                    self.kb_file.is_some_and(|n| {
+                        app.confirm_trash.is_none() && !app.arena.nodes[n as usize].dead
+                    }),
+                    "",
+                );
+                if let Some(n) = self.kb_file {
+                    app.ask_open(n);
+                }
+                if app.confirm_open.is_some() {
+                    println!("[selftest] KEY Enter (in the Open question the pointer opened)");
+                    self.key(egui::Key::Enter, none);
+                }
+                self.bump();
+            }
+            // 74: its Enter is Open — which a check only says; done
+            74 if self.wait(0.5) && self.queue.is_empty() => {
+                let opened = self.kb_file.is_some_and(|n| !app.is_demo(n));
+                self.check(
+                    "Enter in the Open question the pointer opened is Open",
+                    app.confirm_open.is_none()
+                        && (!opened || app.status.as_ref().is_some_and(|(s, _)| s == "Open")),
+                    format!(
+                        "open {:?}, status {:?}",
+                        app.confirm_open,
+                        app.status.as_ref().map(|(s, _)| s.as_str())
+                    ),
+                );
                 self.conclude();
             }
             _ => {}
@@ -2799,8 +3261,8 @@ impl Selftest {
         let nodes = &app.arena.nodes;
         let n = &nodes[new as usize];
         let (files, size) = (
-            b.files + u64::from(b.back.is_some()),
-            b.size + b.back.unwrap_or(0),
+            b.files + b.back.map_or(0, |back| back.0),
+            b.size + b.back.map_or(0, |back| back.1),
         );
         self.check(
             "rescan reads the tree again",
@@ -2862,6 +3324,7 @@ impl Selftest {
             .chain(&app.nav_forward)
             .filter_map(|v| *v)
             .chain(app.focus_node)
+            .chain(app.keyboard_node())
             .filter(|&i| nodes[i as usize].dead)
             .count();
         self.check(
@@ -2903,19 +3366,19 @@ impl Selftest {
 }
 
 /// A location as it was just before a rescan, and what the rescan must
-/// bring back: the same folder — plus `back`, a file the test put back on
-/// disk since the tree was read.
+/// bring back: the same folder — plus `back`: how many files the test put
+/// back on disk since the tree was read, and how big they are together.
 struct Before {
     rid: u64,
     node: u32,
     children: usize,
     files: u64,
     size: u64,
-    back: Option<u64>,
+    back: Option<(u64, u64)>,
 }
 
 impl Before {
-    fn of(app: &App, back: Option<u64>) -> Option<Before> {
+    fn of(app: &App, back: Option<(u64, u64)>) -> Option<Before> {
         // the location a rescan goes to: the one in view
         let rid = app
             .current

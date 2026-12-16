@@ -7,7 +7,7 @@
 Each theme runs twice. First off screen, with the interface driven by real
 clicks and keystrokes (no window); then in a window, to take a screenshot of
 every step — and to end by closing the window as its red button does, which
-must end the program. One demo file is moved to your Trash on each pass and
+must end the program. Two demo files are moved to your Trash on each pass and
 put back right after, so nothing stays behind.
 
 Needs macOS with an APFS disk (the demo tree is built from clones) and a

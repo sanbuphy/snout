@@ -184,6 +184,8 @@ pub enum KeyPress {
     Up,
     Space,
     Tab,
+    Backspace,
+    Enter,
     Escape,
 }
 
@@ -216,6 +218,8 @@ pub fn press_key(key: KeyPress, command: bool, option: bool, control: bool) -> b
         KeyPress::Up => (0x7E, "\u{F700}"),
         KeyPress::Space => (0x31, " "),
         KeyPress::Tab => (0x30, "\t"),
+        KeyPress::Backspace => (0x33, "\u{8}"),
+        KeyPress::Enter => (0x24, "\r"),
         KeyPress::Escape => (0x35, "\u{1B}"),
     };
     let mut flags = NSEventModifierFlags::empty();

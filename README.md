@@ -129,8 +129,8 @@ outline; `Enter` jumps to the largest one, and `Esc` clears the search.
 
 Right-click anything: Quick Look, Open, Reveal in Finder, Copy, Copy path,
 Move to Trash….
-Deleting goes through the Trash and asks first, and the map updates in place
-without a rescan. Opening a file asks first too.
+Deleting goes through the Trash and asks first — `⌘⌫` asks the same — and the
+map updates in place without a rescan. Opening a file asks first too.
 
 ### A contents browser
 
@@ -204,6 +204,7 @@ greyed out: there is no such file to look at, to open, to show or to copy.
 |---|---|
 | Zoom into a folder | click it, or press `Enter` or `⌘↓` with the pointer or the keyboard on it |
 | Without a mouse | `Tab` brings the keyboard to the map; `←` `→` `↑` `↓` walk it from cell to cell, and every key acts on the ringed cell. The status bar names it |
+| Answer a dialog | `Enter` or `Space` chooses the button the keyboard is on; `Tab`, `←`, `→` move; `Esc` cancels. In the Trash dialog the keyboard starts on **Cancel** |
 | Zoom out | `Esc`, `Backspace`, `⌘↑` |
 | Back / forward | `⌘[`, `⌘]`, `⌥←`, `⌥→`, or the toolbar buttons. `⌘[` and `⌘]` also work while you type in the search field |
 | Search | `⌘F`, then type; `Enter` goes to the largest match; `Esc` clears it |
@@ -211,8 +212,9 @@ greyed out: there is no such file to look at, to open, to show or to copy.
 | Copy | press `⌘C` with the pointer or the keyboard on it; `⌥⌘C` copies its path |
 | Show / hide the sidebar | `⌃⌘S`, the Finder's shortcut for it |
 | Menu bar | **snout** · **File** · **Edit** · **View** · **Window** · **Help** — the view options are in View too |
-| Open a file | double-click — it asks first |
+| Open a file | double-click, or `Enter` with the pointer or the keyboard on it — it asks first |
 | Actions | right-click: Quick Look, Open, Reveal in Finder, Copy, Copy path, Move to Trash… |
+| Move to the Trash | right-click → Move to Trash…, or `⌘⌫` with the pointer or the keyboard on it — it asks first |
 | Rescan | `⌘R` |
 | Rescan or remove one location | hover its row in the sidebar and click ↻ or ✕ |
 | Scan something | drop a folder anywhere on the window, or pick it in the sidebar |
@@ -360,9 +362,10 @@ drop a folder on it and it says so.
 - **Intel Macs?** There is a build. It has not been confirmed on an Intel Mac
   itself yet — reports are welcome.
 - **How do I remove it?** Put `snout.app` in the Trash. That is all of it.
-- **Without a mouse, or with VoiceOver?** Partly. The keys work, but the ones that act
-  on a cell need the pointer over it, and the window is an image snout draws, of which
-  VoiceOver gets the text fields and little else.
+- **Without a mouse, or with VoiceOver?** Partly. The map can be walked from the
+  keyboard — `Tab`, the arrow keys — and a file can be found, looked at, opened and
+  moved to the Trash without a pointer; the menus still take one. And the window is
+  an image snout draws, of which VoiceOver gets the text fields and little else.
   [Accessibility](https://sanbuphy.github.io/snout/reference/accessibility) says exactly
   what there is, and tracks the rest.
 

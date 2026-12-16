@@ -84,6 +84,17 @@ All notable changes to snout are documented here. The format follows
   first widget `Tab` can come to: before, `Tab` put the keyboard on
   whichever button came first, and the map's keys stopped working until
   `Esc`. [#4](https://github.com/sanbuphy/snout/issues/4)
+- **`⌘⌫` moves the ringed cell to the Trash — after asking.** The dialog
+  that asks can be answered without a mouse: `Enter` or `Space` chooses
+  the button the keyboard is on, `Tab` and the arrows move to the other,
+  and `Esc` is Cancel. The keyboard starts on **Cancel** there — moving
+  to the Trash cannot be undone, so it is never the button `Enter` finds
+  first — and on **Open** in the dialog that opens a file. Opened with
+  the pointer, a dialog's `Enter` chooses the button that stands out, as
+  macOS's own alerts do: **Cancel** for the Trash, **Open** to open. When
+  the cell the keyboard is on is the one that goes, the keyboard stays
+  on the map, on the largest item left. This is the first half of
+  [#7](https://github.com/sanbuphy/snout/issues/7); the menus themselves still take the mouse.
 - **`rust-version` in `Cargo.toml`: 1.92**, the oldest Rust that builds
   snout. CI builds the crate with exactly that version on every run, so a
   dependency that needs a newer one fails there, with the update that
@@ -105,6 +116,22 @@ All notable changes to snout are documented here. The format follows
 
 ### Fixed
 
+- **`Space` with the keyboard on the map also clicked the cell under the
+  pointer.** The interface library reports `Space` and `Enter` as a click
+  on whatever widget has the focus — the map, once `Tab` brought the
+  keyboard there — and the map took it for the pointer's: a folder under
+  a resting pointer was entered by a key meant to look at another cell,
+  and a second `Space` over a file asked to open it. The map acts on the
+  pointer's own clicks only.
+- **A pointer resting on the map took the keyboard back** whenever the
+  map changed under it — as it does when the keyboard enters a folder,
+  or a search jumps into one. The pointer takes the keyboard when it
+  moves onto another cell or clicks, and at no other time.
+- **A filled button's title was drawn in the ordinary text colour.** On a
+  blue button that is near-black in light mode — the sidebar's *Scan*,
+  a dialog's default — and a destructive button's title was never red,
+  in either mode. Each takes the colour meant for it: white on the
+  accent, red for what cannot be undone.
 - **A key pressed in the frame after the view changed** no longer looks
   up a cell of the view before: `Enter` indexed a list that had just
   been emptied.

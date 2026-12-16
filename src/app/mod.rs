@@ -480,6 +480,11 @@ pub struct App {
     pub map_id: Option<egui::Id>,
     pub confirm_trash: Option<u32>,
     pub confirm_open: Option<u32>,
+    /// the keyboard on the buttons of the dialog that is up: `Some(true)`
+    /// the way forward, `Some(false)` Cancel, `None` on neither — the
+    /// pointer opened it. Where the way forward cannot be undone the
+    /// keyboard starts on Cancel.
+    pub answer: Option<bool>,
     /// this window shows the demo disk and nothing else (`--demo`)
     demo_mode: bool,
     pub menu: Option<MenuState>,
@@ -616,6 +621,7 @@ impl App {
             map_id: None,
             confirm_trash: None,
             confirm_open: None,
+            answer: None,
             demo_mode: opts.demo,
             menu: None,
             list_view: None,
@@ -1670,10 +1676,13 @@ impl App {
         let path = self.node_path(node);
         let name = self.arena.nodes[node as usize].name.clone();
         let size = self.arena.nodes[node as usize].size;
+        // the keyboard stays on the map when its own cell is the one that goes
+        let keyboard = self.keyboard.is_some();
         // on the demo disk it only leaves the tree: there is no such file, and
         // no system's Trash for it to go to
         if self.is_demo(node) {
             self.remove_node(node);
+            self.keyboard_home(keyboard);
             self.set_status(format!(
                 "Took {} ({}) out of the demo disk — a made-up file; nothing on this Mac moved",
                 shorten(&name, 36),
@@ -1684,6 +1693,7 @@ impl App {
         match move_to_trash(std::path::Path::new(&path)) {
             Ok(()) => {
                 self.remove_node(node);
+                self.keyboard_home(keyboard);
                 self.set_status(format!(
                     "Moved {} to the Trash ({}). Empty the Trash to free the space.",
                     shorten(&name, 36),
@@ -1772,10 +1782,55 @@ impl App {
             return;
         }
         self.confirm_open = Some(node);
+        self.answer = None;
+    }
+
+    /// Ask before moving `node` to the Trash, as the menu and `⌘⌫` do.
+    pub fn ask_trash(&mut self, node: u32) {
+        self.confirm_trash = Some(node);
+        self.answer = None;
+    }
+
+    /// `⌘⌫` on the keyboard's cell: the same dialog, the keyboard starting on
+    /// Cancel. The way forward cannot be undone, and so is never where Enter
+    /// lands first.
+    fn trash_from_keyboard(&mut self, node: u32) {
+        self.ask_trash(node);
+        self.answer = Some(false);
+    }
+
+    /// The button the keyboard lands on first in the dialog that is up:
+    /// Cancel where the way forward cannot be undone, the way forward in the
+    /// other.
+    fn first_answer(&self) -> bool {
+        self.confirm_trash.is_none()
+    }
+
+    /// Answer the dialog that is up, as its buttons do: `yes` is the way
+    /// forward, `no` Cancel. Nothing comes of it when no dialog is up.
+    pub fn answer_dialog(&mut self, yes: bool) {
+        self.answer = None;
+        if let Some(node) = self.confirm_trash.take() {
+            if yes {
+                self.trash_confirmed(node);
+            }
+        } else if let Some(node) = self.confirm_open.take() {
+            if yes {
+                let path = self.node_path(node);
+                let name = self.arena.nodes[node as usize].name.clone();
+                dlog(format_args!("[ui] opening file '{}'", shorten(&name, 48)));
+                self.open_path(&path);
+            }
+        }
     }
 
     /// Open `path` with its default application (or in Finder for a folder).
     pub fn open_path(&mut self, path: &str) {
+        if selftest::running() {
+            // a check opens nothing on whose screen it runs
+            self.set_status("Open");
+            return;
+        }
         if let Err(e) = open_command(path) {
             self.show_error(format!("Could not open: {e}"));
         }
@@ -2294,6 +2349,7 @@ impl App {
             right,
             plain_up,
             plain_down,
+            trash,
         ) = ctx.input(|i| {
             let cmd = if cfg!(target_os = "macos") {
                 i.modifiers.mac_cmd
@@ -2304,7 +2360,8 @@ impl App {
             (
                 cmd && i.key_pressed(Key::F),
                 i.key_pressed(Key::Escape),
-                i.key_pressed(Key::Backspace),
+                // ⌘⌫ is the Finder's *Move to Trash*; the key alone goes up
+                !cmd && i.key_pressed(Key::Backspace),
                 i.key_pressed(Key::Enter),
                 (alt && i.key_pressed(Key::ArrowLeft)) || (cmd && i.key_pressed(Key::OpenBracket)),
                 (alt && i.key_pressed(Key::ArrowRight))
@@ -2328,6 +2385,7 @@ impl App {
                 !cmd && !alt && i.key_pressed(Key::ArrowRight),
                 !cmd && !alt && i.key_pressed(Key::ArrowUp),
                 !cmd && !alt && i.key_pressed(Key::ArrowDown),
+                cmd && i.key_pressed(Key::Backspace),
             )
         });
         let alt = ctx.input(|i| i.modifiers.alt);
@@ -2347,14 +2405,34 @@ impl App {
             ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         }
         if modal {
+            // The keyboard is on the buttons of the dialog that is up: Enter or
+            // the space bar chooses the one it is on, Tab and the arrows move
+            // it to the other, Esc is Cancel. Where the keyboard is on neither,
+            // they land on the dialog's own default — Cancel where the way
+            // forward cannot be undone.
             if escape {
-                self.confirm_trash = None;
-                self.confirm_open = None;
+                self.answer_dialog(false);
+            } else if enter || look {
+                self.answer_dialog(self.answer.unwrap_or_else(|| self.first_answer()));
+            } else if tab || left || right {
+                self.answer = Some(match self.answer {
+                    Some(on) => !on,
+                    None => self.first_answer(),
+                });
             }
             ctx.input_mut(|i| {
-                i.consume_key(Modifiers::NONE, Key::Escape);
-                i.consume_key(Modifiers::NONE, Key::Enter);
-                i.consume_key(Modifiers::NONE, Key::Backspace);
+                for key in [
+                    Key::Escape,
+                    Key::Enter,
+                    Key::Backspace,
+                    Key::Tab,
+                    Key::Space,
+                    Key::ArrowLeft,
+                    Key::ArrowRight,
+                ] {
+                    i.consume_key(Modifiers::NONE, key);
+                }
+                i.consume_key(Modifiers::SHIFT, Key::Tab);
             });
             return;
         }
@@ -2479,6 +2557,10 @@ impl App {
                     self.keyboard_into(by_keyboard);
                 } else {
                     self.ask_open(n);
+                    if self.confirm_open == Some(n) {
+                        // asked from the keyboard: the keyboard starts on Open
+                        self.answer = Some(true);
+                    }
                 }
             }
         }
@@ -2499,6 +2581,12 @@ impl App {
         if look {
             if let Some(n) = target {
                 self.look_at(n);
+            }
+        }
+        if trash {
+            // as the Finder's ⌘⌫ does: onto the Trash, after asking
+            if let Some(n) = target {
+                self.trash_from_keyboard(n);
             }
         }
         if rescan {
@@ -2542,10 +2630,20 @@ impl App {
         self.settle_keyboard();
     }
 
+    /// The keyboard was on the map, and the cell it was on has gone: back
+    /// onto the largest item of the view.
+    fn keyboard_home(&mut self, was: bool) {
+        if was {
+            self.keyboard = Some(Keyboard::Home);
+        }
+    }
+
     /// Walk the keyboard one cell in a direction; at an edge it stays.
     fn keyboard_move(&mut self, dir: layout::Dir) {
         let from = self.keyboard_node().and_then(|n| self.stop_of_node(n));
         if let Some(next) = from.and_then(|f| layout::neighbour(&self.cells, f, dir)) {
+            // a notice would hide where the keyboard has gone
+            self.status = None;
             self.keyboard_to(next.node);
         }
     }
@@ -2576,8 +2674,6 @@ impl App {
         self.focus_at = Instant::now()
             .checked_sub(Duration::from_secs(10))
             .unwrap_or_else(Instant::now);
-        // a notice would hide where the keyboard is
-        self.status = None;
     }
 
     /// A folder was entered by the keyboard's own key: the keyboard goes on

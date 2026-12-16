@@ -238,9 +238,11 @@ pub enum Button {
 pub fn push_button_min(ui: &mut egui::Ui, text: &str, kind: Button, min_w: f32) -> Response {
     let pal = palette_for(ui.visuals().dark_mode);
     let font = FontId::new(theme::size::BODY, egui::FontFamily::Proportional);
+    // no colour of its own: the title takes the one the button's kind gives
+    // it below — white on the accent, red for what cannot be undone
     let g = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), font.clone(), pal.text);
+        .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER);
     let size = Vec2::new((g.size().x + 20.0).max(min_w), metrics::CONTROL);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if !ui.is_rect_visible(rect) {

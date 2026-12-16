@@ -88,8 +88,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let pointer = gfx::hover_pos(&resp);
     let hovered = pointer.and_then(|p| layout::hit_test(&app.cells, p));
     let over = |at: Option<usize>| at.and_then(|i| app.cells.get(i)).and_then(|c| c.node);
-    // the pointer takes the keyboard from the map as soon as it moves onto a cell
-    if hovered.is_some() && over(hovered) != over(app.hovered) {
+    // The pointer takes the keyboard from the map when it moves onto another
+    // cell, or clicks. A pointer that lies still does not: the map may change
+    // under it, as it does when the keyboard enters a folder, or a search
+    // jumps — and the keyboard stays where those put it.
+    let moved = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+    if resp.clicked_by(egui::PointerButton::Primary)
+        || resp.secondary_clicked()
+        || (moved && hovered.is_some() && over(hovered) != over(app.hovered))
+    {
         app.keyboard = None;
     }
     app.hovered = hovered;
@@ -112,7 +119,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let mut action: Option<Action> = None;
     if let Some(h) = &h {
         if let Some(node) = h.node {
-            if resp.clicked() {
+            // the pointer's click only: egui also reports Space or Enter as
+            // a click while the map has the focus, and those keys are the
+            // map's own (`App::handle_keys`)
+            if resp.clicked_by(egui::PointerButton::Primary) {
                 action = Some(if app.arena.nodes[node as usize].is_dir {
                     Action::Enter(node)
                 } else {

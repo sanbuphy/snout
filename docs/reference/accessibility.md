@@ -29,15 +29,20 @@ that of a file. The cell the keyboard is on is ringed; `Enter`, `⌘↓`,
 `Space`, `⌘C` and `⌥⌘C` act on it; the status bar names it, with its size
 and its share of the view. A folder is entered and left with the keyboard
 still on the map, and a search ends with the keyboard on its largest
-match. All of it is checked by the self-test, off screen and in a window
-with the keys pressed.
+match. `⌘⌫` moves the ringed cell to the Trash after a question, and that
+question is answered from the keyboard as well — `Enter` or `Space`
+chooses, `Tab` and the arrows move, `Esc` cancels — with the keyboard
+starting on **Cancel**, never on the button that cannot be undone
+([dialogs](./shortcuts#dialogs)). All of it is checked by the self-test,
+off screen and in a window with the keys pressed.
 
 What is still missing:
 
-- **The menus and the dialogs take the mouse.** The right-click menu, the
-  `…` menu, the contents browser and the ask-first dialogs cannot be
-  opened, walked or answered from the keyboard — so nothing can be moved
-  to the Trash without a mouse. That is
+- **The menus take the mouse.** The right-click menu, the `…` menu and
+  the contents browser cannot be opened or walked from the keyboard, and
+  two of the right-click menu's actions have no key of their own:
+  **List contents…** and **Reveal in Finder**. Everything else on it has
+  one. That is
   [#7](https://github.com/sanbuphy/snout/issues/7).
 - **No keyboard focus ring anywhere else.** The toolbar's buttons and the
   sidebar's rows are reached by the pointer; the text fields take the
@@ -54,11 +59,10 @@ macOS uses for its own interface.
 The window is drawn by snout itself, every frame, as one image. macOS is given
 the standard controls it is built from — the text fields among them — but what
 snout draws itself carries no name: the toolbar's buttons, the sidebar's rows,
-the menus, the rows of the contents browser, the buttons of the dialogs. Nor
-has the map a text form of its own: the status bar names the cell the
-keyboard is on, as a label — whether VoiceOver reads it there has not been
-verified. And
-the map has no text form for a screen reader to read. That is
+the menus, the rows of the contents browser, the buttons of the dialogs —
+ringed though the keyboard's one is. Nor has the map a text form of its
+own: the status bar names the cell the keyboard is on, as a label, and
+whether VoiceOver reads it there has not been verified. That is
 [#5](https://github.com/sanbuphy/snout/issues/5), and reports from people who
 use VoiceOver are what it needs most.
 
