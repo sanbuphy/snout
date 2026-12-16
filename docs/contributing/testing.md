@@ -89,7 +89,7 @@ After the four commands, on every change:
 - The crate with the oldest Rust it says it builds with (`rust-version`, in
   `Cargo.toml`), so that a dependency which needs a newer one fails there,
   with the update that brought it.
-- `cargo deny check` over the lock file: the licenses, the advisories and
+- `cargo deny check` over the lock file: the licences, the advisories and
   the sources. [Development setup](./setup) says what it allows, and how
   the oldest Rust moves.
 
