@@ -7,7 +7,7 @@ Everything the window takes, on one page. `⌘` is Command, `⌃` is Control,
 
 | Do this | With |
 |---|---|
-| Zoom into a folder | click it, or hover it and press `Enter` or `⌘↓` |
+| Zoom into a folder | click it, or press `Enter` or `⌘↓` with the pointer or the keyboard on it |
 | Zoom out | `Esc`, `Backspace` or `⌘↑` |
 | Back, forward | `⌘[`, `⌘]`, `⌥←`, `⌥→`, or the toolbar's arrows. `⌘[` and `⌘]` also work while you type in the search field |
 | Jump to a folder on the path | click its segment in the toolbar |
@@ -15,15 +15,38 @@ Everything the window takes, on one page. `⌘` is Command, `⌃` is Control,
 | Find a file by name | `⌘F`, type; `Enter` goes to the largest match; `Esc` clears the search, and once more leaves the field |
 | Find one of the biggest files | click it in the sidebar's **Largest Files** |
 
+## From the keyboard
+
+The map can be used without a mouse. The keys act on the ringed cell: the
+one the pointer is over — or, once `Tab` or an arrow key has been used,
+the one the keyboard is on, wherever the pointer is.
+
+| Do this | With |
+|---|---|
+| Bring the keyboard to the map | `Tab`: onto the largest item, or onto the cell the pointer is over. `Tab` again takes it away |
+| Move from cell to cell | `←` `→` `↑` `↓`: the nearest cell in that direction, from a folder into its neighbour as from one file to the next. The first arrow key brings the keyboard, as `Tab` does; at an edge it stays |
+| Enter the ringed folder | `Enter` or `⌘↓`; the keyboard is then on its largest item |
+| Leave the folder | `Esc`, `Backspace` or `⌘↑`; the keyboard is back on the folder it just left |
+| Find one, then go to it | `⌘F`, type, `Enter`: the keyboard is on the largest match |
+| Look at it | `Space` |
+| Copy it, or its path | `⌘C`, `⌥⌘C` |
+| Know where the keyboard is | the status bar names the cell, with its size and its share of the view |
+| Hand back to the pointer | move the pointer onto any cell |
+
+The merged small items and the free space are not stopped at: there is
+nothing to act on in them. The right-click menu and the dialogs still take
+the mouse — [#7](https://github.com/sanbuphy/snout/issues/7) is where that
+is tracked. In a text field the arrow keys are the field's own.
+
 ## Files
 
 | Do this | With |
 |---|---|
 | Actions on a file or folder | right-click: Zoom in, List contents…, Quick Look, Open, Reveal in Finder, Copy, Copy path, Move to Trash… |
 | Open a file | double-click — it asks first |
-| Look at a file or folder without opening it | hover it and press `Space`: Quick Look, the Finder's own panel |
-| Copy a file or folder, to paste it in the Finder | hover it and press `⌘C` |
-| Copy its path | hover it and press `⌥⌘C`, or right-click → **Copy path** |
+| Look at a file or folder without opening it | press `Space` with the pointer or the keyboard on it: Quick Look, the Finder's own panel |
+| Copy a file or folder, to paste it in the Finder | press `⌘C` with the pointer or the keyboard on it |
+| Copy its path | press `⌥⌘C` with the pointer or the keyboard on it, or right-click → **Copy path** |
 | Move to the Trash | right-click → **Move to Trash…** — it asks first |
 | See what a dotted block holds | hover it |
 | The details of anything | hover it |

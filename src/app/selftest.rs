@@ -23,6 +23,7 @@ use crate::platform::KeyPress as Key;
 use crate::theme::Style;
 use crate::util::shorten;
 
+use super::layout::{self, Dir, Stop};
 use super::{App, ListState, MenuState, RootStatus};
 
 /// One piece of input on its way into a frame, and the keys held while it
@@ -82,6 +83,13 @@ pub struct Selftest {
     /// checks have removed it, for the keys that act on what is under the
     /// pointer
     root: Option<PathBuf>,
+    /// the keyboard over the map: where it was before an arrow key, and
+    /// when a key acted on its cell; the hit of the search's jump, and the
+    /// view before it
+    kb_from: Option<Stop>,
+    kb_node: Option<u32>,
+    kb_hit: Option<u32>,
+    view_at_jump: Option<Option<u32>>,
 }
 
 /// Whether a check is running — off screen or in a window. Nothing a key
@@ -189,6 +197,78 @@ fn pointer_spot(app: &App, node: u32) -> Option<egui::Pos2> {
 /// put it.
 fn hover_cell(app: &App, node: u32) -> Option<usize> {
     app.cells.iter().position(|c| c.node == Some(node))
+}
+
+/// Where the keyboard rests on the map, as a stop.
+fn keyboard_stop(app: &App) -> Option<Stop> {
+    let n = app.keyboard_node()?;
+    app.cells
+        .iter()
+        .rev()
+        .find(|c| c.node == Some(n))
+        .and_then(layout::stop_of)
+}
+
+/// How far two ranges are apart: 0 where they overlap.
+fn apart(a: egui::Rangef, b: egui::Rangef) -> f32 {
+    (a.min.max(b.min) - a.max.min(b.max)).max(0.0)
+}
+
+/// Whether an arrow key from `came` ended on `went`: the nearest stop in that
+/// direction, or staying put where none lies there — measured here again,
+/// apart from the function under test.
+fn step_sound(app: &App, came: Stop, went: Option<Stop>, dir: Dir) -> Result<(), String> {
+    let sideways = matches!(dir, Dir::Left | Dir::Right);
+    // (how much lies between the two along the way, how far apart across it)
+    let measure = |s: &Stop| {
+        let (along, across) = if sideways {
+            (s.rect.x_range(), s.rect.y_range())
+        } else {
+            (s.rect.y_range(), s.rect.x_range())
+        };
+        let (came_along, came_across) = if sideways {
+            (came.rect.x_range(), came.rect.y_range())
+        } else {
+            (came.rect.y_range(), came.rect.x_range())
+        };
+        let between = match dir {
+            Dir::Right | Dir::Down => along.min - came_along.max,
+            Dir::Left | Dir::Up => came_along.min - along.max,
+        };
+        (between, apart(across, came_across))
+    };
+    let there: Vec<(f32, f32, u32)> = layout::stops(&app.cells)
+        .filter(|s| s.node != came.node)
+        .filter_map(|s| {
+            let (between, off) = measure(&s);
+            (between >= -0.5).then_some((between.max(0.0), off, s.node))
+        })
+        .collect();
+    let went = went.filter(|w| w.node != came.node);
+    let Some(went) = went else {
+        return if there.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("{} stops lie in that direction", there.len()))
+        };
+    };
+    let Some(w) = there.iter().find(|o| o.2 == went.node) else {
+        return Err(format!(
+            "node {} does not lie to the {:?} of node {}",
+            went.node, dir, came.node
+        ));
+    };
+    let (gap, off) = (w.0, w.1);
+    if let Some(nearer) = there
+        .iter()
+        .find(|o| (o.0 < gap && o.1 <= off) || (o.0 <= gap && o.1 < off))
+    {
+        return Err(format!(
+            "node {} is nearer: gap {:.1}, off {:.1} against {:.1}, {:.1}",
+            nearer.2, nearer.0, nearer.1, gap, off
+        ));
+    }
+    Ok(())
 }
 
 /// A file cell big enough to read and click.
@@ -389,6 +469,10 @@ impl Selftest {
             folder_for_keys: None,
             sidebar_before: None,
             root,
+            kb_from: None,
+            kb_node: None,
+            kb_hit: None,
+            view_at_jump: None,
         }
     }
 
@@ -853,7 +937,7 @@ impl Selftest {
                     format!("{:?}", app.status.as_ref().map(|(s, _)| s.as_str())),
                 );
                 self.mark = Instant::now();
-                self.phase = 103;
+                self.phase = 110;
             }
             // 103–109 (in a window only): the menu bar. Its shape; an item
             // chosen as a click on it would choose it; and keys that the menu
@@ -1024,8 +1108,115 @@ impl Selftest {
                     self.finish(ctx);
                 }
             }
+            // 110–116 (in a window only): the keyboard over the map — Tab, the
+            // arrow keys, the space bar and Tab again, pressed on the keyboard
+            110 if self.wait(0.6) => {
+                self.check(
+                    "Tab is pressed on the keyboard",
+                    crate::platform::press_key(Key::Tab, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            111 if self.wait(0.6) => {
+                self.kb_from = keyboard_stop(app);
+                self.check(
+                    "Tab, pressed on the keyboard, brings the keyboard to the map",
+                    app.keyboard.is_some()
+                        && self.kb_from.is_some()
+                        && app.focus_node == self.kb_from.map(|s| s.node),
+                    format!("{:?}", self.kb_from.map(|s| s.node)),
+                );
+                self.check(
+                    "→ is pressed on the keyboard",
+                    crate::platform::press_key(Key::Right, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            112 if self.wait(0.6) => {
+                let went = keyboard_stop(app);
+                self.check_arrow(
+                    app,
+                    went,
+                    Dir::Right,
+                    "→, pressed on the keyboard, moves to the nearest cell on the right, or stays at the edge",
+                );
+                self.kb_from = went;
+                self.check(
+                    "← is pressed on the keyboard",
+                    crate::platform::press_key(Key::Left, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            113 if self.wait(0.6) => {
+                let went = keyboard_stop(app);
+                self.check_arrow(
+                    app,
+                    went,
+                    Dir::Left,
+                    "←, pressed on the keyboard, moves to the nearest cell on the left, or stays at the edge",
+                );
+                self.kb_from = went;
+                self.check(
+                    "↑ is pressed on the keyboard",
+                    crate::platform::press_key(Key::Up, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            114 if self.wait(0.6) => {
+                let went = keyboard_stop(app);
+                self.check_arrow(
+                    app,
+                    went,
+                    Dir::Up,
+                    "↑, pressed on the keyboard, moves to the nearest cell above, or stays at the edge",
+                );
+                self.check(
+                    "the space bar is pressed on the keyboard",
+                    crate::platform::press_key(Key::Space, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            115 if self.wait(0.6) => {
+                self.check(
+                    "the space bar, with the keyboard on the map, asks for Quick Look",
+                    app.status.as_ref().is_some_and(|(s, _)| s == "Quick Look"),
+                    format!("{:?}", app.status.as_ref().map(|(s, _)| s.as_str())),
+                );
+                self.check(
+                    "Tab is pressed on the keyboard once more",
+                    crate::platform::press_key(Key::Tab, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            116 if self.wait(0.6) => {
+                self.check(
+                    "Tab again, pressed on the keyboard, takes it away from the map",
+                    app.keyboard.is_none(),
+                    format!("{:?}", app.keyboard),
+                );
+                self.mark = Instant::now();
+                self.phase = 103;
+            }
             // 83: waiting for the close to arrive — nothing left to do
             _ => {}
+        }
+    }
+
+    /// One arrow key's verdict: where it went from `kb_from`, or that it
+    /// stayed at an edge.
+    fn check_arrow(&mut self, app: &App, went: Option<Stop>, dir: Dir, name: &'static str) {
+        match self.kb_from {
+            Some(came) => {
+                let verdict = step_sound(app, came, went, dir);
+                self.check(name, verdict.is_ok(), verdict.err().unwrap_or_default());
+            }
+            None => self.check(name, false, "the keyboard was not on the map"),
         }
     }
 
@@ -2114,6 +2305,302 @@ impl Selftest {
                     "the menu's Copy gives a check the path, and the pasteboard nothing",
                     app.menu.is_none() && copied() == want,
                     format!("{:?}", copied().as_deref().map(|s| shorten(s, 60))),
+                );
+                println!("[selftest] POINTER off the map");
+                self.after(0, egui::Event::PointerMoved(egui::pos2(6.0, 300.0)));
+                self.key_later(2, egui::Key::Tab, none);
+                self.bump();
+            }
+            // 45–59: the keyboard over the map, with the pointer off it — Tab,
+            // the arrow keys, and every key that acts on a cell acting on the
+            // keyboard's. 45: the keyboard is on the largest item; → next
+            45 if self.wait(0.5) && self.queue.is_empty() => {
+                let on = keyboard_stop(app);
+                self.kb_from = on;
+                self.check(
+                    "Tab brings the keyboard to the map, onto its largest item",
+                    app.hovered.is_none()
+                        && on.is_some()
+                        && app.keyboard.is_some()
+                        && app.focus_node == on.map(|s| s.node)
+                        && on == layout::stops(&app.cells).next(),
+                    format!("hover {:?}, keyboard {:?}", app.hovered, on.map(|s| s.node)),
+                );
+                let line = app.keyboard_line();
+                self.check(
+                    "the status line names the keyboard's cell, with its size and its share",
+                    on.is_some_and(|s| {
+                        let n = &app.arena.nodes[s.node as usize];
+                        line.as_deref().is_some_and(|l| {
+                            l.starts_with(&n.name) && l.contains(&human_size(n.size))
+                        })
+                    }),
+                    format!("{:?}", line),
+                );
+                self.check(
+                    "the map holding the keyboard is not typing",
+                    !app.typing(ctx),
+                    "",
+                );
+                println!("[selftest] KEY →");
+                self.key_later(2, egui::Key::ArrowRight, none);
+                self.bump();
+            }
+            // 46: the nearest cell on the right; ← next
+            46 if self.wait(0.4) && self.queue.is_empty() => {
+                let went = keyboard_stop(app);
+                self.check_arrow(
+                    app,
+                    went,
+                    Dir::Right,
+                    "→ moves the keyboard to the nearest cell on the right, or stays at the edge",
+                );
+                self.kb_from = went;
+                println!("[selftest] KEY ←");
+                self.key_later(2, egui::Key::ArrowLeft, none);
+                self.bump();
+            }
+            // 47: …on the left; ↑ next
+            47 if self.wait(0.4) && self.queue.is_empty() => {
+                let went = keyboard_stop(app);
+                self.check_arrow(
+                    app,
+                    went,
+                    Dir::Left,
+                    "← moves the keyboard to the nearest cell on the left, or stays at the edge",
+                );
+                self.kb_from = went;
+                println!("[selftest] KEY ↑");
+                self.key_later(2, egui::Key::ArrowUp, none);
+                self.bump();
+            }
+            // 48: …above; ↓ next
+            48 if self.wait(0.4) && self.queue.is_empty() => {
+                let went = keyboard_stop(app);
+                self.check_arrow(
+                    app,
+                    went,
+                    Dir::Up,
+                    "↑ moves the keyboard to the nearest cell above, or stays at the edge",
+                );
+                self.kb_from = went;
+                println!("[selftest] KEY ↓");
+                self.key_later(2, egui::Key::ArrowDown, none);
+                self.bump();
+            }
+            // 49: …below; the space bar on whatever the keyboard is on
+            49 if self.wait(0.4) && self.queue.is_empty() => {
+                let went = keyboard_stop(app);
+                self.check_arrow(
+                    app,
+                    went,
+                    Dir::Down,
+                    "↓ moves the keyboard to the nearest cell below, or stays at the edge",
+                );
+                self.kb_node = app.keyboard_node();
+                println!("[selftest] KEY Space (the keyboard's cell)");
+                self.key_later(2, egui::Key::Space, none);
+                self.bump();
+            }
+            // 50: looked at, though a check opens no panel; ⌥⌘C next
+            50 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check(
+                    "the space bar looks at the keyboard's cell, with the pointer off the map",
+                    app.hovered.is_none()
+                        && app.keyboard_node() == self.kb_node
+                        && app.status.as_ref().is_some_and(|(s, _)| s == "Quick Look"),
+                    format!("{:?}", app.status.as_ref().map(|(s, _)| s.as_str())),
+                );
+                forget_copied();
+                self.copy_later(2, egui::Modifiers::COMMAND | egui::Modifiers::ALT);
+                self.bump();
+            }
+            // 51: its path was copied; Esc leaves the folder by keyboard
+            51 if self.wait(0.4) && self.queue.is_empty() => {
+                let want = self.kb_node.map(|n| app.node_path(n));
+                self.check(
+                    "⌥⌘C copies the path of the keyboard's cell, with the pointer off the map",
+                    want.is_some() && copied() == want,
+                    format!("{:?}", copied().as_deref().map(|s| shorten(s, 60))),
+                );
+                self.view_at_jump = Some(app.current);
+                println!("[selftest] KEY Escape (leaving by keyboard)");
+                self.key(egui::Key::Escape, none);
+                self.bump();
+            }
+            // 52: out, with the keyboard back on the folder it left; Tab next
+            52 if self.wait(0.6) && app.zoom.is_none() && self.queue.is_empty() => {
+                let left = self.view_at_jump.flatten();
+                let above = left.and_then(|v| app.arena.nodes[v as usize].parent.get());
+                self.check(
+                    "Esc leaves the folder by keyboard, and the keyboard rests on the folder it left",
+                    left.is_some()
+                        && app.current == above
+                        && app.keyboard_node() == left
+                        && app.focus_node == left,
+                    format!(
+                        "view is {:?}, expected {above:?}; keyboard on {:?}, expected {left:?}",
+                        app.current,
+                        app.keyboard_node()
+                    ),
+                );
+                println!("[selftest] KEY Tab (taking the keyboard away)");
+                self.key_later(2, egui::Key::Tab, none);
+                self.bump();
+            }
+            // 53: taken; then a search for a folder on the map, to find one
+            // by keyboard: ⌘F, its name, Enter
+            53 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check(
+                    "Tab takes the keyboard away again",
+                    app.keyboard.is_none() && ctx.memory(|m| m.focused()).is_none(),
+                    format!("{:?}", app.keyboard),
+                );
+                let folder = layout::stops(&app.cells)
+                    .filter(|s| app.arena.nodes[s.node as usize].is_dir)
+                    .max_by_key(|s| app.arena.nodes[s.node as usize].size);
+                match folder.map(|s| app.arena.nodes[s.node as usize].name.clone()) {
+                    Some(name) => {
+                        println!("[selftest] KEY ⌘F, a folder's name in the search");
+                        self.key_later(1, egui::Key::F, egui::Modifiers::COMMAND);
+                        app.focus_search = true;
+                        app.search_query = name;
+                    }
+                    None => self.check(
+                        "the search finds a folder for the keyboard",
+                        false,
+                        "no folder on the map",
+                    ),
+                }
+                self.bump();
+            }
+            // 54: the field has the keyboard and its results; Enter
+            54 if self.wait(0.8) && self.queue.is_empty() => {
+                self.check(
+                    "⌘F gives the search field the focus, for the jump",
+                    search_focused(app, ctx),
+                    "",
+                );
+                self.kb_hit = app.search_results.first().map(|h| h.node);
+                println!("[selftest] KEY Enter (in the search field)");
+                self.key(egui::Key::Enter, none);
+                self.bump();
+            }
+            // 55: jumped — and the field gave the keyboard up with its Enter;
+            // Enter goes at what was found
+            55 if self.wait(0.6) && app.zoom.is_none() && self.queue.is_empty() => {
+                self.view_at_jump = Some(app.current);
+                self.check(
+                    "Enter in the search jumps to the largest match, and the keyboard rests on it",
+                    self.kb_hit.is_some()
+                        && app.keyboard_node() == self.kb_hit
+                        && app.focus_node == self.kb_hit,
+                    format!(
+                        "hit {:?}, keyboard on {:?}",
+                        self.kb_hit,
+                        app.keyboard_node()
+                    ),
+                );
+                self.check(
+                    "Enter in the search leaves the field, as a search that is done",
+                    !search_focused(app, ctx) && app.search_query.is_empty(),
+                    format!(
+                        "query {:?}, focus {}",
+                        app.search_query,
+                        search_focused(app, ctx)
+                    ),
+                );
+                println!("[selftest] KEY Enter (on what the search found)");
+                self.key_later(4, egui::Key::Enter, none);
+                self.bump();
+            }
+            // 56: into the folder, or asked before opening the file
+            56 if self.wait(0.6) && app.zoom.is_none() && self.queue.is_empty() => {
+                match self.kb_hit.filter(|&h| app.arena.nodes[h as usize].is_dir) {
+                    Some(hit) => {
+                        let largest = layout::stops(&app.cells).next().map(|s| s.node);
+                        self.check(
+                            "Enter, with the keyboard on a folder, goes into it, onto its largest item",
+                            app.current == Some(hit)
+                                && app.keyboard.is_some()
+                                && app.keyboard_node() == largest
+                                && largest.is_some(),
+                            format!(
+                                "view is {:?}, keyboard on {:?}",
+                                app.current,
+                                app.keyboard_node()
+                            ),
+                        );
+                        println!("[selftest] KEY Escape (leaving by keyboard)");
+                    }
+                    None => {
+                        self.check(
+                            "Enter, with the keyboard on a file, asks before opening",
+                            self.kb_hit.is_some() && app.confirm_open.is_some(),
+                            format!("{:?}", app.confirm_open),
+                        );
+                        println!("[selftest] KEY Escape (answering no)");
+                    }
+                }
+                self.key(egui::Key::Escape, none);
+                self.bump();
+            }
+            // 57: back where the jump found it, the keyboard still on it; the
+            // pointer comes onto that cell
+            57 if self.wait(0.6) && app.zoom.is_none() && self.queue.is_empty() => {
+                self.check(
+                    "Esc brings the keyboard back onto what the search found",
+                    app.current == self.view_at_jump.flatten()
+                        && app.confirm_open.is_none()
+                        && app.keyboard_node() == self.kb_hit,
+                    format!(
+                        "view is {:?}, expected {:?}; keyboard on {:?}",
+                        app.current,
+                        self.view_at_jump,
+                        app.keyboard_node()
+                    ),
+                );
+                let spot = self.kb_hit.and_then(|n| pointer_spot(app, n));
+                match spot {
+                    Some(p) => {
+                        println!("[selftest] POINTER onto the cell");
+                        self.after(0, egui::Event::PointerMoved(p));
+                    }
+                    None => self.check(
+                        "the pointer takes the keyboard from the map",
+                        false,
+                        "the cell is not on the map",
+                    ),
+                }
+                self.bump();
+            }
+            // 58: the pointer has it; ⌘F, then an arrow key in the field
+            58 if self.wait(0.4) && self.queue.is_empty() => {
+                let over = app
+                    .hovered
+                    .and_then(|h| app.cells.get(h))
+                    .and_then(|c| c.node);
+                self.check(
+                    "the pointer takes the keyboard from the map",
+                    over.is_some() && over == self.kb_hit && app.keyboard.is_none(),
+                    format!("over {over:?}, keyboard {:?}", app.keyboard),
+                );
+                println!("[selftest] KEY ⌘F, then → in the field");
+                self.key_later(1, egui::Key::F, egui::Modifiers::COMMAND);
+                app.focus_search = true;
+                self.key_later(8, egui::Key::ArrowRight, none);
+                self.bump();
+            }
+            // 59: the field had the arrow key; the map did not move
+            59 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "an arrow key in a text field leaves the map alone",
+                    search_focused(app, ctx) && app.keyboard.is_none(),
+                    format!(
+                        "focus on the field {}, keyboard {:?}",
+                        search_focused(app, ctx),
+                        app.keyboard
+                    ),
                 );
                 self.conclude();
             }

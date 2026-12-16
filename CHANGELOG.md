@@ -69,9 +69,21 @@ All notable changes to snout are documented here. The format follows
   English one again, section for section.
 - **An Accessibility page** in the documentation: what there is — *Reduce
   Motion* followed, every colour also said in text, a theme without
-  colours — and what there is not, each with an issue: the arrow keys over
-  the map ([#4](https://github.com/sanbuphy/snout/issues/4)) and names for
+  colours, the map from the keyboard — and what there is not, with an
+  issue for each: the menus and the dialogs by keyboard
+  ([#7](https://github.com/sanbuphy/snout/issues/7)) and names for
   VoiceOver ([#5](https://github.com/sanbuphy/snout/issues/5)).
+- **The map from the keyboard.** `Tab` brings the keyboard to it — onto
+  the largest item, or onto the cell the pointer is over — and `←` `→` `↑`
+  `↓` go from cell to cell: the nearest one in that direction, across the
+  border of a folder as across that of a file. The cell the keyboard is on
+  is ringed, the status bar names it with its size and its share, and
+  `Enter`, `⌘↓`, `Space`, `⌘C` and `⌥⌘C` act on it — a folder can be found,
+  entered, looked at, copied and left without a mouse. The pointer takes
+  the keyboard back as soon as it moves onto a cell. The map is also the
+  first widget `Tab` can come to: before, `Tab` put the keyboard on
+  whichever button came first, and the map's keys stopped working until
+  `Esc`. [#4](https://github.com/sanbuphy/snout/issues/4)
 - **`rust-version` in `Cargo.toml`: 1.92**, the oldest Rust that builds
   snout. CI builds the crate with exactly that version on every run, so a
   dependency that needs a newer one fails there, with the update that
@@ -111,6 +123,11 @@ All notable changes to snout are documented here. The format follows
   language is.
 - **"Open" in the right-click menu asks first**, as a double-click and
   `Enter` do. It opened the file at once.
+- **`Enter` in the search field never went to the largest match.** The
+  field gives the keyboard up as soon as `Enter` is pressed — in the same
+  frame — and the jump waited for it to still have it. It now leaves the
+  field and goes to the match, with the keyboard on it, as the page of
+  shortcuts has said all along.
 - **The third-party notices said `trash` was under MIT or Apache-2.0**; the
   crate declares MIT alone. The notices say so now, and name the list every
   crate's license has to be on (`deny.toml`).

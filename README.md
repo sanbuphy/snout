@@ -202,12 +202,13 @@ greyed out: there is no such file to look at, to open, to show or to copy.
 
 | Do this | With |
 |---|---|
-| Zoom into a folder | click it, or hover it and press `Enter` or `⌘↓` |
+| Zoom into a folder | click it, or press `Enter` or `⌘↓` with the pointer or the keyboard on it |
+| Without a mouse | `Tab` brings the keyboard to the map; `←` `→` `↑` `↓` walk it from cell to cell, and every key acts on the ringed cell. The status bar names it |
 | Zoom out | `Esc`, `Backspace`, `⌘↑` |
 | Back / forward | `⌘[`, `⌘]`, `⌥←`, `⌥→`, or the toolbar buttons. `⌘[` and `⌘]` also work while you type in the search field |
 | Search | `⌘F`, then type; `Enter` goes to the largest match; `Esc` clears it |
-| Quick Look | hover a file or folder and press `Space` |
-| Copy | hover it and press `⌘C`; `⌥⌘C` copies its path |
+| Quick Look | press `Space` with the pointer or the keyboard on a file or folder |
+| Copy | press `⌘C` with the pointer or the keyboard on it; `⌥⌘C` copies its path |
 | Show / hide the sidebar | `⌃⌘S`, the Finder's shortcut for it |
 | Menu bar | **snout** · **File** · **Edit** · **View** · **Window** · **Help** — the view options are in View too |
 | Open a file | double-click — it asks first |

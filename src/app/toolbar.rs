@@ -225,8 +225,10 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
             app.search_box = Some(resp.id);
             app.search_rect = Some(field.rect);
             super::hit("search", field.rect);
-            // Enter in the field opens the top match
-            if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            // Enter in the field opens the top match. A single-line field gives
+            // the keyboard up as soon as Enter is pressed, in this same frame:
+            // it has lost the focus here, not kept it
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 if let Some(top) = app.search_results.first().map(|h| h.node) {
                     top_hit = Some(top);
                 }

@@ -301,6 +301,14 @@ impl Matcher {
     }
 }
 
+/// Where the keyboard rests on the map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keyboard {
+    /// on the largest item of the view, once the view has one
+    Home,
+    At(u32),
+}
+
 /// Open context menu: the node it belongs to and where it was opened.
 #[derive(Clone)]
 pub struct MenuState {
@@ -463,6 +471,13 @@ pub struct App {
     // selection & dialogs
     pub focus_node: Option<u32>,
     pub focus_at: Instant,
+    /// where the keyboard rests on the map — only from the arrow keys, Tab
+    /// and a jump from the search. The keys that act on a cell act there,
+    /// and the ring marks it; the pointer takes it away as soon as it moves
+    /// onto a cell.
+    pub keyboard: Option<Keyboard>,
+    /// the map's own widget: the one Tab brings the keyboard to
+    pub map_id: Option<egui::Id>,
     pub confirm_trash: Option<u32>,
     pub confirm_open: Option<u32>,
     /// this window shows the demo disk and nothing else (`--demo`)
@@ -597,6 +612,8 @@ impl App {
             tree_version: 0,
             focus_node: None,
             focus_at: Instant::now(),
+            keyboard: None,
+            map_id: None,
             confirm_trash: None,
             confirm_open: None,
             demo_mode: opts.demo,
@@ -749,6 +766,7 @@ impl App {
         }
         self.current = view;
         self.focus_node = None;
+        self.keyboard = None;
         // the cells it pointed into are gone with the view
         self.hovered = None;
         self.menu = None;
@@ -975,6 +993,8 @@ impl App {
         // after navigating: navigate_to clears the focus ring
         self.focus_node = Some(node);
         self.focus_at = Instant::now();
+        // and the keys act on what was jumped to, until the pointer takes over
+        self.keyboard = Some(Keyboard::At(node));
         self.dirty = true;
     }
 
@@ -1400,7 +1420,9 @@ impl App {
         r.identity = identity;
         if was_inside || self.current == Some(old_node) {
             self.current = Some(new_node);
+            // read in again: the node the ring and the keyboard rested on is gone
             self.focus_node = None;
+            self.keyboard = None;
         }
         {
             let nodes = &self.arena.nodes;
@@ -1441,6 +1463,7 @@ impl App {
         if was_inside || self.current == Some(r_node) {
             self.current = None;
             self.focus_node = None;
+            self.keyboard = None;
         }
         {
             let nodes = &self.arena.nodes;
@@ -1694,6 +1717,7 @@ impl App {
         self.nav_forward.retain(|v| !is_under(nodes, *v, node));
         if is_under(nodes, self.focus_node, node) {
             self.focus_node = None;
+            self.keyboard = None;
         }
         if self
             .list_view
@@ -1998,6 +2022,7 @@ impl App {
     /// screen, which is what lets the self-test drive it with real input.
     pub fn ui(&mut self, ctx: &egui::Context) {
         HITS.with(|h| h.borrow_mut().clear());
+        self.offer_map(ctx);
         self.drain_messages(ctx);
         self.handle_drops(ctx);
         if let Ok(Some(faces)) = self.sys_font_rx.try_recv() {
@@ -2019,12 +2044,15 @@ impl App {
         self.update_title(ctx);
 
         self.frame(ctx);
+        // a cell the keyboard was on may have gone with the new layout
+        self.settle_keyboard();
         dialogs::show(ctx, self);
         for id in self.focus_requests.drain(..) {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
         self.tick_notices();
         self.watchdog();
+        self.offer_map(ctx);
         // the harness needs `&mut self`, so it steps outside the borrow for a moment
         if self.selftest.is_some() {
             let mut st = self.selftest.take();
@@ -2244,8 +2272,7 @@ impl App {
         let was_typing = std::mem::take(&mut self.was_typing);
         let modal = self.confirm_trash.is_some() || self.confirm_open.is_some();
         let menu_open = self.menu.is_some() || self.view_menu.is_some();
-        // only text fields ever hold keyboard focus in this app
-        let typing = ctx.memory(|m| m.focused().is_some());
+        let typing = self.typing(ctx);
         self.was_typing = typing;
 
         let (
@@ -2262,6 +2289,11 @@ impl App {
             rescan,
             quit,
             sidebar,
+            tab,
+            left,
+            right,
+            plain_up,
+            plain_down,
         ) = ctx.input(|i| {
             let cmd = if cfg!(target_os = "macos") {
                 i.modifiers.mac_cmd
@@ -2290,6 +2322,12 @@ impl App {
                 cmd && (i.key_pressed(Key::Q) || i.key_pressed(Key::W)),
                 // the Finder's shortcut for the sidebar
                 i.modifiers.ctrl && cmd && i.key_pressed(Key::S),
+                // the keyboard over the map: Tab brings it, the arrow keys walk it
+                i.key_pressed(Key::Tab),
+                !cmd && !alt && i.key_pressed(Key::ArrowLeft),
+                !cmd && !alt && i.key_pressed(Key::ArrowRight),
+                !cmd && !alt && i.key_pressed(Key::ArrowUp),
+                !cmd && !alt && i.key_pressed(Key::ArrowDown),
             )
         });
         let alt = ctx.input(|i| i.modifiers.alt);
@@ -2356,6 +2394,8 @@ impl App {
             return;
         }
         if typing {
+            // a text field has the keyboard now: the map gives up its cell
+            self.keyboard = None;
             // ⌘[ and ⌘] edit no text, so they still go back and forward while
             // the search field has the focus. Alt+← and Alt+→ move the caret
             // by word in a text field, so those stay with the field.
@@ -2371,53 +2411,224 @@ impl App {
             }
             return;
         }
+        // The keyboard over the map. Tab brings it — onto the cell the pointer
+        // is over, or onto the largest item — and takes it away again; an
+        // arrow key walks it from cell to cell, the first one bringing it.
+        if tab {
+            if self.keyboard.is_some() {
+                self.keyboard = None;
+                if let Some(id) = self.map_id {
+                    ctx.memory_mut(|m| m.surrender_focus(id));
+                }
+            } else {
+                self.keyboard_on();
+            }
+            ctx.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, Key::Tab);
+                i.consume_key(Modifiers::SHIFT, Key::Tab);
+            });
+        }
+        let dir = if left {
+            Some(layout::Dir::Left)
+        } else if right {
+            Some(layout::Dir::Right)
+        } else if plain_up {
+            Some(layout::Dir::Up)
+        } else if plain_down {
+            Some(layout::Dir::Down)
+        } else {
+            None
+        };
+        if let Some(dir) = dir {
+            if self.keyboard.is_some() {
+                self.keyboard_move(dir);
+            } else {
+                self.keyboard_on();
+            }
+        }
+        let by_keyboard = self.keyboard.is_some();
+        let leaving = self.current;
         if (escape && !closed_list) || backspace || up {
             ctx.input_mut(|i| {
                 i.consume_key(Modifiers::NONE, Key::Escape);
                 i.consume_key(Modifiers::NONE, Key::Backspace);
             });
             self.zoom_out();
+            if by_keyboard {
+                self.keyboard_back(leaving);
+            }
         }
         if back && self.can_back() {
             self.go_back();
+            if by_keyboard {
+                self.keyboard_back(leaving);
+            }
         }
         if forward && self.can_forward() {
             self.go_forward();
+            if by_keyboard {
+                self.keyboard_back(leaving);
+            }
         }
-        // what the pointer is over, for the keys that act on it
-        let hovered = self
-            .hovered
-            .and_then(|h| self.cells.get(h))
-            .and_then(|c| c.node);
+        // what the keys that act on a cell act on
+        let target = self.key_target();
         if enter {
-            if let Some(n) = hovered {
+            if let Some(n) = target {
                 if self.arena.nodes[n as usize].is_dir {
                     self.enter_node(n);
+                    self.keyboard_into(by_keyboard);
                 } else {
                     self.ask_open(n);
                 }
             }
         }
         if down {
-            if let Some(n) = hovered {
+            if let Some(n) = target {
                 // a folder is gone into; a file is left alone
                 self.enter_node(n);
+                self.keyboard_into(by_keyboard);
             }
         }
         if copy {
-            // over the map it copies what is under the pointer — ⌥⌘C its path.
-            // In a text field the request was left to the field above
-            if let Some(n) = hovered {
+            // ⌘C copies what the keys act on — ⌥⌘C its path. In a text field
+            // the request was left to the field above
+            if let Some(n) = target {
                 self.copy_node(ctx, n, alt);
             }
         }
         if look {
-            if let Some(n) = hovered {
+            if let Some(n) = target {
                 self.look_at(n);
             }
         }
         if rescan {
             self.rescan_shown();
+        }
+    }
+
+    /// Whether a text field has the keyboard. The map can hold it too, for
+    /// its arrow keys, and that is not typing.
+    pub fn typing(&self, ctx: &egui::Context) -> bool {
+        ctx.memory(|m| m.focused())
+            .is_some_and(|id| Some(id) != self.map_id)
+    }
+
+    /// The node the keyboard rests on, while it still rests on one.
+    pub fn keyboard_node(&self) -> Option<u32> {
+        match self.keyboard? {
+            Keyboard::Home => layout::stops(&self.cells).next().map(|s| s.node),
+            Keyboard::At(n) => layout::stops(&self.cells).any(|s| s.node == n).then_some(n),
+        }
+    }
+
+    /// The place the keyboard rests on when it is on `node`, if it is one.
+    fn stop_of_node(&self, node: u32) -> Option<layout::Stop> {
+        self.cells
+            .iter()
+            .rev()
+            .find(|c| c.node == Some(node))
+            .and_then(layout::stop_of)
+    }
+
+    /// Bring the keyboard to the map: onto the cell the pointer is over,
+    /// or onto the largest item of the view. The arrow keys move on from
+    /// there.
+    fn keyboard_on(&mut self) {
+        let hovered = self
+            .hovered
+            .and_then(|h| self.cells.get(h))
+            .and_then(|c| c.node);
+        self.keyboard = Some(hovered.map_or(Keyboard::Home, Keyboard::At));
+        self.settle_keyboard();
+    }
+
+    /// Walk the keyboard one cell in a direction; at an edge it stays.
+    fn keyboard_move(&mut self, dir: layout::Dir) {
+        let from = self.keyboard_node().and_then(|n| self.stop_of_node(n));
+        if let Some(next) = from.and_then(|f| layout::neighbour(&self.cells, f, dir)) {
+            self.keyboard_to(next.node);
+        }
+    }
+
+    /// `Home` is the largest item, once the view has one. A cell that is not
+    /// one any more — the view changed under it, a rescan, a window that made
+    /// it too small — sends the keyboard there, rather than off the map.
+    fn settle_keyboard(&mut self) {
+        match self.keyboard {
+            Some(Keyboard::Home) => {
+                let first = layout::stops(&self.cells).next().map(|s| s.node);
+                if let Some(node) = first {
+                    self.keyboard_to(node);
+                }
+            }
+            Some(Keyboard::At(n)) if self.stop_of_node(n).is_none() => {
+                self.keyboard = Some(Keyboard::Home);
+            }
+            Some(Keyboard::At(_)) | None => {}
+        }
+    }
+
+    /// Rest the keyboard on `node`: the ring marks it, steady.
+    fn keyboard_to(&mut self, node: u32) {
+        self.keyboard = Some(Keyboard::At(node));
+        self.focus_node = Some(node);
+        // no pulse: the ring is steady where the keyboard walks
+        self.focus_at = Instant::now()
+            .checked_sub(Duration::from_secs(10))
+            .unwrap_or_else(Instant::now);
+        // a notice would hide where the keyboard is
+        self.status = None;
+    }
+
+    /// A folder was entered by the keyboard's own key: the keyboard goes on
+    /// to its largest item.
+    fn keyboard_into(&mut self, by_keyboard: bool) {
+        if by_keyboard {
+            self.keyboard = Some(Keyboard::Home);
+        }
+    }
+
+    /// The view changed under the keyboard's own key: the keyboard rests on
+    /// the folder it just left, where that is a cell of the view it landed
+    /// in — and otherwise goes to the largest item there.
+    fn keyboard_back(&mut self, left: Option<u32>) {
+        match left {
+            Some(folder) => self.keyboard_to(folder),
+            None => self.keyboard = Some(Keyboard::Home),
+        }
+    }
+
+    /// What the keys that act on a cell act on: the keyboard's cell and —
+    /// only while the keyboard is not on the map — the cell under the
+    /// pointer.
+    fn key_target(&self) -> Option<u32> {
+        self.keyboard_node().or_else(|| {
+            self.hovered
+                .and_then(|h| self.cells.get(h))
+                .and_then(|c| c.node)
+        })
+    }
+
+    /// The keyboard's cell for the status bar: its name, its size and its
+    /// share of the view.
+    pub(super) fn keyboard_line(&self) -> Option<String> {
+        let n = self.keyboard_node()?;
+        let cell = self.cells.iter().rev().find(|c| c.node == Some(n))?;
+        let node = &self.arena.nodes[n as usize];
+        Some(format!(
+            "{} · {} · {:.1}%",
+            node.name,
+            human_size(node.size),
+            cell.frac * 100.0
+        ))
+    }
+
+    /// The map is the first widget Tab can bring the keyboard to, and the
+    /// last Shift+Tab can: no other widget here takes the keyboard but the
+    /// text fields, which take it with a click or ⌘F.
+    fn offer_map(&self, ctx: &egui::Context) {
+        if let Some(id) = self.map_id {
+            ctx.memory_mut(|m| m.interested_in_focus(id));
         }
     }
 
@@ -2584,12 +2795,15 @@ impl App {
                 }
                 ui.add(egui::Spinner::new().size(11.0).color(p.text_weak));
                 Some(text)
+            } else if let Some((s, _)) = &self.status {
+                Some(s.clone())
+            } else if let Some(line) = self.keyboard_line() {
+                // where the keyboard rests on the map
+                Some(line)
+            } else if !self.roots.is_empty() {
+                None
             } else {
-                match &self.status {
-                    Some((s, _)) => Some(s.clone()),
-                    None if !self.roots.is_empty() => None,
-                    None => Some("Drop a folder anywhere to scan it".to_owned()),
-                }
+                Some("Drop a folder anywhere to scan it".to_owned())
             };
             if let Some(text) = text {
                 ui.add(

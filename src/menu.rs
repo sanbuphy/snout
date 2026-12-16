@@ -517,7 +517,7 @@ pub fn sync(app: &App, ctx: &egui::Context) {
         return;
     }
     let state = State {
-        typing: ctx.memory(|m| m.focused().is_some()),
+        typing: app.typing(ctx),
         show_files: app.show_files,
         show_free: app.show_free,
         sidebar_hidden: app.sidebar_hidden,

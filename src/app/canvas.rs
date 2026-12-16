@@ -32,6 +32,22 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let ctx = ui.ctx().clone();
     let pal = palette_for(ctx.style().visuals.dark_mode);
     let resp = ui.allocate_rect(canvas, Sense::click());
+    // the map is the widget Tab brings the keyboard to (`App::offer_map`);
+    // while it has it, Tab and the arrow keys are its own
+    app.map_id = Some(resp.id);
+    if resp.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                resp.id,
+                egui::EventFilter {
+                    tab: true,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: true,
+                },
+            )
+        });
+    }
     let painter = ui.painter_at(canvas);
     painter.rect_filled(canvas, 0.0, pal.canvas);
 
@@ -70,7 +86,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
 
     // ---- 2. decide: hover, tooltip contents, actions -----------------------
     let pointer = gfx::hover_pos(&resp);
-    app.hovered = pointer.and_then(|p| layout::hit_test(&app.cells, p));
+    let hovered = pointer.and_then(|p| layout::hit_test(&app.cells, p));
+    let over = |at: Option<usize>| at.and_then(|i| app.cells.get(i)).and_then(|c| c.node);
+    // the pointer takes the keyboard from the map as soon as it moves onto a cell
+    if hovered.is_some() && over(hovered) != over(app.hovered) {
+        app.keyboard = None;
+    }
+    app.hovered = hovered;
     let h: Option<HoverInfo> = app.hovered.map(|i| {
         let c = &app.cells[i];
         HoverInfo {

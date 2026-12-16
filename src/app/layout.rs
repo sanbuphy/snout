@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use eframe::egui::{Pos2, Rect, Vec2};
+use eframe::egui::{Pos2, Rangef, Rect, Vec2};
 
 use crate::kind::Kind;
 use crate::scan::{Arena, Node};
@@ -419,6 +419,88 @@ pub fn hit_test(cells: &[Cell], p: Pos2) -> Option<usize> {
     (0..cells.len()).rev().find(|&i| cells[i].rect.contains(p))
 }
 
+/// Where the arrow keys can rest: every cell with something to act on. A
+/// folder that shows its children is rested on by its name band, where the
+/// pointer rests on it; the merged small items and the free space are no
+/// stops — there is nothing to act on there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stop {
+    pub node: u32,
+    pub rect: Rect,
+}
+
+/// The rectangle the keyboard rests on when it is on `c`.
+pub fn stop_of(c: &Cell) -> Option<Stop> {
+    let r = c.rect;
+    if c.has_inner {
+        if header_h(r) <= 0.0 {
+            return None;
+        }
+        // the band, with the frame's gutter above it
+        return c.node.map(|node| Stop {
+            node,
+            rect: Rect::from_min_max(r.min, Pos2::new(r.right(), r.top() + GUTTER + HEADER_H)),
+        });
+    }
+    c.node.map(|node| Stop { node, rect: r })
+}
+
+/// Every place the arrow keys can rest, in the order of the cells.
+pub fn stops(cells: &[Cell]) -> impl Iterator<Item = Stop> + '_ {
+    cells.iter().filter_map(stop_of)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// How far the ranges are apart: 0 where they overlap.
+fn apart(a: Rangef, b: Rangef) -> f32 {
+    (a.min.max(b.min) - a.max.min(b.max)).max(0.0)
+}
+
+/// The stop an arrow key goes to from `from`: the nearest one that lies in
+/// that direction — nearest by the gap between the two and by how far they
+/// are from sharing a line — and of two at the same distance, the one whose
+/// middle is nearer. `None` at an edge, where there is none.
+pub fn neighbour(cells: &[Cell], from: Stop, dir: Dir) -> Option<Stop> {
+    let sideways = matches!(dir, Dir::Left | Dir::Right);
+    let (along, across) = if sideways {
+        (from.rect.x_range(), from.rect.y_range())
+    } else {
+        (from.rect.y_range(), from.rect.x_range())
+    };
+    let mut best: Option<(f32, f32, Stop)> = None;
+    for s in stops(cells) {
+        if s.node == from.node {
+            continue;
+        }
+        let (their_along, their_across) = if sideways {
+            (s.rect.x_range(), s.rect.y_range())
+        } else {
+            (s.rect.y_range(), s.rect.x_range())
+        };
+        // how much of `along` lies between the two: negative when they overlap
+        let between = match dir {
+            Dir::Right | Dir::Down => their_along.min - along.max,
+            Dir::Left | Dir::Up => along.min - their_along.max,
+        };
+        if between < -0.5 {
+            continue; // it does not lie in that direction
+        }
+        let near = between.max(0.0) + apart(their_across, across);
+        let middle = (their_across.center() - across.center()).abs();
+        if best.is_none_or(|b| (near, middle) < (b.0, b.1)) {
+            best = Some((near, middle, s));
+        }
+    }
+    best.map(|b| b.2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -546,5 +628,143 @@ mod tests {
             .filter_map(|c| c.node)
             .collect();
         assert_eq!(hits, vec![r + 1]);
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+
+    fn cell(node: u32, min: (f32, f32), max: (f32, f32)) -> Cell {
+        Cell {
+            node: Some(node),
+            rect: Rect::from_min_max(Pos2::new(min.0, min.1), Pos2::new(max.0, max.1)),
+            frac: 0.0,
+            has_inner: false,
+            kind: Kind::Other,
+            tiny: None,
+            tiny_items: Vec::new(),
+            free: false,
+            hit: false,
+        }
+    }
+
+    fn here(min: (f32, f32), max: (f32, f32)) -> Stop {
+        Stop {
+            node: 1,
+            rect: Rect::from_min_max(Pos2::new(min.0, min.1), Pos2::new(max.0, max.1)),
+        }
+    }
+
+    fn options() -> Opts {
+        Opts {
+            show_files: true,
+            show_free: false,
+            tiny_px: 8.0,
+        }
+    }
+
+    #[test]
+    fn an_arrow_key_takes_the_nearest_stop_in_its_direction() {
+        let (min, max) = ((0.0, 0.0), (100.0, 100.0));
+        // beside it, beside it and lower, and in line but far
+        let cells = [
+            cell(1, min, max),
+            cell(2, (101.5, 0.0), (200.0, 100.0)),
+            cell(3, (101.5, 130.0), (200.0, 230.0)),
+            cell(4, (300.0, 40.0), (400.0, 60.0)),
+        ];
+        let to = |cells: &[Cell], dir: Dir| neighbour(cells, here(min, max), dir).map(|s| s.node);
+        assert_eq!(to(&cells, Dir::Right), Some(2));
+        assert_eq!(to(&cells, Dir::Down), Some(3));
+        assert_eq!(to(&cells, Dir::Left), None, "at the left edge");
+        assert_eq!(to(&cells, Dir::Up), None, "at the top edge");
+
+        // without the one beside it: the next one along is taken before the
+        // one in line, far away
+        let without = [&cells[0], &cells[2], &cells[3]].map(|c| c.clone());
+        assert_eq!(to(&without, Dir::Right), Some(3));
+
+        // of two at the same distance, the one whose middle is nearer
+        let tall = ((0.0, 30.0), (100.0, 130.0));
+        let stacked = [
+            cell(1, tall.0, tall.1),
+            cell(6, (101.5, 0.0), (200.0, 70.0)),
+            cell(7, (101.5, 70.0), (200.0, 140.0)),
+        ];
+        let nearest = neighbour(&stacked, here(tall.0, tall.1), Dir::Right)
+            .unwrap()
+            .node;
+        assert_eq!(nearest, 7);
+
+        // what reaches past the edge it starts from does not lie beside it
+        let across = [cell(1, min, max), cell(9, (50.0, 150.0), (200.0, 250.0))];
+        assert_eq!(to(&across, Dir::Right), None);
+        assert_eq!(to(&across, Dir::Down), Some(9));
+    }
+
+    #[test]
+    fn a_folder_that_shows_its_children_is_rested_on_by_its_name_band() {
+        let mut a = Arena::new();
+        let r = a.add_root(std::path::Path::new("/t"));
+        let d = a.insert(r, "Movies".into(), 3_000_000_000, true);
+        for i in 0..6 {
+            a.insert(d, format!("clip{i}.mov"), 500_000_000, false);
+        }
+        a.insert(r, "other".into(), 100_000, false);
+        let bounds = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(1000.0, 700.0));
+        let cells = build(
+            &a,
+            &[],
+            Some(r),
+            bounds,
+            options(),
+            &mut Memos::default(),
+            None,
+        );
+        let frame = cells.iter().find(|c| c.node == Some(d)).unwrap().rect;
+        let band = stops(&cells)
+            .find(|s| s.node == d)
+            .expect("the folder is a stop");
+        assert_eq!(band.rect.height(), GUTTER + HEADER_H);
+        assert_eq!(band.rect.left(), frame.left());
+        assert_eq!(band.rect.right(), frame.right());
+        // the band is where the pointer rests on the folder itself, not on a child
+        let over = hit_test(&cells, band.rect.center()).unwrap();
+        assert_eq!(cells[over].node, Some(d));
+        // the largest item is where the keyboard is brought to
+        assert_eq!(stops(&cells).next().map(|s| s.node), Some(d));
+        // every cell with something to act on is a stop, and nothing else is
+        assert_eq!(
+            stops(&cells).count(),
+            cells.iter().filter(|c| c.node.is_some()).count()
+        );
+    }
+
+    #[test]
+    fn merged_small_items_are_no_stops() {
+        let mut a = Arena::new();
+        let r = a.add_root(std::path::Path::new("/t"));
+        for (i, s) in (1u64..=400).map(|i| 1000 * i * i).enumerate() {
+            a.insert(r, format!("f{i:04}"), s, false);
+        }
+        let bounds = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(900.0, 600.0));
+        let cells = build(
+            &a,
+            &[],
+            Some(r),
+            bounds,
+            options(),
+            &mut Memos::default(),
+            None,
+        );
+        assert!(
+            cells.iter().any(|c| c.node.is_none() && c.tiny.is_some()),
+            "the long tail is merged"
+        );
+        assert_eq!(
+            stops(&cells).count(),
+            cells.iter().filter(|c| c.node.is_some()).count()
+        );
     }
 }

@@ -20,12 +20,28 @@ who would rather not have them. Dark and light follow the system.
 ## The keyboard
 
 The shortcuts are on [Keyboard and mouse](./shortcuts), and the menu bar
-carries the same keys. But the keys that act on a cell — `Enter`, `⌘↓`,
-`Space`, `⌘C` — act on the cell *under the pointer*. Without a mouse there is
-search (`⌘F`; `Enter` goes to the largest match, ringed on the map), `Esc` to
-come back out, `⌘R`, `⌃⌘S`, full screen and the menu bar — and no way to choose
-which folder to go into. Moving from cell to cell with the arrow keys is
-[#4](https://github.com/sanbuphy/snout/issues/4), the first thing on this list.
+carries the same keys. The map can be walked without a mouse:
+[*From the keyboard*](./shortcuts#from-the-keyboard) says how. In short,
+`Tab` brings the keyboard to the map — onto the largest item, or onto the
+cell the pointer is over — and the arrow keys go from cell to cell, the
+nearest one in that direction, across the border of a folder as across
+that of a file. The cell the keyboard is on is ringed; `Enter`, `⌘↓`,
+`Space`, `⌘C` and `⌥⌘C` act on it; the status bar names it, with its size
+and its share of the view. A folder is entered and left with the keyboard
+still on the map, and a search ends with the keyboard on its largest
+match. All of it is checked by the self-test, off screen and in a window
+with the keys pressed.
+
+What is still missing:
+
+- **The menus and the dialogs take the mouse.** The right-click menu, the
+  `…` menu, the contents browser and the ask-first dialogs cannot be
+  opened, walked or answered from the keyboard — so nothing can be moved
+  to the Trash without a mouse. That is
+  [#7](https://github.com/sanbuphy/snout/issues/7).
+- **No keyboard focus ring anywhere else.** The toolbar's buttons and the
+  sidebar's rows are reached by the pointer; the text fields take the
+  keyboard with a click or `⌘F`.
 
 ## Text
 
@@ -38,7 +54,10 @@ macOS uses for its own interface.
 The window is drawn by snout itself, every frame, as one image. macOS is given
 the standard controls it is built from — the text fields among them — but what
 snout draws itself carries no name: the toolbar's buttons, the sidebar's rows,
-the menus, the rows of the contents browser, the buttons of the dialogs. And
+the menus, the rows of the contents browser, the buttons of the dialogs. Nor
+has the map a text form of its own: the status bar names the cell the
+keyboard is on, as a label — whether VoiceOver reads it there has not been
+verified. And
 the map has no text form for a screen reader to read. That is
 [#5](https://github.com/sanbuphy/snout/issues/5), and reports from people who
 use VoiceOver are what it needs most.
