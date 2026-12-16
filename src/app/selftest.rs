@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::fmtutil::{human_count, human_size};
+use crate::theme::Style;
 use crate::util::shorten;
 
 use super::{App, ListSort, ListState, MenuState, RootStatus};
@@ -61,6 +62,8 @@ pub struct Selftest {
     trash_facts: Option<(FileId, u64, u64)>,
     /// when every scan was first seen finished (lets the UI settle first)
     settled_at: Option<Instant>,
+    /// the colours of the map before a theme was picked in the options menu
+    worn: Option<[egui::Color32; crate::kind::COUNT]>,
 }
 
 /// Where to click `node` to hit its own cell: its name band when it has one
@@ -300,6 +303,7 @@ impl Selftest {
             under_temp: false,
             trash_facts: None,
             settled_at: None,
+            worn: None,
         }
     }
 
@@ -584,9 +588,10 @@ impl Selftest {
                 // in a window, on to the views only a window can show first
                 self.phase = if self.windowed { 90 } else { 80 };
             }
-            // 90–92 (in a window only): the options menu, and the window
-            // without its sidebar — where the toolbar starts past the
-            // traffic lights
+            // 90–93 (in a window only): the options menu — as a click on `…`
+            // opens it, then with a theme picked in it — and the window
+            // without its sidebar, where the toolbar starts past the traffic
+            // lights
             90 if self.wait(0.5) => {
                 let screen = ctx.screen_rect();
                 app.view_menu = Some(egui::pos2(screen.right() - 12.0 - 38.0 - 272.0, 58.0));
@@ -594,12 +599,18 @@ impl Selftest {
                 self.bump();
             }
             91 if self.wait(2.5) => {
+                app.style = Style::Berry;
+                println!("[selftest] SHOT options-berry");
+                self.bump();
+            }
+            92 if self.wait(2.5) => {
                 app.view_menu = None;
+                app.style = Style::System;
                 app.sidebar_hidden = true;
                 println!("[selftest] SHOT nosidebar");
                 self.bump();
             }
-            92 if self.wait(2.5) => {
+            93 if self.wait(2.5) => {
                 app.sidebar_hidden = false;
                 self.mark = Instant::now();
                 self.phase = 80;
@@ -1441,6 +1452,79 @@ impl Selftest {
             // 27: it is gone, with everything it showed
             27 if self.wait(0.8) => {
                 self.verify_removed(app);
+                self.bump();
+            }
+            // 28: the `…` button opens the options menu
+            28 if self.wait(0.4) => {
+                println!("[selftest] CLICK '…' (the options menu)");
+                self.click_hotspot("more");
+                self.bump();
+            }
+            // 29: it is open, with a swatch per theme: pick one that brings
+            // colours of its own
+            29 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "the … button opens the options menu",
+                    app.view_menu.is_some(),
+                    "",
+                );
+                // the palette of the frame that just ran, in the appearance
+                // this pass runs in (the dark one)
+                self.worn = Some(crate::theme::palette_for(true).kind);
+                println!("[selftest] CLICK the theme 'Berry'");
+                self.click_hotspot("style-berry");
+                self.bump();
+            }
+            // 30: the map is in Berry's colours — behind the menu, which
+            // stayed open to try another
+            30 if self.wait(0.5) => {
+                let now = crate::theme::palette_for(true);
+                let berry = crate::theme::palette_of(Style::Berry, true);
+                let before = self.worn.unwrap_or_default();
+                let other = now
+                    .kind
+                    .iter()
+                    .zip(before.iter())
+                    .filter(|(a, b)| a != b)
+                    .count();
+                self.check(
+                    "a click on a theme's swatch picks it",
+                    app.style == Style::Berry
+                        && now.kind == berry.kind
+                        && now.accent == berry.accent
+                        && other == crate::kind::COUNT,
+                    format!(
+                        "{other} of {} kinds of file in other colours",
+                        crate::kind::COUNT
+                    ),
+                );
+                self.check(
+                    "the options menu stays open to try another theme",
+                    app.view_menu.is_some(),
+                    "",
+                );
+                println!("[selftest] CLICK the theme 'System'");
+                self.click_hotspot("style-system");
+                self.bump();
+            }
+            // 31: System again: the colours the map wore before
+            31 if self.wait(0.5) => {
+                let now = crate::theme::palette_for(true);
+                let system = crate::theme::palette_of(Style::System, true);
+                self.check(
+                    "clicking System puts the Mac's own colours back",
+                    app.style == Style::System
+                        && now.kind == system.kind
+                        && self.worn.is_some_and(|worn| worn == now.kind),
+                    "",
+                );
+                println!("[selftest] KEY Escape (close the options menu)");
+                self.key(egui::Key::Escape, none);
+                self.bump();
+            }
+            // 32: gone
+            32 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check("Esc closes the options menu", app.view_menu.is_none(), "");
                 self.conclude();
             }
             _ => {}

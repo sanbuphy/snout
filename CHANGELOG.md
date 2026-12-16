@@ -8,6 +8,13 @@ All notable changes to snout are documented here. The format follows
 
 ### Added
 
+- **Themes: seven sets of colours for the map and the accent**, under
+  *Theme* in the toolbar's `…` menu — *System*, what snout has always worn;
+  *Pastel* and *Vivid*, its hues softer and at full strength; *Ocean*,
+  *Autumn*, *Berry* and *Graphite*, each with colours and an accent of its
+  own. A swatch shows each one as the map in miniature; a click applies it
+  behind the menu, which stays open to try another. None is saved, like
+  every view option. `--style NAME` picks one on the command line.
 - **The documentation site**, at <https://sanbuphy.github.io/snout/>: a guide
   to every feature, a reference — the command line, every shortcut, how sizes
   are counted, how fast, privacy, questions and answers — and guides for
@@ -24,7 +31,7 @@ All notable changes to snout are documented here. The format follows
   its Favorites lead into it. For trying snout out, and for every picture in
   this repository: a recording or a screenshot of the demo disk cannot show
   anyone's files.
-- **The README shows the features in motion.** Six animated pictures and nine
+- **The README shows the features in motion.** Six animated pictures and fifteen
   stills, all recordings of the real interface on the demo disk.
   `snout --showcase SCENE --demo` replays one feature in a window, with a
   pointer, click rings and key caps of its own; `scripts/make-pictures.py`

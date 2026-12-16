@@ -28,7 +28,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use std::path::PathBuf;
 
-use theme::ThemeMode;
+use theme::{Style, ThemeMode};
 
 const USAGE: &str = "\
 snout — sniff out what's eating your disk
@@ -42,6 +42,9 @@ OPTIONS:
     -h, --help              Show this help
     -V, --version           Show the version
         --theme <THEME>     dark | light | system (default: system)
+        --style <NAME>      Colours of the map and of the accent: system ·
+                            pastel · vivid · ocean · autumn · berry ·
+                            graphite (default: system)
         --headless          Report on the terminal instead of opening the window
         --depth <N>         Report depth for --headless, 1..=8 (default 1)
         --no-progress       Hide the progress line of --headless
@@ -76,6 +79,7 @@ struct Args {
     showcase: Option<String>,
     depth: usize,
     theme: Option<ThemeMode>,
+    style: Option<Style>,
     window: Option<[f32; 4]>,
     write_icon: Option<PathBuf>,
     icon_size: u32,
@@ -121,6 +125,12 @@ fn parse(args: Vec<String>) -> Result<Args, String> {
                     Some(ThemeMode::parse(&v).ok_or_else(|| {
                         format!("--theme: '{v}' (expected dark, light or system)")
                     })?);
+            }
+            "--style" => {
+                let v = value("--style")?;
+                a.style = Some(Style::parse(&v).ok_or_else(|| {
+                    format!("--style: '{v}' (expected one of: {})", Style::keys())
+                })?);
             }
             "--window" => {
                 let v = value("--window")?;
@@ -190,6 +200,7 @@ fn main() {
         let opts = app::Options {
             initial: args.paths,
             theme: args.theme.unwrap_or(ThemeMode::Dark),
+            style: args.style.unwrap_or_default(),
             window: if args.headless { None } else { args.window },
             selftest: false,
             demo: false,
@@ -218,6 +229,7 @@ fn main() {
         let opts = app::Options {
             initial: args.paths,
             theme: args.theme.unwrap_or(ThemeMode::Dark),
+            style: args.style.unwrap_or_default(),
             window: args.window,
             selftest: false,
             demo: args.demo,
@@ -239,6 +251,7 @@ fn main() {
             app::selftest::offscreen(&app::Options {
                 initial: args.paths,
                 theme: args.theme.unwrap_or(ThemeMode::Dark),
+                style: args.style.unwrap_or_default(),
                 window: None,
                 selftest: false,
                 demo: false,
@@ -257,6 +270,7 @@ fn main() {
     let opts = app::Options {
         initial: args.paths,
         theme: args.theme.unwrap_or(ThemeMode::System),
+        style: args.style.unwrap_or_default(),
         window: args.window,
         selftest: args.selftest,
         demo: args.demo,

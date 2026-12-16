@@ -20,7 +20,7 @@ Nothing else by itself, and nothing of it is written down or sent on.
 ## What it does not do
 
 - No log file, no history, no recent-files list, no settings file. The view
-  options apply at once and are never saved.
+  options and the theme apply at once and are never saved.
 - No network connection, no telemetry, no update check.
 - No scripting of the Finder: moving a file to the Trash calls the system's own
   API, so macOS never asks you to let it control the Finder, and the file's

@@ -11,7 +11,7 @@ for the scan to finish.
 
 `snout --bench PATH` measures what a frame costs — off screen with `--headless`,
 otherwise in a real window that opens, scans, zooms and closes by itself. Apple
-M4 with ten cores, dark theme, in a window on screen, three scans of each tree:
+M4 with ten cores, dark appearance, in a window on screen, three scans of each tree:
 
 | A frame, while the scan fills the map | Demo disk, 481,471 entries | `/System/Library`, 475,429 entries |
 |---|---:|---:|

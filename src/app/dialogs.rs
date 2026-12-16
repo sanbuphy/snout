@@ -13,7 +13,7 @@ use crate::util::shorten;
 use super::{App, ListSort, ListState, Matcher, MenuState};
 
 pub fn show(ctx: &egui::Context, app: &mut App) {
-    let pal = *palette_for(ctx.style().visuals.dark_mode);
+    let pal = palette_for(ctx.style().visuals.dark_mode);
     trash_dialog(ctx, app, &pal);
     open_dialog(ctx, app, &pal);
     context_menu(ctx, app, &pal);
@@ -348,7 +348,7 @@ fn menu_item(
 
 /// The hairline between two groups of menu items.
 fn menu_separator(ui: &mut egui::Ui) {
-    let pal = *palette_for(ui.visuals().dark_mode);
+    let pal = palette_for(ui.visuals().dark_mode);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 11.0), Sense::hover());
     if ui.is_rect_visible(rect) {
         let y = (rect.top() + 5.5).round();

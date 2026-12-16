@@ -49,7 +49,7 @@ settings, no network.
 | **Fast** | about 500,000 files and folders per second; a whole disk in seconds, and the map keeps up while it fills in |
 | **Accurate** | same byte total as `du -l`, checked on every release |
 | **GPU-rendered** | the map is drawn with Metal (through wgpu); zooming is an animation, not a redraw |
-| **Native** | the system font, SF Symbols, your accent colour; follows the system's appearance |
+| **Native** | the system font, SF Symbols, your accent colour; follows the system's appearance — and seven themes for the map |
 | **Private** | nothing is written anywhere unless you ask for it |
 | **Safe** | deleting goes through the Trash and asks first; opening a file asks first |
 | **Free** | MIT. No account, no nag screen |
@@ -124,6 +124,25 @@ is easier to read as rows.
 A legend under the map; click *Video* to highlight every video file, click
 again to clear.
 
+### Themes
+
+Seven sets of colours for the map and the accent, under **Theme** in the `…`
+menu. A click picks one — the map changes behind the menu, which stays open
+to try another — and none of them is ever saved. **System** is what snout has
+always worn: your accent colour, and a colour for every kind of file.
+**Pastel** and **Vivid** keep those hues, softer or at full strength. **Ocean**,
+**Autumn**, **Berry** and **Graphite** each bring colours — and an accent — of
+their own.
+
+<p>
+<img src="docs/screenshots/dark-ocean.png" alt="The demo disk in the Ocean theme" width="49%">
+<img src="docs/screenshots/dark-autumn.png" alt="The demo disk in the Autumn theme" width="49%">
+<img src="docs/screenshots/dark-berry.png" alt="The demo disk in the Berry theme" width="49%">
+<img src="docs/screenshots/dark-graphite.png" alt="The demo disk in the Graphite theme" width="49%">
+</p>
+
+<p align="center"><sub>Ocean · Autumn · Berry · Graphite — and each comes in the light appearance too.</sub></p>
+
 ### …and more
 
 - **A treemap that reads well** — squarified layout, folder headers, names
@@ -136,8 +155,8 @@ again to clear.
 - **Largest files** — the 50 biggest files of everything scanned, one click
   to locate them on the map.
 - **View options** in the toolbar's `…` menu — files, free space, the
-  appearance, and how small an item must be to be merged into a dotted
-  block. They apply at once and are never saved.
+  appearance, the theme, and how small an item must be to be merged into a
+  dotted block. They apply at once and are never saved.
 - **At home on macOS** — the system font, SF Symbols, the accent colour from
   System Settings; dark and light, following the system.
 - **Names in any script** — Chinese, Japanese and Korean file names load
@@ -211,7 +230,7 @@ The tree is read by a small pool of threads while the interface thread draws
 whatever has arrived so far, a few milliseconds' worth per frame; nothing
 waits for the scan to finish. `snout --bench PATH` measures it — off screen
 with `--headless`, otherwise in a real window that opens, scans, zooms and
-closes by itself. Apple M4 with ten cores, dark theme, in a window on
+closes by itself. Apple M4 with ten cores, dark appearance, in a window on
 screen, three scans of each tree:
 
 | A frame, while the scan fills the map | Demo disk, 481,471 entries | `/System/Library`, 475,429 entries |
@@ -378,7 +397,7 @@ src/
     bench.rs    measures what a frame costs (--bench)
   demo.rs       the demo disk: a Mac's worth of files and folders made up in memory (--demo)
   kind.rs       file-type table
-  theme.rs      colours, fonts, text styles
+  theme.rs      colours, the themes, fonts, text styles
   gfx.rs        icons, buttons, text fitting
 scripts/
   demo_tree.py       build a demo disk out of real files, for the tests and the bench

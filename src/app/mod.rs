@@ -25,7 +25,7 @@ use crate::fmtutil::{human_count, human_size};
 use crate::gfx;
 use crate::kind::{Kind, COUNT};
 use crate::scan::{self, Arena, Msg};
-use crate::theme::{self, metrics, num, ScriptNeeds, ThemeMode};
+use crate::theme::{self, metrics, num, ScriptNeeds, Style, ThemeMode};
 use crate::util::{dlog, shorten};
 
 use layout::{Cell, Opts};
@@ -69,6 +69,8 @@ static LAST_PANIC: Mutex<Vec<String>> = Mutex::new(Vec::new());
 pub struct Options {
     pub initial: Vec<PathBuf>,
     pub theme: ThemeMode,
+    /// the colours of the map and of the accent (`Style::System`: this Mac's own)
+    pub style: Style,
     /// `x, y, w, h` of the window in screen points (screenshots, self-tests)
     pub window: Option<[f32; 4]>,
     pub selftest: bool,
@@ -92,6 +94,7 @@ pub fn run(opts: Options) -> Result<(), eframe::Error> {
             &Options {
                 initial: initial.clone(),
                 theme: opts.theme,
+                style: opts.style,
                 window: opts.window,
                 selftest: opts.selftest,
                 demo: opts.demo,
@@ -405,6 +408,7 @@ pub struct App {
 
     // look
     pub theme: ThemeMode,
+    pub style: Style,
     pub scripts: ScriptNeeds,
     pub fonts_dirty: bool,
     /// the system font, once it has been instanced (see `fonts.rs`)
@@ -507,6 +511,7 @@ impl App {
             label_rects: Vec::new(),
             hover_detail: None,
             theme: opts.theme,
+            style: opts.style,
             scripts: ScriptNeeds::default(),
             fonts_dirty: true,
             status: None,
@@ -1818,6 +1823,7 @@ impl App {
             self.dirty = true;
         }
         // the theme can follow the system, so it is re-applied every frame (cheap)
+        theme::set_style(self.style);
         theme::apply_style(ctx, theme::is_dark(ctx, self.theme));
         self.refresh_search(ctx);
         self.refresh_lists(false);
@@ -1882,7 +1888,7 @@ impl App {
     /// and the status bar — laid out the way a window with a full-height
     /// sidebar is laid out, with the content floating on the window's backdrop.
     fn frame(&mut self, ctx: &egui::Context) {
-        let pal = *theme::palette_for(ctx.style().visuals.dark_mode);
+        let pal = theme::palette_for(ctx.style().visuals.dark_mode);
         let style = ctx.style();
         let frame = |fill| {
             egui::Frame::side_top_panel(&style)
@@ -2232,7 +2238,7 @@ impl App {
     /// shown, and on the right how much of it there is. Small text, as the
     /// Finder's status bar is.
     fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let p = *theme::palette_for(ui.visuals().dark_mode);
+        let p = theme::palette_for(ui.visuals().dark_mode);
         let small = theme::size::SMALL;
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;

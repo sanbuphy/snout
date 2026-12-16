@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use crate::kind::Kind;
-use crate::theme::palette_for;
+use crate::theme::{palette_of, Style};
 use crate::treemap;
 
 pub struct Rgba {
@@ -37,7 +37,7 @@ pub fn render(size: u32) -> Rgba {
     let radius = body * 0.2237;
     let inner = body * 0.135;
     let gap = (body * 0.022).max(0.75);
-    let pal = palette_for(true);
+    let pal = palette_of(Style::System, true);
     let kinds = [
         Kind::Video,
         Kind::Image,
@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn tiles_show_the_kind_palette() {
         let img = render(64);
-        let pal = palette_for(true);
+        let pal = palette_of(Style::System, true);
         // the largest tile (36/100) sits in the top-left of the map area
         let c = px(&img, 22, 22);
         let v = pal.kind_color(Kind::Video);

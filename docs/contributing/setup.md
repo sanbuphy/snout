@@ -42,7 +42,7 @@ src/
     bench.rs    measures what a frame costs (--bench)
   demo.rs       the demo disk: a Mac's worth of files and folders made up in memory (--demo)
   kind.rs       file-type table
-  theme.rs      colours, fonts, text styles
+  theme.rs      colours, the themes, fonts, text styles
   gfx.rs        icons, buttons, text fitting
 scripts/
   demo_tree.py       build a demo disk out of real files, for the tests and the bench

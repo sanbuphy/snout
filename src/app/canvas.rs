@@ -30,7 +30,7 @@ enum Action {
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let canvas = ui.available_rect_before_wrap();
     let ctx = ui.ctx().clone();
-    let pal = *palette_for(ctx.style().visuals.dark_mode);
+    let pal = palette_for(ctx.style().visuals.dark_mode);
     let resp = ui.allocate_rect(canvas, Sense::click());
     let painter = ui.painter_at(canvas);
     painter.rect_filled(canvas, 0.0, pal.canvas);

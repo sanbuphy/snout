@@ -17,7 +17,7 @@ first; and sizes that match what that system's own `du` reports.
 Written to be, and compiling as is:
 
 - **The treemap, the layout, the search, the demo disk, the scanner's tree and
-  batching** — pure Rust. All but six of the 54 unit tests run anywhere.
+  batching** — pure Rust. All but six of the 59 unit tests run anywhere.
 - **The scanner's other engine.** `SNOUT_WALKER=jwalk` reads the tree with the
   `jwalk` crate on any system, at about a third of the speed. On a system that
   is not macOS it is the only engine: `spawn()` in `src/scan.rs` chooses it
@@ -48,8 +48,9 @@ Ranked by the work each one is:
    `src/gfx.rs`), the unified title strip, and the close that ends the program
    are all AppKit, and the module is compiled on macOS only. Off it, every icon
    is a filled dot today. A port needs an icon set, a colour or two (the
-   system's accent where there is one, a good default where there is none), and
-   a title bar that does not assume macOS's traffic lights
+   system's accent where there is one, a good default where there is none — four
+   of the seven themes bring an accent of their own), and a title bar that does
+   not assume macOS's traffic lights
    (`theme::metrics`).
 2. **The Trash call.** `move_to_trash` in `src/app/mod.rs` sets macOS's delete
    method (`trash::macos::DeleteMethod::NsFileManager`) — the crate is

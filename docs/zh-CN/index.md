@@ -30,7 +30,7 @@ features:
     link: /zh-CN/reference/privacy
     linkText: 它会碰什么、不碰什么
   - title: macOS 原生
-    details: 系统字体、SF Symbols、你选的强调色；深色浅色跟随系统。
+    details: 系统字体、SF Symbols、你选的强调色；地图另有七套主题。深色浅色跟随系统。
     link: /zh-CN/guide/window
     linkText: 窗口一览
   - title: 安全

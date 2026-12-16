@@ -30,7 +30,7 @@ features:
     link: /reference/privacy
     linkText: What it does and does not touch
   - title: Native on macOS
-    details: The system font, SF Symbols, your accent colour. Dark or light, it follows the system.
+    details: The system font, SF Symbols, your accent colour — and seven themes for the map. Dark or light, it follows the system.
     link: /guide/window
     linkText: A tour of the window
   - title: Safe

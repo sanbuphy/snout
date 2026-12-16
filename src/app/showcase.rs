@@ -104,10 +104,12 @@ enum Stage {
 }
 
 /// A state the README's still pictures show: what the picture is called, the
-/// theme it is shown in, where the view goes first, and what opens the state.
+/// appearance and the theme it is shown in, where the view goes first, and
+/// what opens the state.
 struct Still {
     name: &'static str,
     theme: theme::ThemeMode,
+    style: theme::Style,
     prepare: fn(&mut App),
     set: fn(&mut App),
 }
@@ -116,60 +118,118 @@ struct Still {
 fn stills() -> &'static [Still] {
     const DARK: theme::ThemeMode = theme::ThemeMode::Dark;
     const LIGHT: theme::ThemeMode = theme::ThemeMode::Light;
+    const SYSTEM: theme::Style = theme::Style::System;
+    const OCEAN: theme::Style = theme::Style::Ocean;
+    const AUTUMN: theme::Style = theme::Style::Autumn;
+    const BERRY: theme::Style = theme::Style::Berry;
+    const GRAPHITE: theme::Style = theme::Style::Graphite;
+    const PASTEL: theme::Style = theme::Style::Pastel;
+    const VIVID: theme::Style = theme::Style::Vivid;
     &[
         Still {
             name: "dark-overview",
             theme: DARK,
+            style: SYSTEM,
             prepare: |_| {},
             set: |_| {},
         },
         Still {
             name: "dark-menu",
             theme: DARK,
+            style: SYSTEM,
             prepare: where_the_largest_file_is,
             set: menu_on_largest_file,
         },
         Still {
             name: "dark-options",
             theme: DARK,
+            style: SYSTEM,
             prepare: |_| {},
             set: view_options,
         },
         Still {
             name: "dark-search",
             theme: DARK,
+            style: SYSTEM,
             prepare: |_| {},
             set: search,
         },
         Still {
             name: "dark-trash",
             theme: DARK,
+            style: SYSTEM,
             prepare: where_the_largest_file_is,
             set: trash_dialog,
         },
         Still {
             name: "dark-list",
             theme: DARK,
+            style: SYSTEM,
             prepare: |_| {},
             set: list,
         },
         Still {
             name: "light-overview",
             theme: LIGHT,
+            style: SYSTEM,
             prepare: |_| {},
             set: |_| {},
         },
         Still {
             name: "light-menu",
             theme: LIGHT,
+            style: SYSTEM,
             prepare: where_the_largest_file_is,
             set: menu_on_largest_file,
         },
         Still {
             name: "light-list",
             theme: LIGHT,
+            style: SYSTEM,
             prepare: |_| {},
             set: list,
+        },
+        Still {
+            name: "dark-ocean",
+            theme: DARK,
+            style: OCEAN,
+            prepare: |_| {},
+            set: |_| {},
+        },
+        Still {
+            name: "dark-autumn",
+            theme: DARK,
+            style: AUTUMN,
+            prepare: |_| {},
+            set: |_| {},
+        },
+        Still {
+            name: "dark-berry",
+            theme: DARK,
+            style: BERRY,
+            prepare: |_| {},
+            set: |_| {},
+        },
+        Still {
+            name: "dark-graphite",
+            theme: DARK,
+            style: GRAPHITE,
+            prepare: |_| {},
+            set: |_| {},
+        },
+        Still {
+            name: "light-pastel",
+            theme: LIGHT,
+            style: PASTEL,
+            prepare: |_| {},
+            set: |_| {},
+        },
+        Still {
+            name: "light-vivid",
+            theme: LIGHT,
+            style: VIVID,
+            prepare: |_| {},
+            set: |_| {},
         },
     ]
 }
@@ -268,7 +328,7 @@ struct Showcase {
 
 /// `snout --showcase SCENE TREE`: one scene, in a window.
 pub fn run(opts: &Options, scene: &'static str) -> Result<(), eframe::Error> {
-    let (theme, window) = (opts.theme, opts.window);
+    let (theme, style, window) = (opts.theme, opts.style, opts.window);
     let source = match opts.initial.first() {
         Some(path) if !opts.demo => Source::Tree(path.clone()),
         _ => Source::Demo,
@@ -289,6 +349,7 @@ pub fn run(opts: &Options, scene: &'static str) -> Result<(), eframe::Error> {
                 &Options {
                     initial: Vec::new(),
                     theme,
+                    style,
                     window,
                     selftest: false,
                     demo: false,
@@ -422,6 +483,7 @@ impl Showcase {
                 } else {
                     quiet(&mut self.app);
                     self.app.theme = still.theme;
+                    self.app.style = still.style;
                     (still.prepare)(&mut self.app);
                     *prepared = Some(Instant::now());
                 }
@@ -786,7 +848,7 @@ impl Showcase {
         let now = Instant::now();
         self.rings
             .retain(|(_, _, at)| (now - *at).as_secs_f32() < RING);
-        let pal = *theme::palette_for(ctx.style().visuals.dark_mode);
+        let pal = theme::palette_for(ctx.style().visuals.dark_mode);
         let p = ctx.debug_painter();
         for (pos, button, at) in &self.rings {
             let k = (now - *at).as_secs_f32() / RING;

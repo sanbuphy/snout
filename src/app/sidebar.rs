@@ -21,7 +21,7 @@ const ROW: f32 = 28.0;
 const ROW2: f32 = 46.0;
 
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
-    let pal = *palette_for(ui.visuals().dark_mode);
+    let pal = palette_for(ui.visuals().dark_mode);
     // the traffic lights sit in the top of the sidebar, in the strip a window
     // with a toolbar has across it
     ui.add_space(metrics::TITLE_BAR);
@@ -695,7 +695,7 @@ fn largest_files(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
 /// file of that kind. It sits under the map rather than in the sidebar so it
 /// stays on screen without scrolling.
 pub fn kind_legend(ui: &mut egui::Ui, app: &mut App) {
-    let pal = *palette_for(ui.visuals().dark_mode);
+    let pal = palette_for(ui.visuals().dark_mode);
     let mut kinds: Vec<(Kind, u64)> = crate::kind::ALL
         .iter()
         .map(|k| (*k, app.kind_bytes[k.index()]))

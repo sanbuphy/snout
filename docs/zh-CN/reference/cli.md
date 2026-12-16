@@ -14,7 +14,8 @@ snout --headless [OPT] PATH...  Print a disk usage report, no GUI
 | 选项 | 作用 |
 |---|---|
 | `PATH…` | 启动时就扫描的文件夹 |
-| `--theme THEME` | `dark`、`light` 或 `system`（默认） |
+| `--theme THEME` | 外观：`dark`、`light` 或 `system`（默认） |
+| `--style NAME` | 主题——地图和强调色的配色：`system`（默认）、`pastel`、`vivid`、`ocean`、`autumn`、`berry` 或 `graphite`。见[显示选项与外观](../guide/options) |
 | `--demo` | 打开[演示盘](../guide/demo-disk)。不接受文件夹 |
 | `--headless` | 打印一份磁盘占用报告，不开窗口 |
 | `--depth N` | 报告的层数，1 到 8（默认 1） |

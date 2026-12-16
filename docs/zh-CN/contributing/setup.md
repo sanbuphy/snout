@@ -41,7 +41,7 @@ src/
     bench.rs    量一帧的代价（--bench）
   demo.rs       演示盘：一台 Mac 该有的文件和目录，内存里现编（--demo）
   kind.rs       文件类型表
-  theme.rs      颜色、字体、文字样式
+  theme.rs      颜色、主题、字体、文字样式
   gfx.rs        图标、按钮、文字排版
 scripts/
   demo_tree.py       用真实文件搭一棵演示盘目录树，给测试和性能测量用

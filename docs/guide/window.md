@@ -6,8 +6,8 @@
 
 The window is built the way macOS builds its own: a unified toolbar with the
 folder path in the middle, a source-list sidebar, the system font and symbols,
-and the accent colour you picked in System Settings. Dark or light, it follows
-the system.
+and — in its *System* theme — the accent colour you picked in System Settings.
+Dark or light, it follows the system.
 
 ## Toolbar
 
@@ -18,7 +18,7 @@ the system.
   all side by side. When the middle of a long path does not fit, it folds into
   `…`.
 - **Search** — type to find by name. [Search](./search) has the details.
-- **More options** (`…`) — [view options and appearance](./options).
+- **More options** (`…`) — [view options, appearance and themes](./options).
 
 The empty stretch of the toolbar drags the window. A double-click on it zooms
 the window, as in other Mac apps.

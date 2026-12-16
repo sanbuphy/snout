@@ -12,9 +12,10 @@ every one:
 
 ## Unit tests
 
-`cargo test --release` runs the 54 tests that live next to the code they
+`cargo test --release` runs the 59 tests that live next to the code they
 test, in the same file, under `#[cfg(test)]`: the treemap, the scanner's tree
-and its batching, the layout, the file types, the demo disk. Most of them need
+and its batching, the layout, the file types, the demo disk, the themes. Most
+of them need
 no disk at all — the tree is built in memory — and all but six (the
 `getattrlistbulk` parser's, which is macOS only) run on any system. One reads
 the system font, and skips itself where there is none to read.
@@ -34,8 +35,8 @@ app in dark and light mode, each twice:
 - **In a window**, for a screenshot of every step in `target/selftest/`.
 
 Both go through scanning, zooming, searching, the context menu, both
-confirmation dialogs, a real move-to-Trash, the contents browser, a rescan and
-the removal of a location. In a window it ends by closing the window as its red
+confirmation dialogs, a real move-to-Trash, the contents browser, a rescan, the
+removal of a location and the themes of the options menu. In a window it ends by closing the window as its red
 button does, and the run fails if the program is still going five seconds
 later: closing the window is what makes snout leave nothing behind.
 

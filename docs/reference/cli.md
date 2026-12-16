@@ -15,7 +15,8 @@ snout --headless [OPT] PATH...  Print a disk usage report, no GUI
 | Option | Effect |
 |---|---|
 | `PATH…` | folders to scan when the window opens |
-| `--theme THEME` | `dark`, `light` or `system` (the default) |
+| `--theme THEME` | the appearance: `dark`, `light` or `system` (the default) |
+| `--style NAME` | the theme — the colours of the map and of the accent: `system` (the default), `pastel`, `vivid`, `ocean`, `autumn`, `berry` or `graphite`. [Themes](../guide/options#themes) |
 | `--demo` | open on [the demo disk](../guide/demo-disk). Takes no folder |
 | `--headless` | print a disk-usage report instead of opening the window |
 | `--depth N` | how deep the report goes, 1 to 8 (the default is 1) |

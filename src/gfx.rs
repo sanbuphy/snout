@@ -247,7 +247,7 @@ pub fn push_button_min(ui: &mut egui::Ui, text: &str, kind: Button, min_w: f32) 
     // the fill first, the border after it: drawn together, an opaque fill
     // covers half of the border
     let p = ui.painter();
-    let (fill, stroke, text) = button_colors(pal, kind, &resp);
+    let (fill, stroke, text) = button_colors(&pal, kind, &resp);
     p.rect_filled(rect, metrics::CORNER, fill);
     // the border just inside the button, where the system draws it
     p.rect_stroke(rect.shrink(0.5), metrics::CORNER - 0.5, stroke);
@@ -280,7 +280,7 @@ pub fn push_button_if(
     if ui.is_rect_visible(rect) {
         let pal = palette_for(ui.visuals().dark_mode);
         let p = ui.painter();
-        p.rect_filled(rect, metrics::CORNER, quiet_fill(pal));
+        p.rect_filled(rect, metrics::CORNER, quiet_fill(&pal));
         p.rect_stroke(
             rect.shrink(0.5),
             metrics::CORNER - 0.5,
@@ -473,7 +473,7 @@ fn segment_control(
                 p.rect_stroke(inner, inner_h / 2.0, Stroke::new(1.0_f32, theme::black(26)));
             }
         } else if seg.enabled && hovered(&resp) && !resp.is_pointer_button_down_on() {
-            p.rect_filled(inner, inner_h / 2.0, hover_fill(pal));
+            p.rect_filled(inner, inner_h / 2.0, hover_fill(&pal));
         }
         let color = if seg.enabled {
             pal.text
@@ -506,7 +506,7 @@ pub fn row_background(ui: &egui::Ui, rect: Rect, selected: bool, hovered: bool) 
     if selected {
         p.rect_filled(rect, 6.0, pal.selected_sidebar);
     } else if hovered {
-        p.rect_filled(rect, 6.0, quiet_fill(pal));
+        p.rect_filled(rect, 6.0, quiet_fill(&pal));
     }
 }
 
@@ -559,7 +559,7 @@ pub fn field_frame(ui: &mut egui::Ui, id: egui::Id, size: Vec2, lead: Lead) -> F
         let stroke = if focused {
             Stroke::new(3.0_f32, pal.accent.gamma_multiply(0.45))
         } else {
-            Stroke::new(1.0_f32, quiet_border(pal))
+            Stroke::new(1.0_f32, quiet_border(&pal))
         };
         p.rect(rect, rounding, fill, stroke);
         if let Some(lead_icon) = lead_icon {
@@ -653,7 +653,7 @@ pub fn paint_usage_bar(p: &Painter, rect: Rect, frac: f32) {
     let pal = palette_for(dark);
     let frac = frac.clamp(0.0, 1.0);
     let r = rect.height() / 2.0;
-    p.rect_filled(rect, r, quiet_border(pal));
+    p.rect_filled(rect, r, quiet_border(&pal));
     if frac > 0.0 {
         let fill = Rect::from_min_size(
             rect.min,
@@ -851,7 +851,7 @@ impl Tip {
             Color32::from_rgb(0xF7, 0xF7, 0xF7)
         };
         painter.rect_filled(rect, 6.0, fill);
-        painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, quiet_border(pal)));
+        painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, quiet_border(&pal)));
         let mut y = rect.min.y + pad;
         for g in &galleys {
             // a galley drawn with its layout colours; this is only the fallback

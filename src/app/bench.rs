@@ -79,6 +79,7 @@ pub fn windowed(opts: &super::Options) -> Result<(), eframe::Error> {
         .cloned()
         .expect("the bench needs a folder to scan");
     let theme = opts.theme;
+    let style = opts.style;
     let window = opts.window;
     let native = eframe::NativeOptions {
         viewport: super::window(opts),
@@ -96,6 +97,7 @@ pub fn windowed(opts: &super::Options) -> Result<(), eframe::Error> {
                     &super::Options {
                         initial: Vec::new(),
                         theme,
+                        style,
                         window,
                         selftest: false,
                         demo: false,
@@ -287,6 +289,7 @@ pub fn offscreen(opts: &super::Options) -> ! {
         &super::Options {
             initial: Vec::new(),
             theme: opts.theme,
+            style: opts.style,
             window: None,
             selftest: false,
             demo: false,

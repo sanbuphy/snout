@@ -4,10 +4,13 @@
 //! empty strip moves the window; a double click there zooms it.
 
 use eframe::egui;
-use egui::{FontId, Pos2, Rect, Sense, Vec2};
+use egui::{FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::gfx::{self, Icon, SegText, Segment};
-use crate::theme::{self, metrics, num, palette_for, semibold, Palette, ThemeMode};
+use crate::kind::Kind;
+use crate::theme::{
+    self, metrics, num, palette_for, palette_of, semibold, Palette, Style, ThemeMode,
+};
 
 use super::{App, VERSION};
 
@@ -28,7 +31,7 @@ enum Nav {
 }
 
 pub fn show(ctx: &egui::Context, app: &mut App) {
-    let pal = *palette_for(ctx.style().visuals.dark_mode);
+    let pal = palette_for(ctx.style().visuals.dark_mode);
     // With the sidebar gone the strip is the window's whole top edge, and
     // starts past the traffic lights.
     let leading = if app.sidebar_hidden {
@@ -57,7 +60,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) {
 }
 
 fn bar(ui: &mut egui::Ui, app: &mut App) {
-    let pal = *palette_for(ui.visuals().dark_mode);
+    let pal = palette_for(ui.visuals().dark_mode);
     let mut go: Option<Nav> = None;
     let mut top_hit: Option<u32> = None;
     let mut menu_at: Option<Pos2> = None;
@@ -240,6 +243,7 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
                 true,
                 &format!("More Options — snout {VERSION}"),
             );
+            super::hit("more", more.rect);
             if more.clicked() {
                 menu_at = Some(Pos2::new(
                     more.rect.right() - MENU_W - 6.0,
@@ -614,7 +618,7 @@ fn options_ui(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
 
     gfx::separator(ui);
     ui.add_space(12.0);
-    setting_title(ui, "Appearance");
+    setting_title(ui, "Appearance", None);
     ui.add_space(6.0);
     let theme = app.theme;
     let tip = "The look of the window; System follows what is set in System Settings";
@@ -649,7 +653,11 @@ fn options_ui(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
         };
     }
     ui.add_space(14.0);
-    setting_title(ui, "Merge Items Smaller Than");
+    setting_title(ui, "Theme", Some(app.style.name()));
+    ui.add_space(6.0);
+    theme_row(ui, app);
+    ui.add_space(14.0);
+    setting_title(ui, "Merge Items Smaller Than", None);
     ui.add_space(6.0);
     const TINY: [f32; 5] = [0.0, 4.0, 8.0, 16.0, 32.0];
     let at = TINY
@@ -692,24 +700,131 @@ fn options_ui(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
     );
 }
 
-/// The title of a group of settings ("Appearance"): small, bold, quiet.
-fn setting_title(ui: &mut egui::Ui, text: &str) {
-    let pal = *palette_for(ui.visuals().dark_mode);
+/// The title of a group of settings ("Appearance"): small, bold, quiet —
+/// and at its trailing edge, faint, what the group is set to.
+fn setting_title(ui: &mut egui::Ui, text: &str, trailing: Option<&str>) {
+    let pal = palette_for(ui.visuals().dark_mode);
     let font = FontId::new(theme::size::SMALL, semibold());
-    let g = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font, pal.text_weak);
-    let (rect, _) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), g.size().y), Sense::hover());
+    // laid out through a borrow that ends before the row is allocated
+    let (g, note) = {
+        let p = ui.painter();
+        (
+            p.layout_no_wrap(text.to_owned(), font.clone(), pal.text_weak),
+            trailing.map(|t| p.layout_no_wrap(t.to_owned(), font, pal.text_faint)),
+        )
+    };
+    let h = g.size().y.max(note.as_ref().map_or(0.0, |n| n.size().y));
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
     if ui.is_rect_visible(rect) {
-        ui.painter().galley(rect.min, g, pal.text_weak);
+        let p = ui.painter();
+        p.galley(rect.min, g, pal.text_weak);
+        if let Some(note) = note {
+            p.galley(
+                Pos2::new(rect.right() - note.size().x, rect.min.y),
+                note,
+                pal.text_faint,
+            );
+        }
+    }
+}
+
+/// What the self-test clicks to pick a theme, in the order of `Style::ALL`.
+const SWATCHES: [&str; Style::ALL.len()] = [
+    "style-system",
+    "style-pastel",
+    "style-vivid",
+    "style-ocean",
+    "style-autumn",
+    "style-berry",
+    "style-graphite",
+];
+
+/// The kinds of file a swatch shows, its largest tile first: four that lie
+/// far apart in every theme.
+const SWATCH_KINDS: [Kind; 4] = [Kind::Video, Kind::Image, Kind::Archive, Kind::Code];
+/// Their tiles' shares of the swatch, largest first as the layout wants them.
+const SWATCH_WEIGHTS: [f64; 4] = [36.0, 27.0, 21.0, 16.0];
+
+/// One swatch per theme, the menu's width: the map in miniature, in the
+/// colours the theme gives it in this appearance — with the accent for a ring
+/// round the one in use. Picking one changes the map there and then, behind
+/// the menu, which stays open to try another.
+fn theme_row(ui: &mut egui::Ui, app: &mut App) {
+    let dark = ui.visuals().dark_mode;
+    let pal = palette_for(dark);
+    const SIDE: f32 = 26.0;
+    const GAP: f32 = 9.0;
+    /// where the labels of the menu start
+    const INSET: f32 = 8.0;
+    /// the air between a swatch and its ring
+    const RING: f32 = 3.0;
+
+    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), SIDE), Sense::hover());
+    // the rings lie outside the row
+    let p = ui.painter_at(row.expand(RING));
+    let mut picked = None;
+    for (k, style) in Style::ALL.into_iter().enumerate() {
+        let rect = Rect::from_min_size(
+            Pos2::new(row.left() + INSET + k as f32 * (SIDE + GAP), row.top()),
+            Vec2::splat(SIDE),
+        );
+        let resp = ui
+            .interact(rect, ui.id().with(("theme", k)), Sense::click())
+            .on_hover_text(format!("{} — {}", style.name(), style.about()))
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        super::hit(SWATCHES[k], rect);
+        if resp.clicked() {
+            picked = Some(style);
+        }
+        if !ui.is_rect_visible(rect) {
+            continue;
+        }
+        let of = palette_of(style, dark);
+        p.rect_filled(rect, metrics::CORNER, of.canvas);
+        let ground = rect.shrink(3.0);
+        let tiles = crate::treemap::squarify(
+            &SWATCH_WEIGHTS,
+            crate::treemap::Rect {
+                x: ground.left(),
+                y: ground.top(),
+                w: ground.width(),
+                h: ground.height(),
+            },
+        );
+        // a hair of the ground between the tiles
+        for (tile, kind) in tiles.iter().zip(SWATCH_KINDS) {
+            p.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(tile.x + 0.5, tile.y + 0.5),
+                    Pos2::new(tile.x + tile.w - 0.5, tile.y + tile.h - 0.5),
+                ),
+                2.5,
+                of.kind_color(kind),
+            );
+        }
+        let ring = rect.expand(RING - 1.0);
+        let round = metrics::CORNER + RING - 1.0;
+        if style == app.style {
+            p.rect_stroke(ring, round, Stroke::new(2.0_f32, pal.accent));
+        } else if gfx::hovered(&resp) {
+            p.rect_stroke(ring, round, Stroke::new(1.0_f32, pal.border_strong));
+        }
+        // drawn after the tiles: an opaque fill covers half of it otherwise
+        p.rect_stroke(
+            rect.shrink(0.5),
+            metrics::CORNER,
+            Stroke::new(1.0_f32, pal.border_strong),
+        );
+    }
+    if let Some(style) = picked {
+        app.style = style;
     }
 }
 
 /// A row of a menu that can be on or off: the label, and a tick at the
 /// trailing edge while it is on.
 fn toggle_row(ui: &mut egui::Ui, text: &str, on: bool, tip: &str) -> egui::Response {
-    let pal = *palette_for(ui.visuals().dark_mode);
+    let pal = palette_for(ui.visuals().dark_mode);
     let font = FontId::new(theme::size::BODY, egui::FontFamily::Proportional);
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());

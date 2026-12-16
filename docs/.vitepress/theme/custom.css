@@ -96,6 +96,31 @@
   color: var(--vp-c-text-1);
 }
 
+/* the themes on the options page: two by two, as wide as the text */
+
+.themes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.themes p {
+  margin: 0;
+}
+
+.themes img {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+}
+
+@media (max-width: 480px) {
+  .themes {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* three of the animations, each large enough to read, each with what it shows */
 
 .VPHome .clips {

@@ -41,8 +41,15 @@ system font. [Privacy](./privacy) lists all of it.
 ## Where are the settings?
 
 There are none, on purpose: a settings file would be something left behind.
-The view options apply at once and are never saved, and the look of the window
-— the font, the symbols, the accent colour — comes from macOS.
+The view options and the theme apply at once and are never saved, and the look
+of the window — the font, the symbols, and in the *System* theme the accent
+colour — comes from macOS.
+
+## Can I change the colours of the map?
+
+Yes: **Theme** in the toolbar's `…` menu has seven sets of colours, each shown
+as the map in miniature. A click picks one, and the map changes behind the
+menu. [Themes](../guide/options#themes) says what each one is.
 
 ## Does it work on an Intel Mac?
 
