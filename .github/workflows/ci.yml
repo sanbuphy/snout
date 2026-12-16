@@ -44,7 +44,8 @@ jobs:
             fi
             grep -v 'CHECK .* OK' "$log" || true
           done
-      - run: cd target/dist && ditto -c -k --keepParent snout.app snout-macos-arm64.zip
+      # the app, and nothing else: the script unpacks what it made and checks it
+      - run: ./scripts/make-zip.sh target/dist
       - uses: actions/upload-artifact@v7
         with:
           name: snout-macos-arm64

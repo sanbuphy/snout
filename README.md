@@ -306,6 +306,7 @@ scripts/
   demo_tree.py  build a disposable demo disk from APFS clones
   selftest.py   run the GUI self-test and keep the screenshots
   make-app.sh   build and wrap snout.app
+  make-zip.sh   fold it into the release archive, and check what unzip gets out of it
 ```
 
 ## Contributing

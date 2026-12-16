@@ -20,6 +20,19 @@ All notable changes to snout are documented here. The format follows
   display went from 10 to 0 in 1,263. What is left is the six frames in
   which the map first appears, up to 12 ms once, as before.
 
+### Fixed
+
+- **The release archive holds the app and nothing else.** On the Mac that
+  built it every file carries `com.apple.provenance`, and `ditto` stored it
+  as a `._` twin beside each of the bundle's nine entries. Archive Utility
+  folds the twins back on the way out; any other unzipper — `unzip` in a
+  terminal included — leaves them inside the bundle, where they break its
+  seal, and macOS calls the app damaged. `scripts/make-zip.sh` makes the
+  archive without them and, before keeping it, unpacks it again with the
+  plain `unzip` and compares what came out with what went in. The archives
+  of 0.1.0 to 0.2.1 were made again the same way, from the files that were
+  published: each one's are the bytes they were.
+
 ### Changed
 
 - The self-test in a window ends by closing the window as its red button
