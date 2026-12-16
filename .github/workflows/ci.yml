@@ -25,11 +25,24 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --release
       - run: ./scripts/make-app.sh target/dist
-      # the interface off screen, driven by real clicks and keystrokes
-      - run: python3 scripts/demo_tree.py target/demo --scale 0.02 --blob-mib 32
-      - run: |
+      # a demo tree an earlier run left inside the cached folder
+      - run: rm -rf target/demo
+      # the interface off screen, driven by real clicks and keystrokes. The
+      # tree goes to the runner's temp folder, where the cache does not
+      # reach, and the step fails when the self-test does: piping its output
+      # through grep would make grep's exit status the step's.
+      - name: self-test
+        run: |
+          demo="$RUNNER_TEMP/snout-demo"
+          python3 scripts/demo_tree.py "$demo" --scale 0.02 --blob-mib 32
           for theme in dark light; do
-            ./target/release/snout --selftest --headless --theme "$theme" target/demo | grep -v 'CHECK .* OK'
+            log="$(mktemp)"
+            if ! ./target/release/snout --selftest --headless --theme "$theme" "$demo" >"$log" 2>&1; then
+              cat "$log"
+              echo "::error::the self-test failed with the $theme theme"
+              exit 1
+            fi
+            grep -v 'CHECK .* OK' "$log" || true
           done
       - run: cd target/dist && ditto -c -k --keepParent snout.app snout-macos-arm64.zip
       - uses: actions/upload-artifact@v4

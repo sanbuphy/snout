@@ -10,9 +10,10 @@ All notable changes to snout are documented here. The format follows
 
 - **A rescan or a removed location no longer keeps its tree in memory.**
   Rescanning a location built a new tree and left the old one — every node,
-  every name — allocated until the app quit: on a disk with a million
-  entries, about 200 MB per rescan. A tree that is replaced is given back
-  now, its names first and then every 4 MB block of nodes it filled alone.
+  every name — allocated until the app quit: for a disk with a million
+  entries, close to 100 MB per rescan. A tree that is replaced is given
+  back now, its names first and then every 4 MB block of nodes it filled
+  alone.
 - The two buttons that appear on a location's row in the sidebar, Rescan
   and ✕, were made only while the row was hovered — and the row stopped
   counting as hovered the moment the pointer was over one of them. They
@@ -29,6 +30,11 @@ All notable changes to snout are documented here. The format follows
   rescan from `⌘R`, one from the location's own button, and the removal of
   a location, all with real clicks and keystrokes, and count that nothing
   of the replaced trees is left. 166 checks, up from 104.
+- In CI, the self-test step fails when the self-test fails. It took the
+  exit status of the `grep` its output was piped through, so a failed
+  check did not fail the build. The demo tree it scans is built outside
+  the cached folder, where an earlier run's tree had come back with the
+  cache and stopped the next one.
 
 ### Added
 
