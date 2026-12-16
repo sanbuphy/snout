@@ -24,7 +24,7 @@ use crate::theme::Style;
 use crate::util::shorten;
 
 use super::layout::{self, Dir, Stop};
-use super::{App, ListState, MenuState, RootStatus};
+use super::{App, ListState, RootStatus};
 
 /// One piece of input on its way into a frame, and the keys held while it
 /// comes.
@@ -281,6 +281,21 @@ pub(super) fn visible_file(app: &App) -> Option<u32> {
         .filter(|c| c.rect.width() > 50.0 && c.rect.height() > 24.0)
         .filter_map(|c| c.node)
         .find(|&n| !app.arena.nodes[n as usize].is_dir)
+}
+
+/// The largest folder of the first location that holds something: on the map
+/// of that location, a cell big enough for its menu.
+fn folder_for_menu(app: &App) -> Option<u32> {
+    let root = app.roots.first()?.node;
+    app.arena
+        .child_list(root)
+        .iter()
+        .filter(|&&c| {
+            let k = &app.arena.nodes[c as usize];
+            k.is_dir && k.first_child.is_some()
+        })
+        .max_by_key(|&&c| app.arena.nodes[c as usize].size)
+        .copied()
 }
 
 /// A cell of the view other than the one the pointer is on — a folder
@@ -653,7 +668,7 @@ impl Selftest {
                             .find(|c| c.node == Some(f))
                             .map(|c| c.rect.center())
                         {
-                            app.menu = Some(MenuState { node: f, pos });
+                            app.open_menu(f, pos);
                         }
                         self.file = Some(f);
                         println!("[selftest] SHOT menu");
@@ -664,7 +679,7 @@ impl Selftest {
             }
             // 6: close the menu, ask before trashing that file
             6 if self.wait(2.0) => {
-                app.menu = None;
+                app.close_menu();
                 if let Some(f) = self.file {
                     app.ask_trash(f);
                     println!("[selftest] SHOT trash");
@@ -1339,6 +1354,188 @@ impl Selftest {
                         "",
                     );
                 }
+                self.mark = Instant::now();
+                self.phase = 123;
+            }
+            // 123–135 (in a window only): the context menu from the keyboard —
+            // ⌃⏎, ↓, ↑, Enter, Esc — and the keys of the two items that had
+            // none, pressed as the keyboard presses them
+            123 if self.wait(0.6) => {
+                self.kb_node = folder_for_menu(app);
+                self.view_at_jump = None;
+                if let Some(f) = self.kb_node {
+                    app.jump_to(f);
+                }
+                self.check(
+                    "a folder with something in it is on the map, for its menu",
+                    self.kb_node.is_some(),
+                    "none",
+                );
+                self.bump();
+            }
+            124 if self.wait(0.6) && app.zoom.is_none() => {
+                self.view_at_jump = Some(app.current);
+                self.check(
+                    "the keyboard rests on that folder",
+                    self.kb_node.is_some() && app.keyboard_node() == self.kb_node,
+                    format!("keyboard {:?}", app.keyboard_node()),
+                );
+                self.check(
+                    "⌃⏎ is pressed on the keyboard",
+                    crate::platform::press_keys(Key::Enter, false, false, true, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            125 if self.wait(0.6) => {
+                self.check(
+                    "⌃⏎, pressed on the keyboard, opens the menu of the keyboard's cell",
+                    self.kb_node
+                        .is_some_and(|f| app.menu.as_ref().map(|m| m.node) == Some(f)),
+                    format!("menu for {:?}", app.menu.as_ref().map(|m| m.node)),
+                );
+                self.check(
+                    "the menu's first item is the one lit",
+                    app.menu_on == Some(0),
+                    format!("{:?}", app.menu_on),
+                );
+                println!("[selftest] SHOT menu-keys");
+                self.bump();
+            }
+            126 if self.wait(2.0) => {
+                self.check(
+                    "the menu waits",
+                    app.menu.is_some() && app.menu_on == Some(0),
+                    format!("{:?}", app.menu_on),
+                );
+                self.check(
+                    "↓ is pressed on the keyboard",
+                    crate::platform::press_key(Key::Down, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            127 if self.wait(0.6) => {
+                self.check(
+                    "↓, pressed on the keyboard, moves onto the next item",
+                    app.menu_on == Some(1),
+                    format!("{:?}", app.menu_on),
+                );
+                self.check(
+                    "↑ is pressed on the keyboard",
+                    crate::platform::press_key(Key::Up, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            128 if self.wait(0.6) => {
+                self.check(
+                    "↑, pressed on the keyboard, moves back",
+                    app.menu_on == Some(0),
+                    format!("{:?}", app.menu_on),
+                );
+                println!("[selftest] KEY Enter (on Zoom in)");
+                self.check(
+                    "Enter is pressed on the keyboard",
+                    crate::platform::press_key(Key::Enter, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            129 if self.wait(0.6) && app.zoom.is_none() => {
+                self.check(
+                    "Enter on Zoom in enters the folder, the keyboard on its largest item",
+                    app.menu.is_none()
+                        && app.current == self.kb_node
+                        && app.keyboard.is_some()
+                        && app.keyboard_node() != self.kb_node,
+                    format!("view {:?}, keyboard {:?}", app.current, app.keyboard_node()),
+                );
+                self.check(
+                    "Esc is pressed on the keyboard",
+                    crate::platform::press_key(Key::Escape, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            130 if self.wait(0.6) && app.zoom.is_none() => {
+                self.check(
+                    "Esc leaves it, the keyboard back on the folder",
+                    app.current == self.view_at_jump.flatten()
+                        && app.keyboard_node() == self.kb_node,
+                    format!("view {:?}, keyboard {:?}", app.current, app.keyboard_node()),
+                );
+                self.check(
+                    "⌘2 is pressed on the keyboard",
+                    crate::platform::press_key(Key::Num2, true, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            131 if self.wait(0.8) => {
+                self.check(
+                    "⌘2, pressed on the keyboard, lists the keyboard's cell",
+                    app.list_view.as_ref().map(|l| l.node) == self.kb_node,
+                    format!("list of {:?}", app.list_view.as_ref().map(|l| l.node)),
+                );
+                self.check(
+                    "Esc is pressed on the keyboard",
+                    crate::platform::press_key(Key::Escape, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            132 if self.wait(0.6) => {
+                self.check("Esc closes it", app.list_view.is_none(), "");
+                self.check(
+                    "⇧⌘R is pressed on the keyboard",
+                    crate::platform::press_keys(Key::R, true, false, false, true),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            133 if self.wait(0.6) => {
+                let status = app.status.as_ref().map(|(s, _)| s.as_str());
+                self.check(
+                    "⇧⌘R, pressed on the keyboard, shows the cell in the Finder — which a check only says — and is no rescan",
+                    status == Some("Reveal"),
+                    format!("{status:?}"),
+                );
+                self.check(
+                    "⌃⏎ is pressed on the keyboard",
+                    crate::platform::press_keys(Key::Enter, false, false, true, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            134 if self.wait(0.6) => {
+                self.check(
+                    "⌃⏎ opens the menu again, its first item lit",
+                    self.kb_node
+                        .is_some_and(|f| app.menu.as_ref().map(|m| m.node) == Some(f))
+                        && app.menu_on == Some(0),
+                    format!("{:?}", app.menu_on),
+                );
+                self.check(
+                    "Esc is pressed on the keyboard",
+                    crate::platform::press_key(Key::Escape, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            135 if self.wait(0.6) => {
+                self.check(
+                    "Esc, pressed on the keyboard, closes the menu without choosing",
+                    app.menu.is_none()
+                        && app.list_view.is_none()
+                        && app.confirm_trash.is_none()
+                        && app.keyboard_node() == self.kb_node,
+                    format!(
+                        "menu for {:?}, keyboard {:?}",
+                        app.menu.as_ref().map(|m| m.node),
+                        app.keyboard_node()
+                    ),
+                );
                 self.mark = Instant::now();
                 self.phase = 103;
             }
@@ -3062,6 +3259,241 @@ impl Selftest {
                         "open {:?}, status {:?}",
                         app.confirm_open,
                         app.status.as_ref().map(|(s, _)| s.as_str())
+                    ),
+                );
+                self.bump();
+            }
+            // 75: the largest folder of the location, with its menu to try:
+            // ⌃⏎, the key macOS gives the right-click
+            75 if self.wait(0.4) && self.queue.is_empty() => {
+                self.kb_node = folder_for_menu(app);
+                self.view_at_jump = None;
+                if let Some(f) = self.kb_node {
+                    println!("[selftest] VIEW onto the folder's menu");
+                    app.jump_to(f);
+                }
+                self.check(
+                    "a folder with something in it is on the map, for its menu",
+                    self.kb_node.is_some(),
+                    "none",
+                );
+                self.bump();
+            }
+            76 if self.wait(0.6) && app.zoom.is_none() && self.queue.is_empty() => {
+                self.view_at_jump = Some(app.current);
+                self.check(
+                    "the keyboard rests on that folder",
+                    self.kb_node.is_some() && app.keyboard_node() == self.kb_node,
+                    format!("keyboard {:?}", app.keyboard_node()),
+                );
+                println!("[selftest] KEY ⌃⏎ (the menu of the keyboard's cell)");
+                self.key_later(2, egui::Key::Enter, egui::Modifiers::CTRL);
+                self.bump();
+            }
+            // 77: the menu is up for that folder, its first item lit; ↓
+            77 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "⌃⏎ opens the menu of the keyboard's cell",
+                    self.kb_node
+                        .is_some_and(|f| app.menu.as_ref().map(|m| m.node) == Some(f)),
+                    format!("menu for {:?}", app.menu.as_ref().map(|m| m.node)),
+                );
+                self.check(
+                    "the menu's first item is the one lit",
+                    app.menu_on == Some(0),
+                    format!("{:?}", app.menu_on),
+                );
+                self.check(
+                    "the keyboard stays on the cell, and the map keeps the focus, while its menu is up",
+                    app.keyboard_node() == self.kb_node
+                        && app.map_id.is_some()
+                        && ctx.memory(|m| m.focused()) == app.map_id,
+                    format!(
+                        "keyboard {:?}, focus {:?}, map {:?}",
+                        app.keyboard_node(),
+                        ctx.memory(|m| m.focused()),
+                        app.map_id
+                    ),
+                );
+                println!("[selftest] KEY ↓ (in the menu)");
+                self.key_later(2, egui::Key::ArrowDown, none);
+                self.bump();
+            }
+            // 78: on *List contents…*; ↓ once more
+            78 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check(
+                    "↓ moves onto the next item",
+                    app.menu_on == Some(1),
+                    format!("{:?}", app.menu_on),
+                );
+                self.key_later(2, egui::Key::ArrowDown, none);
+                self.bump();
+            }
+            // 79: on *Quick Look*; ↑ twice
+            79 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check(
+                    "↓ again moves on once more",
+                    app.menu_on == Some(2),
+                    format!("{:?}", app.menu_on),
+                );
+                self.key_later(2, egui::Key::ArrowUp, none);
+                self.key_later(10, egui::Key::ArrowUp, none);
+                self.bump();
+            }
+            // 80: back on the first; ↑ once more — round the end
+            80 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check(
+                    "↑ moves back, item by item",
+                    app.menu_on == Some(0),
+                    format!("{:?}", app.menu_on),
+                );
+                self.key_later(2, egui::Key::ArrowUp, none);
+                self.bump();
+            }
+            // 81: on the last, *Move to Trash…*; ↓ — round to the first
+            81 if self.wait(0.4) && self.queue.is_empty() => {
+                let last = self.kb_node.map(|f| super::menu_of(app, f).len() - 1);
+                self.check(
+                    "↑ from the first item goes round to the last",
+                    last.is_some() && app.menu_on == last,
+                    format!("lit {:?}, last {last:?}", app.menu_on),
+                );
+                self.key_later(2, egui::Key::ArrowDown, none);
+                self.bump();
+            }
+            // 82: the first again; ↓, then Enter: *List contents…*
+            82 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check(
+                    "↓ from the last item goes round to the first",
+                    app.menu_on == Some(0),
+                    format!("{:?}", app.menu_on),
+                );
+                println!("[selftest] KEY ↓, Enter (on List contents…)");
+                self.key_later(2, egui::Key::ArrowDown, none);
+                self.key_later(10, egui::Key::Enter, none);
+                self.bump();
+            }
+            // 83: the Contents window of the folder; Esc closes it
+            83 if self.wait(0.6) && self.queue.is_empty() => {
+                self.check(
+                    "Enter on List contents… opens the Contents window of the keyboard's cell",
+                    app.menu.is_none() && app.list_view.as_ref().map(|l| l.node) == self.kb_node,
+                    format!("list of {:?}", app.list_view.as_ref().map(|l| l.node)),
+                );
+                println!("[selftest] KEY Escape (closing the Contents window)");
+                self.key(egui::Key::Escape, none);
+                self.bump();
+            }
+            // 84: closed; ⌘2
+            84 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "Esc closes the Contents window the menu opened",
+                    app.list_view.is_none(),
+                    "",
+                );
+                println!("[selftest] KEY ⌘2 (the keyboard's cell as a list)");
+                self.key_later(2, egui::Key::Num2, egui::Modifiers::COMMAND);
+                self.bump();
+            }
+            // 85: listed by the key alone; Esc
+            85 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "⌘2 lists what the keyboard's cell holds",
+                    app.list_view.as_ref().map(|l| l.node) == self.kb_node,
+                    format!("list of {:?}", app.list_view.as_ref().map(|l| l.node)),
+                );
+                self.key(egui::Key::Escape, none);
+                self.bump();
+            }
+            // 86: closed; ⇧⌘R
+            86 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "Esc closes the Contents window ⌘2 opened",
+                    app.list_view.is_none(),
+                    "",
+                );
+                println!("[selftest] KEY ⇧⌘R (show the keyboard's cell in the Finder)");
+                self.key_later(
+                    2,
+                    egui::Key::R,
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                );
+                self.bump();
+            }
+            // 87: said in the status bar — and not read in again; ⌃⏎, Esc
+            87 if self.wait(0.5) && self.queue.is_empty() => {
+                let status = app.status.as_ref().map(|(s, _)| s.as_str());
+                self.check(
+                    "⇧⌘R shows the keyboard's cell in the Finder — which a check only says — and is no rescan",
+                    status == Some("Reveal"),
+                    format!("{status:?}"),
+                );
+                println!("[selftest] KEY ⌃⏎, Escape (closing the menu)");
+                self.key_later(2, egui::Key::Enter, egui::Modifiers::CTRL);
+                self.key_later(10, egui::Key::Escape, none);
+                self.bump();
+            }
+            // 88: closed, nothing chosen from it; then the menu as the pointer
+            // opens it, and Enter
+            88 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "Esc closes the menu without choosing",
+                    app.menu.is_none()
+                        && app.list_view.is_none()
+                        && app.confirm_trash.is_none()
+                        && app.current == self.view_at_jump.flatten(),
+                    format!(
+                        "menu for {:?}, view {:?}",
+                        app.menu.as_ref().map(|m| m.node),
+                        app.current
+                    ),
+                );
+                let rect = self
+                    .kb_node
+                    .and_then(|f| app.cells.iter().find(|c| c.node == Some(f)))
+                    .map(|c| c.rect);
+                if let (Some(f), Some(r)) = (self.kb_node, rect) {
+                    println!("[selftest] the pointer opens the menu; KEY Enter (on nothing lit)");
+                    app.open_menu(f, r.center());
+                    self.key_later(6, egui::Key::Enter, none);
+                }
+                self.bump();
+            }
+            // 89: nothing lit, so Enter chose nothing; ↓
+            89 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "a menu the pointer opened has nothing lit, and Enter chooses nothing",
+                    self.kb_node
+                        .is_some_and(|f| app.menu.as_ref().map(|m| m.node) == Some(f))
+                        && app.menu_on.is_none()
+                        && app.list_view.is_none(),
+                    format!("{:?}", app.menu_on),
+                );
+                println!("[selftest] KEY ↓ (in the menu the pointer opened)");
+                self.key_later(2, egui::Key::ArrowDown, none);
+                self.bump();
+            }
+            // 90: the arrow lit the first item; Esc
+            90 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check(
+                    "an arrow key lights the first item of a menu the pointer opened",
+                    app.menu_on == Some(0),
+                    format!("{:?}", app.menu_on),
+                );
+                self.key(egui::Key::Escape, none);
+                self.bump();
+            }
+            // 91: closed; done
+            91 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check(
+                    "Esc closes it",
+                    app.menu.is_none()
+                        && self.kb_node.is_some()
+                        && app.keyboard_node() == self.kb_node,
+                    format!(
+                        "menu for {:?}, keyboard {:?}",
+                        app.menu.as_ref().map(|m| m.node),
+                        app.keyboard_node()
                     ),
                 );
                 self.conclude();

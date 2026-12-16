@@ -325,8 +325,8 @@ fn open_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
 // ---------------------------------------------------------------------------
 // Context menu
 
-#[derive(Clone, Copy)]
-enum Pick {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pick {
     Zoom,
     List,
     Look,
@@ -337,19 +337,95 @@ enum Pick {
     Trash,
 }
 
-/// One item of a menu: a symbol, its title, and — where a key does the same —
-/// that key at the right edge, as the system's menus write it. In the accent
-/// colour, on the accent colour, while it is the one under the pointer. One
-/// that cannot be done (`enabled`) is faint, and does nothing.
-fn menu_item(
-    ui: &mut egui::Ui,
-    icon: Icon,
-    label: &'static str,
-    key: &str,
+/// How the item that shows a thing where it is is written, where that is not
+/// the Finder.
+const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Reveal in Finder"
+} else {
+    "Show in file manager"
+};
+
+/// One item of the context menu: what it asks for, and how it is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Entry {
+    pub(super) icon: Icon,
+    pub(super) label: &'static str,
+    /// the key that does the same on the map, as the system writes it
+    pub(super) key: &'static str,
     danger: bool,
-    enabled: bool,
-    pal: &Palette,
-) -> bool {
+    /// whether it can be done now
+    pub(super) enabled: bool,
+    pub(super) pick: Pick,
+}
+
+/// The items of the context menu of a node, in the order they are shown;
+/// `App::menu_on` is an index into this list.
+///
+/// Every item names the key that does the same on the map — the Finder's,
+/// where it has one. `⌘2` is the Finder's list view, and the Contents window
+/// is the folder as a list. The Finder shows an original with `⌘R`, which
+/// reads the location in again here; the item takes `⇧⌘R`.
+pub(super) fn menu_entries(is_dir: bool, has_children: bool, real: bool) -> Vec<Entry> {
+    let (down, copy, copy_path, list, reveal, trash) = if cfg!(target_os = "macos") {
+        ("⌘↓", "⌘C", "⌥⌘C", "⌘2", "⇧⌘R", "⌘⌫")
+    } else {
+        (
+            "Ctrl+↓",
+            "Ctrl+C",
+            "Ctrl+Alt+C",
+            "Ctrl+2",
+            "Ctrl+Shift+R",
+            "Ctrl+Backspace",
+        )
+    };
+    let item = |icon, label, key, enabled, pick| Entry {
+        icon,
+        label,
+        key,
+        danger: false,
+        enabled,
+        pick,
+    };
+    let mut entries = Vec::with_capacity(8);
+    if is_dir && has_children {
+        entries.push(item(Icon::Folder, "Zoom in", down, true, Pick::Zoom));
+        entries.push(item(Icon::List, "List contents…", list, true, Pick::List));
+    }
+    entries.push(item(Icon::Eye, "Quick Look", "Space", real, Pick::Look));
+    if !is_dir {
+        entries.push(item(Icon::Open, "Open", "Enter", real, Pick::Open));
+    }
+    entries.push(item(Icon::Locate, REVEAL, reveal, real, Pick::Reveal));
+    entries.push(item(Icon::Copy, "Copy", copy, real, Pick::CopyFile));
+    entries.push(item(Icon::Copy, "Copy path", copy_path, true, Pick::Copy));
+    entries.push(Entry {
+        icon: Icon::Trash,
+        label: "Move to Trash…",
+        key: trash,
+        danger: true,
+        enabled: true,
+        pick: Pick::Trash,
+    });
+    entries
+}
+
+/// One item of a menu: a symbol, its title, and — as the system's menus write
+/// it — the key that does the same at the right edge. In the accent colour,
+/// on the accent colour, while it is the one lit: under the pointer, or under
+/// the keyboard (`lit`). One that cannot be done (`enabled`) is faint, and
+/// does nothing.
+///
+/// Returns whether the pointer clicked it, and whether the pointer lies on
+/// it.
+fn menu_item(ui: &mut egui::Ui, entry: Entry, lit: bool, pal: &Palette) -> (bool, bool) {
+    let Entry {
+        icon,
+        label,
+        key,
+        danger,
+        enabled,
+        ..
+    } = entry;
     let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), metrics::ROW),
         if enabled {
@@ -359,7 +435,8 @@ fn menu_item(
         },
     );
     super::hit(label, rect);
-    let hovered = enabled && gfx::hovered(&resp);
+    let over = enabled && gfx::hovered(&resp);
+    let hovered = over || (enabled && lit);
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
         let fg = if hovered {
@@ -390,34 +467,34 @@ fn menu_item(
             g,
             fg,
         );
-        if !key.is_empty() {
-            let key_fg = if hovered {
-                pal.on_accent
-            } else if !enabled {
-                pal.text_faint
-            } else {
-                pal.text_weak
-            };
-            let k = gfx::text_galley(
-                ui.ctx(),
-                key,
-                &FontId::new(theme::size::SMALL, egui::FontFamily::Proportional),
-                key_fg,
-            );
-            p.galley(
-                Pos2::new(
-                    rect.right() - 12.0 - k.size().x,
-                    rect.center().y - k.size().y / 2.0,
-                ),
-                k,
-                key_fg,
-            );
-        }
+        let key_fg = if hovered {
+            pal.on_accent
+        } else if !enabled {
+            pal.text_faint
+        } else {
+            pal.text_weak
+        };
+        let k = gfx::text_galley(
+            ui.ctx(),
+            key,
+            &FontId::new(theme::size::SMALL, egui::FontFamily::Proportional),
+            key_fg,
+        );
+        p.galley(
+            Pos2::new(
+                rect.right() - 12.0 - k.size().x,
+                rect.center().y - k.size().y / 2.0,
+            ),
+            k,
+            key_fg,
+        );
     }
-    enabled
+    // the pointer's own click: the keyboard chooses through `App::menu_choose`
+    let clicked = enabled
         && resp
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
+            .clicked_by(egui::PointerButton::Primary);
+    (clicked, over)
 }
 
 /// The hairline between two groups of menu items.
@@ -436,17 +513,23 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         return;
     };
     if dismiss_shield(ctx, "menu-shield") {
-        app.menu = None;
+        app.close_menu();
         return;
     }
     let node = menu.node;
     if node as usize >= app.arena.nodes.len() || app.arena.nodes[node as usize].dead {
-        app.menu = None;
+        app.close_menu();
         return;
     }
     let n = app.arena.nodes[node as usize].clone();
     let path = app.node_path(node);
+    // a file of the demo disk is in no folder of this Mac: there is nothing
+    // to open, nothing to show in the file manager
+    let entries = menu_entries(n.is_dir, n.first_child.is_some(), !app.is_demo(node));
+    let last = entries.len() - 1;
     let mut pick: Option<Pick> = None;
+    // the item the pointer lies on, if any
+    let mut under: Option<usize> = None;
     egui::Area::new(egui::Id::new("context-menu"))
         .order(egui::Order::Foreground)
         .fixed_pos(menu.pos)
@@ -493,65 +576,31 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                 ));
                 ui.add_space(1.0);
                 menu_separator(ui);
-                // a file of the demo disk is in no folder of this Mac: there
-                // is nothing to open, nothing to show in the file manager
-                let real = !app.is_demo(node);
-                // the keys that do the same, as the system writes them
-                let (k_down, k_copy, k_copy_path) = if cfg!(target_os = "macos") {
-                    ("⌘↓", "⌘C", "⌥⌘C")
-                } else {
-                    ("Ctrl+↓", "Ctrl+C", "Ctrl+Alt+C")
-                };
-                if n.is_dir && n.first_child.is_some() {
-                    if menu_item(ui, Icon::Folder, "Zoom in", k_down, false, true, pal) {
-                        pick = Some(Pick::Zoom);
+                for (i, entry) in entries.iter().enumerate() {
+                    let (clicked, over) = menu_item(ui, *entry, app.menu_on == Some(i), pal);
+                    if over {
+                        under = Some(i);
                     }
-                    if menu_item(ui, Icon::List, "List contents…", "", false, true, pal) {
-                        pick = Some(Pick::List);
+                    if clicked {
+                        pick = Some(entry.pick);
                     }
-                }
-                if menu_item(ui, Icon::Eye, "Quick Look", "Space", false, real, pal) {
-                    pick = Some(Pick::Look);
-                }
-                if !n.is_dir && menu_item(ui, Icon::Open, "Open", "", false, real, pal) {
-                    pick = Some(Pick::Open);
-                }
-                let reveal = if cfg!(target_os = "macos") {
-                    "Reveal in Finder"
-                } else {
-                    "Show in file manager"
-                };
-                if menu_item(ui, Icon::Locate, reveal, "", false, real, pal) {
-                    pick = Some(Pick::Reveal);
-                }
-                if menu_item(ui, Icon::Copy, "Copy", k_copy, false, real, pal) {
-                    pick = Some(Pick::CopyFile);
-                }
-                if menu_item(ui, Icon::Copy, "Copy path", k_copy_path, false, true, pal) {
-                    pick = Some(Pick::Copy);
-                }
-                menu_separator(ui);
-                if menu_item(ui, Icon::Trash, "Move to Trash…", "", true, true, pal) {
-                    pick = Some(Pick::Trash);
+                    if i + 1 == last {
+                        menu_separator(ui);
+                    }
                 }
                 ui.add_space(3.0);
             });
         });
+    // The pointer takes the lit item from the keyboard as soon as it moves:
+    // onto the item it lies on — or off them all, onto the titles.
+    if ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+        app.menu_on = under;
+    }
     let Some(p) = pick else {
         return;
     };
-    app.menu = None;
-    match p {
-        Pick::Zoom => app.navigate_to(Some(node)),
-        Pick::List => app.list_view = Some(ListState::new(node)),
-        Pick::Look => app.look_at(node),
-        // the way a double-click does: it asks first
-        Pick::Open => app.ask_open(node),
-        Pick::Reveal => app.reveal_path(&path, n.is_dir),
-        Pick::CopyFile => app.copy_node(ctx, node, false),
-        Pick::Copy => app.copy_node(ctx, node, true),
-        Pick::Trash => app.ask_trash(node),
-    }
+    app.close_menu();
+    app.pick(ctx, p, node, false);
 }
 
 // ---------------------------------------------------------------------------
@@ -956,11 +1005,48 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         app.jump_to(node);
     }
     if let Some(m) = menu {
-        app.menu = Some(m);
+        app.open_menu(m.node, m.pos);
     }
 }
 
 impl App {
+    /// The context menu is closed — by a choice, by `Esc`, by a click
+    /// elsewhere: nothing in it is lit any more.
+    pub(super) fn close_menu(&mut self) {
+        self.menu = None;
+        self.menu_on = None;
+    }
+
+    /// Do what an item of the context menu asks for `node`. Chosen from the
+    /// keyboard — the arrows walked to it, `Enter` took it — what follows
+    /// keeps the keyboard where it makes sense: on the map the cell has
+    /// left, or on **Cancel** of the question that cannot be undone.
+    pub(super) fn pick(&mut self, ctx: &egui::Context, p: Pick, node: u32, by_keyboard: bool) {
+        match p {
+            Pick::Zoom => {
+                self.navigate_to(Some(node));
+                self.keyboard_into(by_keyboard);
+            }
+            Pick::List => self.list_view = Some(ListState::new(node)),
+            Pick::Look => self.look_at(node),
+            // the way a double-click does: it asks first
+            Pick::Open => {
+                self.ask_open(node);
+                if by_keyboard && self.confirm_open == Some(node) {
+                    self.answer = Some(true);
+                }
+            }
+            Pick::Reveal => {
+                let path = self.node_path(node);
+                self.reveal_path(&path, self.arena.nodes[node as usize].is_dir);
+            }
+            Pick::CopyFile => self.copy_node(ctx, node, false),
+            Pick::Copy => self.copy_node(ctx, node, true),
+            Pick::Trash if by_keyboard => self.trash_from_keyboard(node),
+            Pick::Trash => self.ask_trash(node),
+        }
+    }
+
     /// A row of the Contents window was clicked: the map enters that folder
     /// (or the file's folder) and the list drills into it.
     pub fn list_row_clicked(&mut self, k: u32) {
@@ -983,7 +1069,58 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{button_look, Button};
+    use super::{button_look, menu_entries, Button, Pick};
+
+    /// The menu writes beside each item the key that does the same, and no
+    /// key twice; the way into the Trash comes last.
+    #[test]
+    fn every_item_of_the_menu_names_a_key_of_its_own() {
+        for (is_dir, with_children, real) in [
+            (true, true, true),
+            (true, false, true),
+            (false, false, true),
+            (true, true, false),
+            (false, false, false),
+        ] {
+            let entries = menu_entries(is_dir, with_children, real);
+            let keys: Vec<&str> = entries.iter().map(|e| e.key).collect();
+            assert!(keys.iter().all(|k| !k.is_empty()), "{keys:?}");
+            let mut sorted = keys.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(sorted.len(), keys.len(), "{keys:?}");
+            assert_eq!(entries.last().map(|e| e.pick), Some(Pick::Trash));
+        }
+    }
+
+    #[test]
+    fn a_folder_that_holds_something_is_listed_and_a_file_is_not() {
+        let folder = menu_entries(true, true, true);
+        assert_eq!(folder[1].pick, Pick::List);
+        assert!(folder.iter().all(|e| e.pick != Pick::Open));
+        let file = menu_entries(false, false, true);
+        assert!(file.iter().all(|e| e.pick != Pick::List));
+        assert_eq!(file[1].pick, Pick::Open);
+        assert!(menu_entries(true, false, true)
+            .iter()
+            .all(|e| e.pick != Pick::List));
+    }
+
+    #[test]
+    fn the_made_up_files_of_the_demo_disk_do_nothing_outside() {
+        let demo = menu_entries(false, false, false);
+        for pick in [Pick::Look, Pick::Open, Pick::Reveal, Pick::CopyFile] {
+            let entry = demo
+                .iter()
+                .find(|e| e.pick == pick)
+                .expect("the item is there");
+            assert!(!entry.enabled, "{pick:?}");
+        }
+        assert!(demo.iter().filter(|e| e.enabled).all(|e| !matches!(
+            e.pick,
+            Pick::Look | Pick::Open | Pick::Reveal | Pick::CopyFile
+        )));
+    }
 
     #[test]
     fn the_trash_dialog_never_sets_off_the_way_forward() {

@@ -20,7 +20,7 @@ use eframe::egui;
 use egui::{PointerButton, Pos2, Rect, Shape, Stroke, Vec2};
 
 use super::selftest::{cell_point, now_ms, root_under_temp, take_back, FileId};
-use super::{App, ListSort, ListState, MenuState, Options};
+use super::{App, ListSort, ListState, Options};
 use crate::gfx;
 use crate::kind::Kind;
 use crate::theme;
@@ -249,7 +249,7 @@ fn where_the_largest_file_is(app: &mut App) {
 
 /// Everything closed, back at the top of the tree, for the next still.
 fn quiet(app: &mut App) {
-    app.menu = None;
+    app.close_menu();
     app.confirm_trash = None;
     app.answer = None;
     app.confirm_open = None;
@@ -269,7 +269,7 @@ fn menu_on_largest_file(app: &mut App) {
         return;
     };
     if let Some(pos) = cell_point(app, f).or_else(|| app.layout_rect.map(|r| r.center())) {
-        app.menu = Some(MenuState { node: f, pos });
+        app.open_menu(f, pos);
     }
 }
 
@@ -512,10 +512,7 @@ impl Showcase {
         let at = |at: f32, act: Act| Step { at, act };
         let menu = |node: u32| {
             Box::new(move |app: &mut App| {
-                app.menu = Some(MenuState {
-                    node,
-                    pos: gfx::demo_pointer().unwrap_or_default(),
-                });
+                app.open_menu(node, gfx::demo_pointer().unwrap_or_default());
             }) as Box<dyn FnOnce(&mut App)>
         };
         let steps: Vec<Step>;
@@ -606,7 +603,7 @@ impl Showcase {
                         Act::Click(
                             PointerButton::Primary,
                             Box::new(move |app| {
-                                app.menu = None;
+                                app.close_menu();
                                 app.ask_trash(f);
                             }),
                         ),
@@ -630,7 +627,7 @@ impl Showcase {
                         Act::Click(
                             PointerButton::Primary,
                             Box::new(move |app| {
-                                app.menu = None;
+                                app.close_menu();
                                 app.list_view = Some(ListState::new(d));
                             }),
                         ),

@@ -26,7 +26,8 @@ snout 不动任何文件。
 
 ## 在 Finder 中显示
 
-右键选 **Reveal in Finder**，在 Finder 窗口里显示这个文件或目录，并处于选中状态。
+右键选 **Reveal in Finder**，或指针、键盘落在它上面时按 `⇧⌘R`：在 Finder 窗口里显示这个文件或目录，
+并处于选中状态。
 
 ## 先看一眼，不打开
 

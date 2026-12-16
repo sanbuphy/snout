@@ -33,17 +33,19 @@ match. `⌘⌫` moves the ringed cell to the Trash after a question, and that
 question is answered from the keyboard as well — `Enter` or `Space`
 chooses, `Tab` and the arrows move, `Esc` cancels — with the keyboard
 starting on **Cancel**, never on the button that cannot be undone
-([dialogs](./shortcuts#dialogs)). All of it is checked by the self-test,
-off screen and in a window with the keys pressed.
+([dialogs](./shortcuts#dialogs)). The right-click menu opens with `⌃⏎`,
+the key macOS gives the right-click, is walked with `↑` `↓` and answered
+with `Enter` — and each of its items names the key that does the same:
+`⌘2` for the list, `⇧⌘R` for the Finder
+([the menu](./shortcuts#the-right-click-menu)). All of it is checked by
+the self-test, off screen and in a window with the keys pressed.
 
 What is still missing:
 
-- **The menus take the mouse.** The right-click menu, the `…` menu and
-  the contents browser cannot be opened or walked from the keyboard, and
-  two of the right-click menu's actions have no key of their own:
-  **List contents…** and **Reveal in Finder**. Everything else on it has
-  one. That is
-  [#7](https://github.com/sanbuphy/snout/issues/7).
+- **The Contents window takes the mouse.** Its rows, its sort headers,
+  its filter and its *Back* are reached by the pointer only; `⌘2` opens
+  it and `Esc` closes it. That is
+  [#8](https://github.com/sanbuphy/snout/issues/8).
 - **No keyboard focus ring anywhere else.** The toolbar's buttons and the
   sidebar's rows are reached by the pointer; the text fields take the
   keyboard with a click or `⌘F`.

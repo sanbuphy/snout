@@ -95,6 +95,20 @@ All notable changes to snout are documented here. The format follows
   the cell the keyboard is on is the one that goes, the keyboard stays
   on the map, on the largest item left. This is the first half of
   [#7](https://github.com/sanbuphy/snout/issues/7); the menus themselves still take the mouse.
+- **The right-click menu from the keyboard.** `⌃⏎` — the key macOS gives
+  the right-click — opens it for the ringed cell, with its first item
+  lit; `↑` and `↓` walk it to the next item that can be done, round the
+  ends, `Enter` chooses and `Esc` closes. Opened with the pointer, it is
+  walked the same way once an arrow key lights an item. Every item now
+  names, at its right, the key that does the same — and the two that
+  had none have one, after the Finder: *List contents…* is `⌘2`, the
+  Finder's key for its list view, and *Reveal in Finder* is `⇧⌘R` (the
+  Finder's own is `⌘R`, which reads the location in again here).
+  Everything the `…` menu does is in the menu bar's **View** menu, which
+  the keyboard reaches as it does any Mac menu. That closes
+  [#7](https://github.com/sanbuphy/snout/issues/7); what it still left
+  open, the Contents window, is
+  [#8](https://github.com/sanbuphy/snout/issues/8).
 - **`rust-version` in `Cargo.toml`: 1.92**, the oldest Rust that builds
   snout. CI builds the crate with exactly that version on every run, so a
   dependency that needs a newer one fails there, with the update that

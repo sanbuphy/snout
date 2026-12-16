@@ -12,7 +12,7 @@ every one:
 
 ## Unit tests
 
-`cargo test --release` runs the 70 tests that live next to the code they
+`cargo test --release` runs the 73 tests that live next to the code they
 test, in the same file, under `#[cfg(test)]`: the treemap, the scanner's tree
 and its batching, the layout, the file types, the demo disk, the themes. Most
 of them need
@@ -44,7 +44,8 @@ Both go through scanning, zooming, searching, the context menu, both
 confirmation dialogs, a real move-to-Trash, the contents browser, a rescan, the
 removal of a location and the themes of the options menu, and the keyboard over
 the map — `Tab`, the arrow keys, and `⌘⌫` with its dialog answered by keys:
-`Enter` for Cancel, `Tab` onto *Move to Trash*, `Enter` or `Space` to confirm.
+`Enter` for Cancel, `Tab` onto *Move to Trash*, `Enter` or `Space` to confirm;
+and the right-click menu — `⌃⏎`, `↓`, `Enter` — with `⌘2` and `⇧⌘R`.
 Off screen also the keys that act on what the pointer is over — `⌘↓`, `⌥⌘C`,
 `Space` — and `Esc` clearing the search. In a window it ends by closing the window as its red
 button does, and the run fails if the program is still going five seconds
@@ -58,8 +59,8 @@ system temp folder.
 Nothing a check does reaches past it: the step that presses `Space` sees the
 status *Quick Look* and opens no panel, `⌘C` puts nothing on the pasteboard,
 and a copied path is kept by the check instead of going to the clipboard. An
-*Open* answered from the keyboard only says so in the status bar: no app is
-started.
+*Open* or *Reveal in Finder* answered from the keyboard only says so in the
+status bar: no app is started, no Finder window opens.
 
 The off-screen pass alone:
 

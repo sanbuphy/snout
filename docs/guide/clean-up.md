@@ -29,7 +29,8 @@ the dialog does the file open, with its default app.
 
 ## Reveal in Finder
 
-Right-click and choose **Reveal in Finder** to see the file or the folder,
+Right-click and choose **Reveal in Finder** — or press `⇧⌘R` with the pointer or
+the keyboard on it — to see the file or the folder,
 selected, in a Finder window.
 
 ## Look without opening

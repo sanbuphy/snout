@@ -203,7 +203,7 @@ greyed out: there is no such file to look at, to open, to show or to copy.
 | Do this | With |
 |---|---|
 | Zoom into a folder | click it, or press `Enter` or `⌘↓` with the pointer or the keyboard on it |
-| Without a mouse | `Tab` brings the keyboard to the map; `←` `→` `↑` `↓` walk it from cell to cell, and every key acts on the ringed cell. The status bar names it |
+| Without a mouse | `Tab` brings the keyboard to the map; `←` `→` `↑` `↓` walk it from cell to cell, and every key acts on the ringed cell. The status bar names it; the right-click menu opens with `⌃⏎` |
 | Answer a dialog | `Enter` or `Space` chooses the button the keyboard is on; `Tab`, `←`, `→` move; `Esc` cancels. In the Trash dialog the keyboard starts on **Cancel** |
 | Zoom out | `Esc`, `Backspace`, `⌘↑` |
 | Back / forward | `⌘[`, `⌘]`, `⌥←`, `⌥→`, or the toolbar buttons. `⌘[` and `⌘]` also work while you type in the search field |
@@ -213,7 +213,9 @@ greyed out: there is no such file to look at, to open, to show or to copy.
 | Show / hide the sidebar | `⌃⌘S`, the Finder's shortcut for it |
 | Menu bar | **snout** · **File** · **Edit** · **View** · **Window** · **Help** — the view options are in View too |
 | Open a file | double-click, or `Enter` with the pointer or the keyboard on it — it asks first |
-| Actions | right-click: Quick Look, Open, Reveal in Finder, Copy, Copy path, Move to Trash… |
+| Actions | right-click, or `⌃⏎` with the pointer or the keyboard on it: Quick Look, Open, Reveal in Finder, Copy, Copy path, Move to Trash… |
+| List what a folder holds | `⌘2` with the pointer or the keyboard on it |
+| Show it in the Finder | `⇧⌘R` with the pointer or the keyboard on it |
 | Move to the Trash | right-click → Move to Trash…, or `⌘⌫` with the pointer or the keyboard on it — it asks first |
 | Rescan | `⌘R` |
 | Rescan or remove one location | hover its row in the sidebar and click ↻ or ✕ |
@@ -363,9 +365,11 @@ drop a folder on it and it says so.
   itself yet — reports are welcome.
 - **How do I remove it?** Put `snout.app` in the Trash. That is all of it.
 - **Without a mouse, or with VoiceOver?** Partly. The map can be walked from the
-  keyboard — `Tab`, the arrow keys — and a file can be found, looked at, opened and
-  moved to the Trash without a pointer; the menus still take one. And the window is
-  an image snout draws, of which VoiceOver gets the text fields and little else.
+  keyboard — `Tab`, the arrow keys — the right-click menu opens with `⌃⏎`, and a
+  file can be found, looked at, opened, listed, shown in the Finder and moved to
+  the Trash without a pointer; the Contents window still takes one. And the
+  window is an image snout draws, of which VoiceOver gets the text fields and
+  little else.
   [Accessibility](https://sanbuphy.github.io/snout/reference/accessibility) says exactly
   what there is, and tracks the rest.
 

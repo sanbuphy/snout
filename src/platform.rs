@@ -186,6 +186,7 @@ pub enum KeyPress {
     Tab,
     Backspace,
     Enter,
+    Num2,
     Escape,
 }
 
@@ -195,6 +196,11 @@ pub enum KeyPress {
 /// through. For the self-test in a window. `false` while there is no
 /// window to send it to.
 pub fn press_key(key: KeyPress, command: bool, option: bool, control: bool) -> bool {
+    press_keys(key, command, option, control, false)
+}
+
+/// [`press_key`], with the shift key held as well.
+pub fn press_keys(key: KeyPress, command: bool, option: bool, control: bool, shift: bool) -> bool {
     let Some(main) = objc2::MainThreadMarker::new() else {
         return false;
     };
@@ -220,13 +226,22 @@ pub fn press_key(key: KeyPress, command: bool, option: bool, control: bool) -> b
         KeyPress::Tab => (0x30, "\t"),
         KeyPress::Backspace => (0x33, "\u{8}"),
         KeyPress::Enter => (0x24, "\r"),
+        KeyPress::Num2 => (0x19, "2"),
         KeyPress::Escape => (0x35, "\u{1B}"),
     };
     let mut flags = NSEventModifierFlags::empty();
     flags.set(NSEventModifierFlags::Command, command);
     flags.set(NSEventModifierFlags::Option, option);
     flags.set(NSEventModifierFlags::Control, control);
-    let characters = NSString::from_str(characters);
+    flags.set(NSEventModifierFlags::Shift, shift);
+    // the shift key shows in the character's case, as it does for a real
+    // key: the menu bar tells ⇧⌘R from ⌘R by it
+    let characters = if shift {
+        characters.to_uppercase()
+    } else {
+        characters.to_owned()
+    };
+    let characters = NSString::from_str(&characters);
     for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
         let Some(event) = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
             kind,

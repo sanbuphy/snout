@@ -310,7 +310,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             }
         }
         Some(Action::Menu(node, pos)) => {
-            app.menu = Some(super::MenuState { node, pos });
+            app.open_menu(node, pos);
         }
         None => {}
     }

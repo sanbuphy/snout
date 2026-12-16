@@ -2,8 +2,8 @@
 
 ![A cache folder of 2,294 items as a sortable list](../gif/list.gif)
 
-A tree of ten thousand cache files is easier to read as rows. Right-click a
-folder on the map and choose **List contents…**.
+A tree of ten thousand cache files is easier to read as rows. Press `⌘2` on
+a folder of the map, or right-click it and choose **List contents…**.
 
 The window lists what is directly inside the folder, with each item's size and
 its share of the folder. Above the rows: the folder's own size, and how many

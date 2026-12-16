@@ -31,14 +31,18 @@ the one the keyboard is on, wherever the pointer is.
 | Find one, then go to it | `⌘F`, type, `Enter`: the keyboard is on the largest match |
 | Look at it | `Space` |
 | Move it to the Trash | `⌘⌫` — it asks first, with the keyboard on **Cancel**. [Dialogs](#dialogs) |
+| List what the ringed folder holds | `⌘2` — in the Finder, the list view |
+| Show it where it is in the Finder | `⇧⌘R` |
+| Everything the right-click menu does | `⌃⏎` opens the menu of the ringed cell — the key macOS gives the right-click; `↑` `↓` walk it and `Enter` chooses. [The right-click menu](#the-right-click-menu) |
 | Copy it, or its path | `⌘C`, `⌥⌘C` |
 | Know where the keyboard is | the status bar names the cell, with its size and its share of the view |
 | Hand back to the pointer | move the pointer onto any cell |
 
 The merged small items and the free space are not stopped at: there is
-nothing to act on in them. The right-click menu, the `…` menu and the
-contents browser still take the mouse — [#7](https://github.com/sanbuphy/snout/issues/7) is where that
-is tracked. In a text field the arrow keys are the field's own.
+nothing to act on in them. Everything the `…` menu does is in the menu
+bar's **View** menu too, which the keyboard reaches as it does any Mac
+menu. The Contents window still takes the mouse — [#8](https://github.com/sanbuphy/snout/issues/8) is where
+that is tracked. In a text field the arrow keys are the field's own.
 
 ## Dialogs
 
@@ -61,11 +65,32 @@ neither button, and `Enter` or `Space` chooses the one that stands out —
 highlighted button of an alert macOS draws. `Tab` brings the keyboard to
 that same button.
 
+## The right-click menu
+
+`⌃⏎` — the key macOS gives the right-click — opens it for the ringed cell,
+or for the one the pointer is over. Its first item is lit, and every item
+names, at its right, the key that does the same.
+
+| Do this | With |
+|---|---|
+| Open it | `⌃⏎` |
+| Walk it | `↑` `↓`: the next item that can be done, round the ends |
+| Choose the item that is lit | `Enter` |
+| Close it | `Esc` |
+
+Opened with the pointer, nothing is lit: `Enter` chooses nothing until an
+arrow key lights an item, and the pointer lights one as soon as it moves
+onto it. *List contents…* is `⌘2`, the Finder's key for its list view;
+*Reveal in Finder* is `⇧⌘R` — the Finder shows an original with `⌘R`,
+which reads the location in again here.
+
 ## Files
 
 | Do this | With |
 |---|---|
-| Actions on a file or folder | right-click: Zoom in, List contents…, Quick Look, Open, Reveal in Finder, Copy, Copy path, Move to Trash… |
+| Actions on a file or folder | right-click, or `⌃⏎` with the pointer or the keyboard on it: Zoom in, List contents…, Quick Look, Open, Reveal in Finder, Copy, Copy path, Move to Trash… |
+| List what a folder holds | `⌘2` with the pointer or the keyboard on it, or right-click → **List contents…** |
+| Show it where it is in the Finder | `⇧⌘R` with the pointer or the keyboard on it, or right-click → **Reveal in Finder** |
 | Open a file | double-click, or `Enter` with the pointer or the keyboard on it — it asks first |
 | Look at a file or folder without opening it | press `Space` with the pointer or the keyboard on it: Quick Look, the Finder's own panel |
 | Copy a file or folder, to paste it in the Finder | press `⌘C` with the pointer or the keyboard on it |
@@ -94,7 +119,7 @@ that same button.
 
 | Do this | With |
 |---|---|
-| Open it | right-click a folder → **List contents…** |
+| Open it | `⌘2` with the pointer or the keyboard on a folder, or right-click it → **List contents…** |
 | Sort | click the **Name** or the **Size** header; again to reverse |
 | Filter | type in **Filter** |
 | Go into a folder | click its row |

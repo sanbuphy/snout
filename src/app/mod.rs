@@ -488,6 +488,9 @@ pub struct App {
     /// this window shows the demo disk and nothing else (`--demo`)
     demo_mode: bool,
     pub menu: Option<MenuState>,
+    /// the item of the context menu the keyboard is on — its index among the
+    /// menu's items — and `None` while only the pointer is in the menu
+    pub menu_on: Option<usize>,
     pub list_view: Option<ListState>,
     /// top-left corner where the view-options popover is anchored
     pub view_menu: Option<egui::Pos2>,
@@ -624,6 +627,7 @@ impl App {
             answer: None,
             demo_mode: opts.demo,
             menu: None,
+            menu_on: None,
             list_view: None,
             view_menu: None,
             sidebar_hidden: false,
@@ -775,7 +779,7 @@ impl App {
         self.keyboard = None;
         // the cells it pointed into are gone with the view
         self.hovered = None;
-        self.menu = None;
+        self.close_menu();
         self.dirty = true;
         // the memos belong to the view being left
         self.cache.clear();
@@ -1744,7 +1748,7 @@ impl App {
             .as_ref()
             .is_some_and(|m| is_under(nodes, Some(m.node), node))
         {
-            self.menu = None;
+            self.close_menu();
         }
         if was_inside || self.current == Some(node) {
             self.current = Some(parent);
@@ -1856,6 +1860,11 @@ impl App {
 
     /// Select `path` in the platform's file manager.
     pub fn reveal_path(&mut self, path: &str, is_dir: bool) {
+        if selftest::running() {
+            // a check opens no window on whose screen it runs
+            self.set_status("Reveal");
+            return;
+        }
         #[cfg(target_os = "macos")]
         let mut cmd = {
             let mut cmd = std::process::Command::new("open");
@@ -1896,6 +1905,12 @@ impl App {
             self.show_error(format!("Could not show the item in the file manager: {e}"));
         }
     }
+}
+
+/// The items of the context menu of `node`, in the order they are shown.
+fn menu_of(app: &App, node: u32) -> Vec<dialogs::Entry> {
+    let n = &app.arena.nodes[node as usize];
+    dialogs::menu_entries(n.is_dir, n.first_child.is_some(), !app.is_demo(node))
 }
 
 fn open_command(path: &str) -> std::io::Result<()> {
@@ -2350,6 +2365,9 @@ impl App {
             plain_up,
             plain_down,
             trash,
+            list_contents,
+            reveal,
+            context_menu,
         ) = ctx.input(|i| {
             let cmd = if cfg!(target_os = "macos") {
                 i.modifiers.mac_cmd
@@ -2362,7 +2380,8 @@ impl App {
                 i.key_pressed(Key::Escape),
                 // ⌘⌫ is the Finder's *Move to Trash*; the key alone goes up
                 !cmd && i.key_pressed(Key::Backspace),
-                i.key_pressed(Key::Enter),
+                // ⌃⏎ is the menu's own, further down
+                i.key_pressed(Key::Enter) && !i.modifiers.ctrl,
                 (alt && i.key_pressed(Key::ArrowLeft)) || (cmd && i.key_pressed(Key::OpenBracket)),
                 (alt && i.key_pressed(Key::ArrowRight))
                     || (cmd && i.key_pressed(Key::CloseBracket)),
@@ -2375,7 +2394,8 @@ impl App {
                 i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
                 // the space bar looks, as it does in the Finder
                 i.key_pressed(Key::Space) && !cmd && !alt,
-                cmd && i.key_pressed(Key::R),
+                // ⇧⌘R shows the cell in the Finder
+                cmd && !i.modifiers.shift && i.key_pressed(Key::R),
                 cmd && (i.key_pressed(Key::Q) || i.key_pressed(Key::W)),
                 // the Finder's shortcut for the sidebar
                 i.modifiers.ctrl && cmd && i.key_pressed(Key::S),
@@ -2386,6 +2406,11 @@ impl App {
                 !cmd && !alt && i.key_pressed(Key::ArrowUp),
                 !cmd && !alt && i.key_pressed(Key::ArrowDown),
                 cmd && i.key_pressed(Key::Backspace),
+                // ⌘2 is the Finder's list view
+                cmd && i.key_pressed(Key::Num2),
+                cmd && i.modifiers.shift && i.key_pressed(Key::R),
+                // ⌃⏎ is the key macOS gives the right-click
+                i.modifiers.ctrl && i.key_pressed(Key::Enter),
             )
         });
         let alt = ctx.input(|i| i.modifiers.alt);
@@ -2441,11 +2466,37 @@ impl App {
             return;
         }
         if menu_open {
+            let context = self.menu.is_some();
             if escape {
-                self.menu = None;
+                self.close_menu();
                 self.view_menu = None;
                 ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+            } else if context {
+                // The keyboard is in the context menu: ↑ and ↓ walk its items,
+                // Enter chooses the one lit. It got there by ⌃⏎ — its first
+                // item lit — or by an arrow key, from the top.
+                if plain_down || plain_up {
+                    self.menu_step(plain_down);
+                }
+                if enter {
+                    self.menu_choose(ctx);
+                }
             }
+            // nothing else reaches the map while a menu is up
+            ctx.input_mut(|i| {
+                for key in [
+                    Key::Enter,
+                    Key::Space,
+                    Key::Tab,
+                    Key::ArrowUp,
+                    Key::ArrowDown,
+                    Key::ArrowLeft,
+                    Key::ArrowRight,
+                ] {
+                    i.consume_key(Modifiers::NONE, key);
+                }
+                i.consume_key(Modifiers::SHIFT, Key::Tab);
+            });
             return;
         }
         // Esc in a text field only leaves the field; the view is left alone.
@@ -2556,11 +2607,7 @@ impl App {
                     self.enter_node(n);
                     self.keyboard_into(by_keyboard);
                 } else {
-                    self.ask_open(n);
-                    if self.confirm_open == Some(n) {
-                        // asked from the keyboard: the keyboard starts on Open
-                        self.answer = Some(true);
-                    }
+                    self.ask_open_from_keyboard(n);
                 }
             }
         }
@@ -2587,6 +2634,22 @@ impl App {
             // as the Finder's ⌘⌫ does: onto the Trash, after asking
             if let Some(n) = target {
                 self.trash_from_keyboard(n);
+            }
+        }
+        if list_contents {
+            if let Some(n) = target {
+                self.list_contents(n);
+            }
+        }
+        if reveal {
+            if let Some(n) = target {
+                self.reveal_node(n);
+            }
+        }
+        if context_menu {
+            // as the right-click does, for the keyboard
+            if let Some(n) = target {
+                self.open_menu_by_keyboard(ctx, n);
             }
         }
         if rescan {
@@ -2692,6 +2755,113 @@ impl App {
             Some(folder) => self.keyboard_to(folder),
             None => self.keyboard = Some(Keyboard::Home),
         }
+    }
+
+    /// Enter, or the context menu walked to *Open*, on a file: it asks, and
+    /// the keyboard starts on Open.
+    fn ask_open_from_keyboard(&mut self, node: u32) {
+        self.ask_open(node);
+        if self.confirm_open == Some(node) {
+            self.answer = Some(true);
+        }
+    }
+
+    /// The pointer asks for the menu of `node`, opened at `pos`. The keyboard
+    /// is on none of its items until a key or the pointer puts it on one.
+    pub fn open_menu(&mut self, node: u32, pos: egui::Pos2) {
+        self.menu = Some(MenuState { node, pos });
+        self.menu_on = None;
+    }
+
+    /// `⌃⏎` — the key macOS gives the right-click — asks for the menu of
+    /// `node` from the keyboard: the keyboard rests on that cell, the menu's
+    /// first item is the one lit, and the map keeps the focus, so that the
+    /// arrows stay the menu's own.
+    fn open_menu_by_keyboard(&mut self, ctx: &egui::Context, node: u32) {
+        let where_ = self
+            .cells
+            .iter()
+            .find(|c| c.node == Some(node))
+            .map(|c| c.rect.center())
+            .or_else(|| self.layout_rect.map(|r| r.center()));
+        let Some(pos) = where_ else {
+            return;
+        };
+        self.menu_on = menu_of(self, node).iter().position(|e| e.enabled);
+        self.keyboard_to(node);
+        self.menu = Some(MenuState { node, pos });
+        if let Some(id) = self.map_id {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+    }
+
+    /// `↑` and `↓` in the context menu: on to the next item that can be
+    /// done, round the ends — from the one lit or, where none is, from the
+    /// top for `↓` and from the bottom for `↑`.
+    fn menu_step(&mut self, down: bool) {
+        let Some(node) = self.menu.as_ref().map(|m| m.node) else {
+            return;
+        };
+        let can: Vec<usize> = menu_of(self, node)
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.enabled)
+            .map(|(i, _)| i)
+            .collect();
+        let Some(&last) = can.last() else {
+            return;
+        };
+        let at = self
+            .menu_on
+            .and_then(|on| can.iter().position(|&i| i == on));
+        let next = match at {
+            None if down => can[0],
+            None => last,
+            Some(at) => can[(at + if down { 1 } else { can.len() - 1 }) % can.len()],
+        };
+        self.menu_on = Some(next);
+    }
+
+    /// `Enter` in the context menu: the item the keyboard is on, where there
+    /// is one and it can be done.
+    fn menu_choose(&mut self, ctx: &egui::Context) {
+        let Some(menu) = self.menu.clone() else {
+            return;
+        };
+        let Some(on) = self.menu_on else {
+            return;
+        };
+        let Some(entry) = menu_of(self, menu.node).get(on).copied() else {
+            return;
+        };
+        if !entry.enabled {
+            return;
+        }
+        self.close_menu();
+        self.pick(ctx, entry.pick, menu.node, true);
+    }
+
+    /// `⌘2` — the Finder's list view — shows what `node` holds in the Contents
+    /// window, as the menu's item does.
+    fn list_contents(&mut self, node: u32) {
+        let n = &self.arena.nodes[node as usize];
+        if n.is_dir && n.first_child.is_some() {
+            self.list_view = Some(ListState::new(node));
+        }
+    }
+
+    /// `⇧⌘R` shows `node` where it is in the Finder — as the menu's item does.
+    /// A file of the demo disk is in no folder of this Mac.
+    fn reveal_node(&mut self, node: u32) {
+        if self.is_demo(node) {
+            self.set_status(
+                "A file of the demo disk — made up, so there is nothing to show in the Finder",
+            );
+            return;
+        }
+        let path = self.node_path(node);
+        let is_dir = self.arena.nodes[node as usize].is_dir;
+        self.reveal_path(&path, is_dir);
     }
 
     /// What the keys that act on a cell act on: the keyboard's cell and —

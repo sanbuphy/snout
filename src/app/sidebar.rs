@@ -684,7 +684,7 @@ fn largest_files(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
         app.jump_to(n);
     }
     if let Some(m) = menu {
-        app.menu = Some(m);
+        app.open_menu(m.node, m.pos);
     }
 }
 
