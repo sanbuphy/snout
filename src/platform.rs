@@ -133,6 +133,22 @@ pub fn dress_window() -> bool {
     true
 }
 
+/// Close the window the way its red button does: the system asks the window
+/// whether it should close, and the answer goes the same way a click's
+/// does. For the self-test, which proves with it that closing the window
+/// ends the program. Returns false while there is no window to close.
+pub fn close_window() -> bool {
+    let Some(main) = objc2::MainThreadMarker::new() else {
+        return false;
+    };
+    let app = NSApplication::sharedApplication(main);
+    let Some(window) = app.windows().iter().next().map(|w| w.retain()) else {
+        return false;
+    };
+    window.performClose(None);
+    true
+}
+
 fn rgb(c: &NSColor) -> Option<Color32> {
     let c = c.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
     let channel = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;

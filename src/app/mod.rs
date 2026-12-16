@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 use aho_corasick::AhoCorasick;
 use eframe::egui;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
 
 use crate::fmtutil::{human_count, human_size};
 use crate::gfx;
@@ -293,7 +292,7 @@ pub struct App {
     // scan data
     pub arena: Arena,
     /// full path -> node index, for directories only
-    pub dir_index: FxHashMap<PathBuf, u32>,
+    pub dir_index: scan::DirIndex,
     /// applies the scanners' batches to the tree, a bounded amount per frame
     pub feed: scan::Feed,
     pub roots: Vec<Root>,
@@ -436,7 +435,7 @@ impl App {
         });
         let mut app = Self {
             arena: Arena::new(),
-            dir_index: FxHashMap::default(),
+            dir_index: scan::DirIndex::default(),
             feed: scan::Feed::default(),
             roots: Vec::new(),
             rid_counter: 1,
@@ -1049,8 +1048,7 @@ impl App {
         {
             let known = self
                 .dir_index
-                .get(&p)
-                .copied()
+                .get(&self.arena.nodes, &p)
                 .filter(|&n| !self.arena.nodes[n as usize].dead);
             match known {
                 Some(node) => {
@@ -1082,7 +1080,7 @@ impl App {
         }
 
         let node = self.arena.add_root(&p);
-        self.dir_index.insert(p.clone(), node);
+        self.dir_index.insert_root(&p, node);
         let volume = volume_info(&p);
         let handle = scan::spawn(p.clone(), self.tx.clone());
         let scan_id = handle.scan_id;
@@ -1121,10 +1119,10 @@ impl App {
 
         let was_inside = self.is_in_subtree(self.current, old_node);
         self.purge_index_under(old_node);
-        self.dir_index.remove(&path);
+        self.dir_index.remove_root(&path, old_node);
 
         let new_node = self.arena.add_root(&path);
-        self.dir_index.insert(path.clone(), new_node);
+        self.dir_index.insert_root(&path, new_node);
         let identity = scan::dir_identity(&path);
         let handle = scan::spawn(path.clone(), self.tx.clone());
         let scan_id = handle.scan_id;
@@ -1176,7 +1174,7 @@ impl App {
         self.scan_to_root.remove(&r_scan_id);
         let was_inside = self.is_in_subtree(self.current, r_node);
         self.purge_index_under(r_node);
-        self.dir_index.remove(&r_path);
+        self.dir_index.remove_root(&r_path, r_node);
         self.roots.remove(pos);
         if was_inside || self.current == Some(r_node) {
             self.current = None;
@@ -1221,8 +1219,9 @@ impl App {
 
     /// Drop every directory index entry inside `root_node`'s subtree.
     fn purge_index_under(&mut self, root_node: u32) {
+        let nodes = &self.arena.nodes;
         self.dir_index
-            .retain(|_, &mut idx| !is_under(&self.arena.nodes, Some(idx), root_node));
+            .retain(|idx| !is_under(nodes, Some(idx), root_node));
     }
 
     fn any_scanning(&self) -> bool {
@@ -1402,8 +1401,8 @@ impl App {
         };
         let was_inside = self.is_in_subtree(self.current, node);
         self.arena.remove_subtree(parent, node);
-        self.dir_index
-            .retain(|_, &mut idx| !self.arena.nodes[idx as usize].dead);
+        let nodes = &self.arena.nodes;
+        self.dir_index.retain(|idx| !nodes[idx as usize].dead);
         let nodes = &self.arena.nodes;
         self.nav_back.retain(|v| !is_under(nodes, *v, node));
         self.nav_forward.retain(|v| !is_under(nodes, *v, node));

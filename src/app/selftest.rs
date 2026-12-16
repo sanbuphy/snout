@@ -622,8 +622,15 @@ impl Selftest {
             }
             82 if self.wait(1.0) => {
                 self.verify_removed(app);
-                self.finish(ctx);
+                if self.windowed {
+                    // with the verdict out, the window is closed as a person
+                    // closes it, and that must end the program
+                    self.end_by_closing();
+                } else {
+                    self.finish(ctx);
+                }
             }
+            // 83: waiting for the close to arrive — nothing left to do
             _ => {}
         }
     }
@@ -825,14 +832,13 @@ impl Selftest {
         };
         let still_listed = app
             .dir_index
-            .get(parent)
-            .map(|&p| {
+            .get(&app.arena.nodes, parent)
+            .is_some_and(|p| {
                 app.arena
                     .child_list(p)
                     .iter()
                     .any(|&c| app.arena.nodes[c as usize].name == *name)
-            })
-            .unwrap_or(false);
+            });
         let in_top = app.top_files.iter().any(|t| {
             &t.name == name && app.node_path(t.node) == parent.join(name).display().to_string()
         });
@@ -1501,6 +1507,12 @@ impl Selftest {
 
     /// Print the verdict and exit: 0 when every check passed, 1 otherwise.
     fn conclude(&mut self) -> ! {
+        let pass = self.verdict();
+        std::process::exit(if pass { 0 } else { 1 });
+    }
+
+    /// The two lines a run ends with. True when every check passed.
+    fn verdict(&mut self) -> bool {
         let failed: Vec<&str> = self.checks.iter().filter(|c| !c.1).map(|c| c.0).collect();
         let pass = !self.checks.is_empty() && failed.is_empty();
         println!(
@@ -1514,7 +1526,39 @@ impl Selftest {
             }
         );
         println!("[selftest] RESULT {}", if pass { "PASS" } else { "FAIL" });
-        std::process::exit(if pass { 0 } else { 1 });
+        pass
+    }
+
+    /// The end of a run in a window, once every check has passed. The
+    /// program is not stopped from here: the window is closed the way its
+    /// red button closes it, and that alone must end the program — the
+    /// promise that closing the window leaves nothing behind. A watchdog
+    /// says so, and fails the run, if the program is still going five
+    /// seconds later; nothing else can end it with the code 0 meanwhile.
+    fn end_by_closing(&mut self) {
+        if !self.verdict() {
+            std::process::exit(1);
+        }
+        println!(
+            "[selftest] CLOSE the window, as its red button does: the program must end by itself"
+        );
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(5));
+            eprintln!(
+                "[selftest] CHECK the program ends when its window is closed FAIL — still running 5 s afterwards"
+            );
+            eprintln!("[selftest] RESULT FAIL");
+            std::process::exit(1);
+        });
+        if !crate::platform::close_window() {
+            eprintln!(
+                "[selftest] CHECK the program ends when its window is closed FAIL — there is no window to close"
+            );
+            eprintln!("[selftest] RESULT FAIL");
+            std::process::exit(1);
+        }
+        // from here on the frames only wait for the close to arrive
+        self.phase = 83;
     }
 
     fn finish(&mut self, _ctx: &egui::Context) {

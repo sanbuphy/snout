@@ -41,6 +41,9 @@ impl Ms {
         self.0.iter().sum::<f64>() / self.0.len().max(1) as f64
     }
     fn p95(&self) -> f64 {
+        if self.0.is_empty() {
+            return 0.0;
+        }
         let mut v = self.0.clone();
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
         v[((v.len() as f64 * 0.95) as usize).min(v.len() - 1)]
@@ -103,8 +106,8 @@ pub fn windowed(opts: &super::Options) -> Result<(), eframe::Error> {
                 settle: None,
                 ui: Ms::default(),
                 gaps: Ms::default(),
+                at: Vec::new(),
                 label: String::new(),
-                worst: [(0.0, 0.0); 2],
             }) as Box<dyn eframe::App>)
         }),
     )
@@ -120,14 +123,28 @@ struct InWindow {
     settle: Option<Instant>,
     ui: Ms,
     gaps: Ms,
+    /// when each of those frames was, in milliseconds after launch
+    at: Vec<f64>,
     label: String,
-    /// the frame that took longest to draw, and the longest wait before one:
-    /// (milliseconds after launch, how long)
-    worst: [(f64, f64); 2],
 }
+
+/// The first frames of a scan lay the map out from nothing. They are
+/// reported apart: a cost paid once, as the map appears.
+const APPEARING: usize = 6;
 
 impl InWindow {
     fn report(&mut self) {
+        if self.label == "scan" {
+            let n = APPEARING.min(self.ui.0.len());
+            let worst = self.ui.0[..n].iter().copied().fold(0.0, f64::max);
+            let slow = self.ui.0[..n].iter().filter(|&&ms| ms > 8.0).count();
+            println!(
+                "[bench]           the first {n} frames, while the map appears: {worst:.1} ms of interface at worst, {slow} over a refresh"
+            );
+            self.ui.0.drain(..n);
+            self.gaps.0.drain(..n.min(self.gaps.0.len()));
+            self.at.drain(..n);
+        }
         let slow = |v: &Ms, limit: f64| v.0.iter().filter(|&&ms| ms > limit).count();
         println!(
             "[bench] {:<9} interface {} · over a refresh (8 ms) {} · over two {}  |  frame every {} · over 8 ms {}",
@@ -138,20 +155,35 @@ impl InWindow {
             self.gaps.line(),
             slow(&self.gaps, 8.0)
         );
-        let [worst_frame, worst_wait] = self.worst;
-        if worst_frame.1 > 8.0 || worst_wait.0 > 16.7 {
+        let worst_at = |v: &Ms| {
+            v.0.iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .map(|(i, _)| i)
+        };
+        if let Some(i) = worst_at(&self.ui).filter(|&i| self.ui.0[i] > 8.0) {
             println!(
-                "[bench]           the slowest: {:.1} ms of interface at +{:.0} ms, a wait of {:.1} ms before the frame at +{:.0} ms",
-                worst_frame.1,
-                worst_frame.0,
-                worst_wait.0,
-                worst_wait.0
+                "[bench]           the slowest: {:.1} ms of interface at +{:.0} ms",
+                self.ui.0[i], self.at[i]
             );
         }
+        if let Some(i) = worst_at(&self.gaps).filter(|&i| self.gaps.0[i] > 16.7) {
+            // the wait ended at the frame after the one it was measured from
+            let before = self.at.get(i + 1).copied().unwrap_or(self.at[i]);
+            println!(
+                "[bench]           the longest wait: {:.1} ms before the frame at +{:.0} ms",
+                self.gaps.0[i], before
+            );
+        }
+        // the wait between phases is the bench's, not the interface's
+        self.forget();
+    }
+
+    /// Measure from the next frame on: the ones so far belong to something else.
+    fn forget(&mut self) {
         self.ui.0.clear();
         self.gaps.0.clear();
-        self.worst = [(0.0, 0.0); 2];
-        // the wait between phases is the bench's, not the interface's
+        self.at.clear();
         self.last = None;
     }
 }
@@ -161,20 +193,14 @@ impl eframe::App for InWindow {
         let now = Instant::now();
         let since = super::since_launch(now);
         if let Some(last) = self.last {
-            let gap = (now - last).as_secs_f64() * 1000.0;
-            self.gaps.push(gap);
-            if gap > self.worst[1].0 {
-                self.worst[1] = (since, gap);
-            }
+            self.gaps.push((now - last).as_secs_f64() * 1000.0);
         }
         self.last = Some(now);
         self.app.ui(ctx);
         self.app.dress();
         let ui = now.elapsed().as_secs_f64() * 1000.0;
-        if ui > self.worst[0].1 {
-            self.worst[0] = (since, ui);
-        }
         self.ui.push(ui);
+        self.at.push(since);
         let root = self.app.roots.first().map(|r| r.node);
         match self.phase {
             // the window opens on its first finished frame; then the scan
@@ -189,10 +215,16 @@ impl eframe::App for InWindow {
                     "[bench] snout {} · in a window on screen · {theme} theme",
                     super::VERSION
                 );
-                println!("[bench] window opened at {:.0} ms", since);
+                // drawn while the window was still hidden: start-up, not scanning
+                let first = self.ui.0.iter().copied().fold(0.0, f64::max);
+                println!(
+                    "[bench] window opened at {since:.0} ms — the heaviest of the frames drawn before it was shown took {first:.1} ms of interface"
+                );
                 self.label = "scan".into();
                 self.app.add_root(self.path.clone());
                 self.phase = 1;
+                // the scan is measured from the next frame on
+                self.forget();
             }
             1 if root.is_some() && !self.app.any_scanning() => {
                 self.report();

@@ -160,29 +160,30 @@ The tree is read by a small pool of threads while the interface thread draws
 whatever has arrived so far, a few milliseconds' worth per frame; nothing
 waits for the scan to finish. `snout --bench PATH` measures it — off screen
 with `--headless`, otherwise in a real window that opens, scans, zooms and
-closes by itself. Apple M4 with ten cores, a demo disk of 481,471 entries,
-dark theme:
+closes by itself. Apple M4 with ten cores, dark theme, in a window on
+screen, three scans of each tree:
 
-| A frame, while the scan fills the map | 0.1.1 | 0.2.0 |
+| A frame, while the scan fills the map | Demo disk, 481,471 entries | `/System/Library`, 475,429 entries |
 |---|---:|---:|
-| Off screen: average | 9.0 ms | **4.8 ms** |
-| Off screen: 95th percentile | 22.9 ms | **15.1 ms** |
-| Off screen: the worst frame | 93.2 ms | **24.9 ms** |
-| In a window on screen: average | — | **2.2 ms** |
-| In a window on screen: 95th percentile | — | **4.7 ms** |
-| In a window on screen: the worst frame | — | **14.7 ms** |
+| Average | **1.9 ms** | **1.8 ms** |
+| 95th percentile | **3.4 ms** | **3.4 ms** |
+| The worst frame | **4.6 ms** | **5.9 ms** |
+| Frames over one refresh of a 120 Hz display | 0 of 608 | 0 of 655 |
 
-Off screen, a process gets none of the priority macOS gives a window that is
-on screen, so those are the pessimistic numbers — and the like-for-like
-comparison with 0.1.1. In the window, 3 of 215 frames took longer than one
-refresh of a 120 Hz display and none longer than two. The window is on
-screen 0.17–0.24 s after launch, complete. Once the tree is in, a frame
-costs about half a millisecond with the pointer moving over the map and
-0.7 ms in a zoom animation, and nothing is repainted while nothing changes.
+The six frames in which the map first appears are the exception: up to
+12 ms, as the cells are laid out from nothing, with one frame over a
+refresh in five of the six scans. The window itself is on screen 0.15–0.24 s
+after launch, complete. Once the tree is in, a frame costs about half a
+millisecond with the pointer moving over the map and 0.7 ms in a zoom
+animation, and nothing is repainted while nothing changes.
 
-The redesign cost nothing where it matters: reading the tree is as fast as
-before (1.16 s for the demo disk, 1.89 s for `/Applications`), and the
-finished map draws in about 4,000 vertices.
+Off screen — where a process gets none of the priority macOS gives a window
+on screen, and where 0.1.1 can be compared like with like — a frame during
+the scan went from 9.0 ms on average (22.9 at the 95th percentile, 93 at
+worst) to 4.9 (13, 24–49). Reading the tree is as fast as ever: 1.2 s for
+the demo disk, 1.9 s for `/Applications`. And the tree takes less memory
+than it did: the 165,000 folders among `/System/Library`'s 475,000 entries
+are held in 84 MiB, where they took 103.
 
 ## Privacy
 
@@ -253,7 +254,9 @@ screen-recording permission, and the pass CI runs on every change; and **in a
 window**, for a screenshot of every step in `target/selftest/`. Both go
 through scanning, zooming, searching, the context menu, both confirmation
 dialogs, a real move-to-Trash, the contents browser, a rescan and the
-removal of a location. Every pass moves one
+removal of a location. In a window it ends by closing the window as its red
+button does, and the run fails if the program is still going five seconds
+later: closing the window is what makes snout leave nothing behind. Every pass moves one
 file of the demo disk to your Trash and puts it back right after, so nothing
 is left behind. The off-screen pass alone: `snout --selftest --headless
 DemoDisk`.

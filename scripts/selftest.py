@@ -6,8 +6,9 @@
 
 Each theme runs twice. First off screen, with the interface driven by real
 clicks and keystrokes (no window); then in a window, to take a screenshot of
-every step. One demo file is moved to your Trash on each pass and put back
-right after, so nothing stays behind.
+every step — and to end by closing the window as its red button does, which
+must end the program. One demo file is moved to your Trash on each pass and
+put back right after, so nothing stays behind.
 
 Needs macOS with an APFS disk (the demo tree is built from clones) and a
 release build: `cargo build --release` first. Exits with 1 when any check
@@ -47,14 +48,18 @@ def window_id():
 def run(theme, tree, out, windowed):
     """One pass. Off screen the interface is driven by input events; in a
     window it is driven through its state, pausing wherever a screenshot
-    belongs."""
+    belongs. A pass in a window ends by closing the window as its red
+    button does: the program must then end by itself."""
     cmd = [BIN, "--selftest", "--theme", theme]
     cmd += ["--window", GEOMETRY] if windowed else ["--headless"]
     proc = subprocess.Popen(cmd + [tree], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, bufsize=1)
+    closed = False
     for line in proc.stdout:
         line = line.rstrip()
         print("  " + line)
+        if "[selftest] CLOSE " in line:
+            closed = True
         if windowed and "[selftest] SHOT " in line:
             name = line.split("SHOT ")[1].strip()
             # the view stays up for a couple of seconds; give it a moment to settle
@@ -64,8 +69,17 @@ def run(theme, tree, out, windowed):
                 subprocess.run(["screencapture", "-x", "-o", "-l" + wid,
                                 os.path.join(out, "%s-%s.png" % (theme, name))])
     code = proc.wait()
-    print("  -> exit %d" % code)
-    return code == 0
+    if not windowed:
+        print("  -> exit %d" % code)
+        return code == 0
+    # the closing of the window must have ended the program: exit code 0, and
+    # it is the only thing that can have produced it after the verdict
+    if closed and code == 0:
+        print("  [selftest] CHECK the program ends when its window is closed OK — by itself")
+    else:
+        print("  [selftest] CHECK the program ends when its window is closed FAIL — %s"
+              % ("the window was never closed" if not closed else "exit %d" % code))
+    return closed and code == 0
 
 
 def main():

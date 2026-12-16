@@ -13,7 +13,9 @@
 //! size stays meaningful in the tree.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsStr;
 use std::fs::Metadata;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender};
@@ -497,6 +499,144 @@ pub enum Msg {
 /// costs nothing.
 const SLICE: usize = 256;
 
+// ---------------------------------------------------------------------------
+// The directory index
+
+/// Finds a folder's node again from its path. What it keeps for a folder is
+/// a hash of the path's parts, not the path: a `PathBuf` for a key costs
+/// several times the node it points to, and there is one for every folder
+/// on the disk. A hash is checked against the tree whenever it is used —
+/// the folder's name, its parent's, and so on up to its root — so two paths
+/// that hash alike cost a comparison, never a wrong folder.
+#[derive(Default)]
+pub struct DirIndex {
+    by_hash: FxHashMap<u64, u32>,
+    /// folders whose hash another folder has too: with 64 bits, a box that
+    /// stays empty on any disk there is
+    shared: Vec<(u64, u32)>,
+}
+
+const SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+
+/// `into` with one more part of a path mixed in.
+fn mixed(mut into: u64, part: &[u8]) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let (words, rest) = part.as_chunks::<8>();
+    for w in words {
+        into = (into.rotate_left(5) ^ u64::from_le_bytes(*w)).wrapping_mul(K);
+    }
+    let mut tail = [0u8; 8];
+    tail[..rest.len()].copy_from_slice(rest);
+    into = (into.rotate_left(5) ^ u64::from_le_bytes(tail)).wrapping_mul(K);
+    // once more, so that a part's last bytes count as much as its first
+    (into ^ (into >> 29)).wrapping_mul(K)
+}
+
+/// The hash of a path: each of its parts mixed in under the hash of all
+/// that comes before it. That is what makes a folder's hash the same
+/// whether it is worked out from its whole path or from its parent's.
+pub fn hash_path(path: &Path) -> u64 {
+    path.components()
+        .fold(SEED, |into, c| mixed(into, c.as_os_str().as_bytes()))
+}
+
+/// Whether `node` is the folder at `path`: its name is the last part of
+/// the path, its parent's the part before, and so on up to a root — whose
+/// name is the whole path it was scanned by, and must be what is left.
+fn is_at(nodes: &Nodes, node: u32, path: &Path) -> bool {
+    let parts: Vec<&OsStr> = path.components().map(|c| c.as_os_str()).collect();
+    let mut left = parts.len();
+    let mut cur = node;
+    while !nodes[cur as usize].is_root {
+        let Some(part) = left.checked_sub(1) else {
+            return false;
+        };
+        if OsStr::new(&nodes[cur as usize].name) != parts[part] {
+            return false;
+        }
+        left = part;
+        match nodes[cur as usize].parent.get() {
+            Some(p) => cur = p,
+            None => return false,
+        }
+    }
+    Path::new(&nodes[cur as usize].name)
+        .components()
+        .rev()
+        .map(|c| c.as_os_str())
+        .eq(parts[..left].iter().rev().copied())
+}
+
+impl DirIndex {
+    /// The node of the folder at `path`, if it has been made.
+    pub fn get(&self, nodes: &Nodes, path: &Path) -> Option<u32> {
+        self.get_hashed(nodes, hash_path(path), path)
+    }
+
+    /// The same, for a caller that has the hash already.
+    fn get_hashed(&self, nodes: &Nodes, hash: u64, path: &Path) -> Option<u32> {
+        if let Some(&n) = self.by_hash.get(&hash) {
+            if is_at(nodes, n, path) {
+                return Some(n);
+            }
+        }
+        self.shared
+            .iter()
+            .filter(|(h, _)| *h == hash)
+            .map(|(_, n)| *n)
+            .find(|&n| is_at(nodes, n, path))
+    }
+
+    /// A location's root, by the path it is scanned by.
+    pub fn insert_root(&mut self, path: &Path, node: u32) {
+        self.put(hash_path(path), node);
+    }
+
+    /// A folder that was just made under the folder hashed `under`.
+    pub fn insert_child(&mut self, under: u64, name: &str, node: u32) {
+        self.put(mixed(under, name.as_bytes()), node);
+    }
+
+    /// Take a location's root out again.
+    pub fn remove_root(&mut self, path: &Path, node: u32) {
+        let hash = hash_path(path);
+        if self.by_hash.get(&hash) == Some(&node) {
+            self.by_hash.remove(&hash);
+        }
+        self.shared.retain(|(h, n)| !(*h == hash && *n == node));
+    }
+
+    /// Keep only the folders `keep` holds on to.
+    pub fn retain(&mut self, mut keep: impl FnMut(u32) -> bool) {
+        self.by_hash.retain(|_, n| keep(*n));
+        self.shared.retain(|(_, n)| keep(*n));
+    }
+
+    fn put(&mut self, hash: u64, node: u32) {
+        use std::collections::hash_map::Entry;
+        let taken = match self.by_hash.entry(hash) {
+            Entry::Occupied(e) => Some(*e.get()),
+            Entry::Vacant(e) => {
+                e.insert(node);
+                None
+            }
+        };
+        // another folder hashes to this too: kept apart, and told apart by
+        // the tree when either is looked up
+        if let Some(other) = taken {
+            if other != node {
+                self.shared.push((hash, node));
+            }
+        }
+    }
+
+    /// Folders in the index — what the tests count.
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.by_hash.len() + self.shared.len()
+    }
+}
+
 /// Works the scanners' messages into the tree. The fast engine sends one
 /// batch per folder, and they arrive in any order: a batch whose folder has
 /// not been inserted yet is held back until that folder's own batch shows up,
@@ -507,8 +647,9 @@ pub struct Feed {
     queue: Vec<(PathBuf, VecDeque<DirRec>)>,
     /// batches waiting for their folder to turn up
     waiting: HashMap<PathBuf, VecDeque<DirRec>>,
-    /// entries of the per-entry engine that share a folder, to go in together
-    run: Option<(PathBuf, u32, VecDeque<DirRec>)>,
+    /// entries of the per-entry engine that share a folder, to go in together:
+    /// (the folder's path, its hash, its node, the entries)
+    run: Option<(PathBuf, u64, u32, VecDeque<DirRec>)>,
     /// every folder whose size changed while applying, for whoever keeps
     /// track of sizes (the same one can be in more than once)
     grown: Vec<u32>,
@@ -525,17 +666,13 @@ impl Feed {
     /// folder, and a run goes in as one batch — the way the fast engine's
     /// folders do — so the walk up the tree happens once per run, not once
     /// per entry.
-    pub fn entry(
-        &mut self,
-        arena: &mut Arena,
-        dir_index: &mut FxHashMap<PathBuf, u32>,
-        e: NewEntry,
-    ) {
+    pub fn entry(&mut self, arena: &mut Arena, dir_index: &mut DirIndex, e: NewEntry) {
+        let hash = hash_path(&e.parent);
         // its folder may be sitting in the run that is still open
-        let mut par = dir_index.get(&e.parent).copied();
+        let mut par = dir_index.get(&arena.nodes, &e.parent);
         if par.is_none() {
             self.end_batch(arena, dir_index);
-            par = dir_index.get(&e.parent).copied();
+            par = dir_index.get(&arena.nodes, &e.parent);
         }
         let Some(par) = par else {
             self.dropped += 1;
@@ -549,12 +686,12 @@ impl Feed {
         let open = self
             .run
             .as_ref()
-            .is_some_and(|(path, node, _)| *node == par && *path == e.parent);
+            .is_some_and(|(path, h, node, _)| *node == par && *h == hash && *path == e.parent);
         if !open {
             self.end_batch(arena, dir_index);
-            self.run = Some((e.parent, par, VecDeque::new()));
+            self.run = Some((e.parent, hash, par, VecDeque::new()));
         }
-        let (_, _, recs) = self.run.as_mut().expect("just opened");
+        let (_, _, _, recs) = self.run.as_mut().expect("just opened");
         recs.push_back(rec);
         if recs.len() >= BATCH {
             self.end_batch(arena, dir_index);
@@ -562,11 +699,11 @@ impl Feed {
     }
 
     /// The per-entry engine's batch is over: nothing more joins the open run.
-    pub fn end_batch(&mut self, arena: &mut Arena, dir_index: &mut FxHashMap<PathBuf, u32>) {
-        if let Some((path, par, mut recs)) = self.run.take() {
+    pub fn end_batch(&mut self, arena: &mut Arena, dir_index: &mut DirIndex) {
+        if let Some((path, hash, par, mut recs)) = self.run.take() {
             let n = recs.len();
             if n > 0 && !arena.nodes[par as usize].dead {
-                self.place(arena, dir_index, &path, par, &mut recs, n);
+                self.place(arena, dir_index, &path, hash, par, &mut recs, n);
             }
         }
     }
@@ -577,18 +714,19 @@ impl Feed {
     pub fn apply(
         &mut self,
         arena: &mut Arena,
-        dir_index: &mut FxHashMap<PathBuf, u32>,
+        dir_index: &mut DirIndex,
         deadline: Option<Instant>,
     ) -> bool {
         while let Some((dir, mut recs)) = self.queue.pop() {
-            let Some(&par) = dir_index.get(&dir) else {
+            let hash = hash_path(&dir);
+            let Some(par) = dir_index.get(&arena.nodes, &dir) else {
                 // its folder has not been read yet: keep it until it is
                 self.waiting.insert(dir, recs);
                 continue;
             };
             while !recs.is_empty() && !arena.nodes[par as usize].dead {
                 let take = SLICE.min(recs.len());
-                self.place(arena, dir_index, &dir, par, &mut recs, take);
+                self.place(arena, dir_index, &dir, hash, par, &mut recs, take);
                 if deadline.is_some_and(|d| Instant::now() >= d) {
                     break;
                 }
@@ -619,7 +757,7 @@ impl Feed {
         if self
             .run
             .as_ref()
-            .is_some_and(|(p, _, _)| p.strip_prefix(prefix).is_ok())
+            .is_some_and(|(p, ..)| p.strip_prefix(prefix).is_ok())
         {
             self.run = None;
         }
@@ -638,12 +776,14 @@ impl Feed {
     }
 
     /// Put the first `n` entries of a folder under `par`, and remember its
-    /// folders by path so their own batches can find them.
+    /// folders by their hashes so their own batches can find them.
+    #[allow(clippy::too_many_arguments)]
     fn place(
         &mut self,
         arena: &mut Arena,
-        dir_index: &mut FxHashMap<PathBuf, u32>,
+        dir_index: &mut DirIndex,
         dir: &Path,
+        dir_hash: u64,
         par: u32,
         recs: &mut VecDeque<DirRec>,
         n: usize,
@@ -651,9 +791,9 @@ impl Feed {
         let first = arena.nodes.len() as u32;
         for (j, r) in recs.iter().take(n).enumerate() {
             if r.is_dir {
-                let child = dir.join(&r.name);
-                dir_index.insert(child.clone(), first + j as u32);
+                dir_index.insert_child(dir_hash, &r.name, first + j as u32);
                 // this folder's own batch came in before it did: apply it now
+                let child = dir.join(&r.name);
                 if let Some(own) = self.waiting.remove(&child) {
                     self.queue.push((child, own));
                 }
@@ -1223,8 +1363,8 @@ pub fn run_headless(paths: &[PathBuf], max_depth: usize, progress: bool) -> bool
         let t0 = Instant::now();
         let mut arena = Arena::new();
         let root = arena.add_root(&p);
-        let mut dir_index: FxHashMap<PathBuf, u32> = FxHashMap::default();
-        dir_index.insert(p.clone(), root);
+        let mut dir_index = DirIndex::default();
+        dir_index.insert_root(&p, root);
         let mut feed = Feed::default();
         let mut entries_seen = 0u64;
         let live_progress = progress && std::io::IsTerminal::is_terminal(&std::io::stderr());
@@ -1365,11 +1505,11 @@ mod tests {
     #[test]
     fn out_of_order_dir_batches_build_correct_tree() {
         let mut arena = Arena::new();
-        let mut idx: FxHashMap<PathBuf, u32> = FxHashMap::default();
+        let mut idx = DirIndex::default();
         let mut feed = Feed::default();
         let root_path = PathBuf::from("/t");
         let r = arena.add_root(&root_path);
-        idx.insert(root_path.clone(), r);
+        idx.insert_root(&root_path, r);
 
         // child batch arrives BEFORE its parent directory batch
         let late_parent = root_path.join("sub");
@@ -1399,10 +1539,10 @@ mod tests {
     #[test]
     fn a_batch_cut_short_picks_up_where_it_stopped() {
         let mut arena = Arena::new();
-        let mut idx: FxHashMap<PathBuf, u32> = FxHashMap::default();
+        let mut idx = DirIndex::default();
         let mut feed = Feed::default();
         let root = arena.add_root(Path::new("/t"));
-        idx.insert(PathBuf::from("/t"), root);
+        idx.insert_root(Path::new("/t"), root);
         let entries: Vec<DirRec> = (0..1000)
             .map(|i| rec(&format!("f{i:04}"), 1, i % 10 == 0))
             .collect();
@@ -1429,10 +1569,10 @@ mod tests {
     #[test]
     fn per_entry_runs_go_in_as_batches_in_order() {
         let mut arena = Arena::new();
-        let mut idx: FxHashMap<PathBuf, u32> = FxHashMap::default();
+        let mut idx = DirIndex::default();
         let mut feed = Feed::default();
         let root = arena.add_root(Path::new("/t"));
-        idx.insert(PathBuf::from("/t"), root);
+        idx.insert_root(Path::new("/t"), root);
         let entry = |parent: &str, name: &str, is_dir: bool| NewEntry {
             parent: PathBuf::from(parent),
             name: name.into(),
@@ -1453,7 +1593,101 @@ mod tests {
         assert_eq!(names, ["a", "b"]);
         let n = &arena.nodes[root as usize];
         assert_eq!((n.size, n.files, n.dirs), (6, 2, 1));
-        assert_eq!(idx.get(&PathBuf::from("/t/a")), Some(&(root + 1)));
+        assert_eq!(idx.get(&arena.nodes, Path::new("/t/a")), Some(root + 1));
+    }
+
+    #[test]
+    fn the_index_finds_a_folder_by_its_path_and_no_other() {
+        let mut a = Arena::new();
+        let mut idx = DirIndex::default();
+        // a root given with a slash too many, and deeper than one part
+        let root = a.add_root(Path::new("/t/disk/"));
+        idx.insert_root(Path::new("/t/disk/"), root);
+        let x = a.insert(root, "x".into(), 0, true);
+        idx.insert_child(hash_path(Path::new("/t/disk")), "x", x);
+        let y = a.insert(x, "y".into(), 0, true);
+        idx.insert_child(hash_path(Path::new("/t/disk/x")), "y", y);
+        a.insert(y, "f".into(), 1, false);
+        // the same folder, written either way
+        assert_eq!(idx.get(&a.nodes, Path::new("/t/disk")), Some(root));
+        assert_eq!(idx.get(&a.nodes, Path::new("/t/disk/")), Some(root));
+        assert_eq!(idx.get(&a.nodes, Path::new("/t/disk/x")), Some(x));
+        assert_eq!(idx.get(&a.nodes, Path::new("/t/disk/x/y")), Some(y));
+        // what is not a folder that was made: below a file, or to the side
+        assert_eq!(idx.get(&a.nodes, Path::new("/t/disk/x/y/f")), None);
+        assert_eq!(idx.get(&a.nodes, Path::new("/t/disk/x/z")), None);
+        assert_eq!(idx.get(&a.nodes, Path::new("/t/disk/z")), None);
+        assert_eq!(idx.get(&a.nodes, Path::new("/t")), None);
+        assert_eq!(idx.get(&a.nodes, Path::new("/other/disk/x")), None);
+    }
+
+    #[test]
+    fn a_folder_hashes_the_same_from_its_path_and_from_its_parent() {
+        let mut path = PathBuf::from("/Volumes/Disk/用户");
+        let mut h = hash_path(&path);
+        for part in [
+            "me",
+            "Library",
+            "Application Support",
+            "xcode",
+            "DerivedData",
+            "缓存",
+            "Фотографии",
+            "a-name-that-runs-on-for-quite-a-while-and-then-some-more",
+        ] {
+            path.push(part);
+            h = mixed(h, part.as_bytes());
+            assert_eq!(h, hash_path(&path), "{}", path.display());
+        }
+        // and a hash takes nothing from the slash that a path may end with
+        // (a push of "/" would replace the path: it is absolute)
+        let slashed = PathBuf::from(format!("{}/", path.display()));
+        assert_eq!(hash_path(&slashed), h);
+    }
+
+    #[test]
+    fn a_hundred_thousand_folders_do_not_share_a_hash() {
+        let mut idx = DirIndex::default();
+        for i in 0..100_000u32 {
+            let p = format!("/t/folder-{}/sub-{}/x", i % 997, i);
+            idx.put(hash_path(Path::new(&p)), i);
+        }
+        assert_eq!(idx.len(), 100_000);
+        assert!(idx.shared.is_empty());
+    }
+
+    #[test]
+    fn two_folders_with_one_hash_are_told_apart_by_the_tree() {
+        let mut a = Arena::new();
+        let mut idx = DirIndex::default();
+        let root = a.add_root(Path::new("/t"));
+        let p = a.insert(root, "a".into(), 0, true);
+        let q = a.insert(root, "b".into(), 0, true);
+        idx.put(7, p);
+        idx.put(7, q);
+        assert_eq!(idx.len(), 2);
+        assert_eq!(idx.get_hashed(&a.nodes, 7, Path::new("/t/a")), Some(p));
+        assert_eq!(idx.get_hashed(&a.nodes, 7, Path::new("/t/b")), Some(q));
+        assert_eq!(idx.get_hashed(&a.nodes, 7, Path::new("/t/c")), None);
+        assert_eq!(idx.get_hashed(&a.nodes, 7, Path::new("/t/a/b")), None);
+        idx.retain(|n| n != p);
+        assert_eq!(idx.get_hashed(&a.nodes, 7, Path::new("/t/b")), Some(q));
+        assert_eq!(idx.get_hashed(&a.nodes, 7, Path::new("/t/a")), None);
+        assert_eq!(idx.len(), 1);
+    }
+
+    #[test]
+    fn a_location_s_root_comes_and_goes_by_its_path() {
+        let mut a = Arena::new();
+        let mut idx = DirIndex::default();
+        let old = a.add_root(Path::new("/t"));
+        idx.insert_root(Path::new("/t"), old);
+        assert_eq!(idx.get(&a.nodes, Path::new("/t")), Some(old));
+        idx.remove_root(Path::new("/t"), old);
+        assert_eq!(idx.get(&a.nodes, Path::new("/t")), None);
+        let new = a.add_root(Path::new("/t"));
+        idx.insert_root(Path::new("/t"), new);
+        assert_eq!(idx.get(&a.nodes, Path::new("/t")), Some(new));
     }
 
     #[test]

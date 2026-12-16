@@ -4,6 +4,32 @@ All notable changes to snout are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [SemVer](https://semver.org/).
 
+## [0.2.2] — 2026-12-16
+
+### Performance
+
+- **The index that finds a folder's node from its path keeps a hash of the
+  path's parts, not the path** — about 19 bytes a folder instead of 110 —
+  and checks every hit against the tree, so two paths that hash alike can
+  never stand in for each other. The tree of `/System/Library` (165,000
+  folders among 475,000 entries) takes 84 MiB where it took 103. It is
+  also what took the long frames out of a scan. In a window on screen,
+  three scans of each tree, the worst frame after the map has appeared went
+  from 7.7–11.9 ms to 4.3–4.6 ms on the demo disk and from 20.6–22.6 ms to
+  3.8–5.9 ms on `/System/Library`; frames over one refresh of a 120 Hz
+  display went from 10 to 0 in 1,263. What is left is the six frames in
+  which the map first appears, up to 12 ms once, as before.
+
+### Changed
+
+- The self-test in a window ends by closing the window as its red button
+  does, and the run fails if the program is still running five seconds
+  later. "Close the window and it is gone" is checked now, not just
+  promised.
+- `snout --bench` in a window no longer counts the frames that show the
+  window, and those in which the map first appears, as part of the scan;
+  each has a line of its own.
+
 ## [0.2.1] — 2026-12-16
 
 ### Fixed
