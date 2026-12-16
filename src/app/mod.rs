@@ -2,6 +2,7 @@
 //! sibling modules: `toolbar`, `sidebar`, `canvas` (the treemap) and
 //! `dialogs` (modals, context menu, the list browser).
 
+pub(crate) mod bench;
 mod canvas;
 mod dialogs;
 mod layout;
@@ -21,12 +22,28 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::fmtutil::{human_count, human_size};
-use crate::kind::{self, Kind, COUNT};
-use crate::scan::{self, Arena, DirRec, Msg};
-use crate::theme::{self, ScriptNeeds, ThemeMode};
+use crate::gfx;
+use crate::kind::{Kind, COUNT};
+use crate::scan::{self, Arena, Msg};
+use crate::theme::{self, metrics, num, ScriptNeeds, ThemeMode};
 use crate::util::{dlog, shorten};
 
 use layout::{Cell, Opts};
+
+/// When the process started, for saying how long start-up took.
+static LAUNCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// Start the clock at launch; called before anything else in `main`.
+pub fn launch() {
+    let _ = LAUNCH.set(Instant::now());
+}
+
+/// Milliseconds between launch and `t`.
+pub fn since_launch(t: Instant) -> f64 {
+    LAUNCH
+        .get()
+        .map_or(0.0, |s| (t - *s).as_secs_f64() * 1000.0)
+}
 
 pub const NAME: &str = "snout";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -35,6 +52,17 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const NOTICE_SECS: u64 = 9;
 /// A scan whose tree stops growing for this long is treated as stalled.
 const STALL_SECS: u64 = 30;
+/// How long the window waits for everything it is drawn with before it opens
+/// without it.
+const SHOW_TIMEOUT: Duration = Duration::from_millis(800);
+/// How long one frame spends working scanner batches into the tree. The rest
+/// of what has piled up waits for the next frame, so the interface keeps its
+/// frame rate however fast the scanner runs.
+const DRAIN_BUDGET: Duration = Duration::from_millis(3);
+/// How many files the sidebar's list of the largest ones has.
+const TOP_FILES: usize = 50;
+/// How many hits a search keeps, largest first.
+const SEARCH_HITS: usize = 200;
 
 static LAST_PANIC: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -47,17 +75,7 @@ pub struct Options {
 }
 
 pub fn run(opts: Options) -> Result<(), eframe::Error> {
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_title(NAME)
-        .with_app_id(NAME)
-        .with_inner_size([1320.0, 860.0])
-        .with_min_inner_size([900.0, 600.0]);
-    if let Some([x, y, w, h]) = opts.window {
-        viewport = viewport.with_position([x, y]).with_inner_size([w, h]);
-    }
-    if let Some(icon) = crate::icon::window_icon() {
-        viewport = viewport.with_icon(icon);
-    }
+    let viewport = window(&opts);
     let native = |renderer| eframe::NativeOptions {
         renderer,
         viewport: viewport.clone(),
@@ -76,6 +94,8 @@ pub fn run(opts: Options) -> Result<(), eframe::Error> {
                 selftest: opts.selftest,
             },
         );
+        // before the first frame, so the window never shows the bare title bar
+        crate::platform::dress_window();
         Ok(Box::new(app) as Box<dyn eframe::App>)
     };
     // Prefer the wgpu renderer: on macOS this drives the UI through Metal
@@ -90,7 +110,9 @@ pub fn run(opts: Options) -> Result<(), eframe::Error> {
                 NAME,
                 native(eframe::Renderer::Glow),
                 Box::new(move |cc| {
-                    Ok(Box::new(App::new(&cc.egui_ctx, &opts)) as Box<dyn eframe::App>)
+                    let app = App::new(&cc.egui_ctx, &opts);
+                    crate::platform::dress_window();
+                    Ok(Box::new(app) as Box<dyn eframe::App>)
                 }),
             )
         }
@@ -272,8 +294,8 @@ pub struct App {
     pub arena: Arena,
     /// full path -> node index, for directories only
     pub dir_index: FxHashMap<PathBuf, u32>,
-    /// directory batches that arrived before their parent (fast engine is unordered)
-    pub pending: HashMap<PathBuf, Vec<DirRec>>,
+    /// applies the scanners' batches to the tree, a bounded amount per frame
+    pub feed: scan::Feed,
     pub roots: Vec<Root>,
     rid_counter: u64,
     /// live/cancelled scanner handles by scan_id
@@ -300,8 +322,8 @@ pub struct App {
     search_index: Vec<u32>,
     search_index_version: u64,
     search_edit_at: Instant,
-    search_version: u64,
-    search_at: Instant,
+    /// a node left the tree, which the incremental hits do not see
+    search_stale: bool,
     /// id and rect of the search field (set by the toolbar every frame)
     pub search_box: Option<egui::Id>,
     pub search_rect: Option<egui::Rect>,
@@ -314,8 +336,11 @@ pub struct App {
     pub kind_bytes: [u64; COUNT],
     /// files of this kind are highlighted on the map (click a legend row)
     pub highlight_kind: Option<Kind>,
-    lists_version: u64,
+    /// the lists must be recomputed from the whole tree (a node left it)
+    lists_stale: bool,
     lists_at: Instant,
+    /// scratch: the folders that grew in the frame
+    grown: Vec<u32>,
     /// bumped whenever scan data changes; drives every derived list
     pub tree_version: u64,
 
@@ -328,6 +353,18 @@ pub struct App {
     pub list_view: Option<ListState>,
     /// top-left corner where the view-options popover is anchored
     pub view_menu: Option<egui::Pos2>,
+    /// the sidebar is toggled with ⌃⌘S and the toolbar's first item
+    pub sidebar_hidden: bool,
+    /// macOS only: whether the window got its title bar strip, and how often
+    /// that has been tried (the window may not exist when the app is built)
+    window_dressed: bool,
+    dress_tries: u8,
+    /// when the app started, for the wait before the window opens
+    started: Instant,
+    /// whether the window has been opened; off screen it is opened at once
+    pub shown: bool,
+    /// when a frame was first drawn with everything in it
+    complete_since: Option<Instant>,
     /// last single click on a file, for tolerant double-click detection
     /// (egui's own window is only 0.3s — stricter than the system setting)
     last_file_click: Option<(u32, Instant)>,
@@ -338,7 +375,7 @@ pub struct App {
 
     // layout cache
     pub cells: Vec<Cell>,
-    pub cache: HashMap<u32, Vec<u32>>,
+    pub cache: layout::Memos,
     pub dirty: bool,
     pub layout_rect: Option<egui::Rect>,
     layout_opts: Option<Opts>,
@@ -362,11 +399,13 @@ pub struct App {
     pub theme: ThemeMode,
     pub scripts: ScriptNeeds,
     pub fonts_dirty: bool,
+    /// the system font, once it has been instanced (see `fonts.rs`)
+    pub(crate) sys_fonts: Option<std::sync::Arc<crate::fonts::Faces>>,
+    pub(crate) sys_font_rx: std::sync::mpsc::Receiver<Option<std::sync::Arc<crate::fonts::Faces>>>,
 
     // notices
     pub status: Option<(String, Instant)>,
     pub error: Option<(String, Instant)>,
-    pub dropped: u64,
     pub path_input: String,
     title: String,
     last_panic_count: usize,
@@ -386,11 +425,19 @@ impl App {
                 slot.push(msg);
             }
         }));
+        let started = Instant::now();
+        // The system's set-up — the accent colour, its symbols — and the
+        // system font run on other threads while the window is created.
+        crate::platform::warm_up();
         let (tx, rx) = channel();
+        let (font_tx, sys_font_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = font_tx.send(crate::fonts::load().map(std::sync::Arc::new));
+        });
         let mut app = Self {
             arena: Arena::new(),
             dir_index: FxHashMap::default(),
-            pending: HashMap::new(),
+            feed: scan::Feed::default(),
             roots: Vec::new(),
             rid_counter: 1,
             scanners: HashMap::new(),
@@ -410,8 +457,7 @@ impl App {
             search_index: Vec::new(),
             search_index_version: u64::MAX,
             search_edit_at: Instant::now(),
-            search_version: 0,
-            search_at: a_second_ago(),
+            search_stale: false,
             search_box: None,
             search_rect: None,
             focus_search: false,
@@ -419,8 +465,9 @@ impl App {
             top_files: Vec::new(),
             kind_bytes: [0; COUNT],
             highlight_kind: None,
-            lists_version: u64::MAX,
+            lists_stale: true,
             lists_at: a_second_ago(),
+            grown: Vec::new(),
             tree_version: 0,
             focus_node: None,
             focus_at: Instant::now(),
@@ -429,11 +476,17 @@ impl App {
             menu: None,
             list_view: None,
             view_menu: None,
+            sidebar_hidden: false,
+            window_dressed: false,
+            dress_tries: 0,
+            started,
+            shown: false,
+            complete_since: None,
             last_file_click: None,
             last_enter: Instant::now(),
             was_typing: false,
             cells: Vec::new(),
-            cache: HashMap::new(),
+            cache: layout::Memos::default(),
             dirty: true,
             layout_rect: None,
             layout_opts: None,
@@ -449,18 +502,19 @@ impl App {
             fonts_dirty: true,
             status: None,
             error: None,
-            dropped: 0,
             path_input: String::new(),
             title: String::new(),
             last_panic_count: 0,
             stall_since: None,
+            sys_fonts: None,
+            sys_font_rx,
             selftest: if opts.selftest {
-                Some(selftest::Selftest::new())
+                Some(selftest::Selftest::new(opts.window.is_some()))
             } else {
                 None
             },
         };
-        theme::install_fonts(ctx, &app.scripts);
+        theme::install_fonts(ctx, &app.scripts, app.sys_fonts.as_deref());
         app.fonts_dirty = false;
         for p in &opts.initial {
             app.add_root(p.clone());
@@ -557,6 +611,8 @@ impl App {
         self.focus_node = None;
         self.menu = None;
         self.dirty = true;
+        // the memos belong to the view being left
+        self.cache.clear();
     }
 
     /// Drill into a node: any directory is enterable (even empty or still
@@ -572,7 +628,7 @@ impl App {
     pub fn zoom_out(&mut self) {
         let up = self
             .current
-            .and_then(|c| self.arena.nodes[c as usize].parent);
+            .and_then(|c| self.arena.nodes[c as usize].parent.get());
         self.navigate_to(up);
     }
 
@@ -596,7 +652,7 @@ impl App {
         while let Some(i) = stack.pop() {
             out.push(i);
             let mut c = self.arena.nodes[i as usize].first_child;
-            while let Some(x) = c {
+            while let Some(x) = c.get() {
                 stack.push(x);
                 c = self.arena.nodes[x as usize].next_sibling;
             }
@@ -615,28 +671,14 @@ impl App {
             if n.is_root {
                 return self.roots.iter().find(|r| r.node == i);
             }
-            c = n.parent;
+            c = n.parent.get();
         }
         None
     }
 
     /// Absolute path of a node (root names are already absolute).
     pub fn node_path(&self, node: u32) -> String {
-        let mut parts: Vec<&str> = Vec::new();
-        let mut c = Some(node);
-        while let Some(i) = c {
-            let n = &self.arena.nodes[i as usize];
-            parts.push(&n.name);
-            c = n.parent;
-        }
-        let mut s = String::new();
-        for p in parts.iter().rev() {
-            if !s.is_empty() && !s.ends_with('/') {
-                s.push('/');
-            }
-            s.push_str(p);
-        }
-        s
+        node_path(&self.arena.nodes, node)
     }
 
     pub fn node_name(&self, node: u32) -> String {
@@ -646,13 +688,25 @@ impl App {
         }
     }
 
+    /// The children of a folder as the contents browser lists them: largest
+    /// first, equals alphabetically, so the list reads the same after every
+    /// scan.
+    pub fn rows_by_size(&self, node: u32) -> Vec<u32> {
+        let mut rows = self.arena.child_list(node);
+        rows.sort_by(|&a, &b| {
+            let (x, y) = (&self.arena.nodes[a as usize], &self.arena.nodes[b as usize]);
+            y.size.cmp(&x.size).then_with(|| x.name.cmp(&y.name))
+        });
+        rows
+    }
+
     /// Names from the viewed node up to its root, root first.
     pub fn breadcrumb(&self) -> Vec<(u32, String)> {
         let mut chain = Vec::new();
         let mut c = self.current;
         while let Some(i) = c {
             chain.push((i, self.node_name(i)));
-            c = self.arena.nodes[i as usize].parent;
+            c = self.arena.nodes[i as usize].parent.get();
         }
         chain.reverse();
         chain
@@ -674,12 +728,10 @@ impl App {
             self.search_edit_at = Instant::now();
         }
         let q_changed = self.search_query != self.search_applied;
-        let tree_changed = self.search_version != self.tree_version;
-        if !q_changed && !tree_changed {
-            return;
-        }
-        // throttle tree-driven refreshes while a scan is running
-        if !q_changed && self.any_scanning() && self.search_at.elapsed() < Duration::from_secs(1) {
+        // A new query goes over the whole tree. From then on the hits follow
+        // the tree as it grows (`note_new_nodes`, `note_grown`); only taking
+        // something out of it is what they do not see.
+        if !q_changed && !self.search_stale {
             return;
         }
         // debounce keystrokes so typing never blocks on the scan
@@ -688,9 +740,8 @@ impl App {
             return;
         }
         self.refresh_index();
+        self.search_stale = false;
         self.search_applied = self.search_query.clone();
-        self.search_version = self.tree_version;
-        self.search_at = Instant::now();
         self.search_results.clear();
         self.search_total = 0;
         let q = self.search_query.trim();
@@ -713,28 +764,23 @@ impl App {
             .collect();
         self.search_total = hits.len();
         hits.par_sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        hits.truncate(200);
-        let list = hits
-            .iter()
-            .map(|&(_, i)| {
-                let n = &nodes[i as usize];
-                SearchHit {
-                    node: i,
-                    size: n.size,
-                    is_dir: n.is_dir,
-                    name: n.name.clone(),
-                    path: shorten(&self.node_path(i), 72),
-                    kind: if n.is_dir {
-                        kind::package_kind(&n.name).unwrap_or(Kind::Other)
-                    } else {
-                        kind::kind_of(&n.name)
-                    },
-                }
-            })
-            .collect();
-        self.search_results = list;
+        hits.truncate(SEARCH_HITS);
+        self.search_results = hits.iter().map(|&(_, i)| self.search_hit(i)).collect();
         self.matcher = Some(m);
         self.dirty = true; // re-mark hit cells
+    }
+
+    /// The row a matching `node` has in the list of a search's hits.
+    fn search_hit(&self, node: u32) -> SearchHit {
+        let n = &self.arena.nodes[node as usize];
+        SearchHit {
+            node,
+            size: n.size,
+            is_dir: n.is_dir,
+            name: n.name.clone(),
+            path: shorten(&node_path(&self.arena.nodes, node), 72),
+            kind: n.kind,
+        }
     }
 
     fn refresh_index(&mut self) {
@@ -746,7 +792,7 @@ impl App {
 
     /// Jump so that `node` is on screen, and ring it.
     pub fn jump_to(&mut self, node: u32) {
-        let parent = self.arena.nodes[node as usize].parent;
+        let parent = self.arena.nodes[node as usize].parent.get();
         self.navigate_to(parent);
         // after navigating: navigate_to clears the focus ring
         self.focus_node = Some(node);
@@ -756,11 +802,13 @@ impl App {
 
     // -- derived lists --------------------------------------------------------
 
-    /// Recompute the largest-files list and the per-kind totals when the tree
-    /// changed. Throttled to once per second while scanning; immediate once a
-    /// scan finishes so the list reflects deletions right away.
+    /// Recompute the largest-files list and the per-kind totals from the
+    /// whole tree. That is for after something was taken out of it; while the
+    /// tree only grows the lists follow each entry in as it arrives
+    /// (`note_new_nodes`), which costs nothing a frame would notice. At most
+    /// once a second while a scan runs.
     fn refresh_lists(&mut self, force: bool) {
-        if self.lists_version == self.tree_version {
+        if !self.lists_stale {
             return;
         }
         if !force && self.any_scanning() && self.lists_at.elapsed() < Duration::from_secs(1) {
@@ -781,8 +829,7 @@ impl App {
                 || [0u64; COUNT],
                 |mut acc, chunk| {
                     for &(size, i) in chunk {
-                        let k = kind::kind_of(&nodes[i as usize].name);
-                        acc[k.index()] += size;
+                        acc[nodes[i as usize].kind.index()] += size;
                     }
                     acc
                 },
@@ -799,8 +846,8 @@ impl App {
             );
         // largest first; ties broken by index so the list never flickers
         files.par_sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        let top: Vec<(u64, u32)> = files.iter().copied().take(50).collect();
-        self.top_files = top
+        files.truncate(TOP_FILES);
+        self.top_files = files
             .iter()
             .map(|&(_, i)| {
                 let n = &nodes[i as usize];
@@ -808,15 +855,129 @@ impl App {
                     node: i,
                     size: n.size,
                     name: shorten(&n.name, 48),
-                    path: shorten(&self.node_path(i), 64),
-                    kind: kind::kind_of(&n.name),
+                    path: shorten(&node_path(nodes, i), 64),
+                    kind: n.kind,
                 }
             })
             .collect();
         self.kind_bytes = kind_bytes;
         self.lists_at = Instant::now();
-        self.lists_version = self.tree_version;
+        self.lists_stale = false;
         self.dirty = true;
+    }
+
+    /// Take the nodes that arrived since `first` into what is derived from
+    /// the tree: the totals by kind and the largest files, and — while a
+    /// search is being run — its hits. One by one, as they arrive; the same
+    /// by a pass over the whole tree now and then would be a longer and
+    /// longer hitch the bigger the tree grew.
+    fn note_new_nodes(&mut self, first: usize) {
+        let Self {
+            arena,
+            top_files,
+            kind_bytes,
+            search_results,
+            search_total,
+            matcher,
+            ..
+        } = self;
+        for i in first..arena.nodes.len() {
+            let n = &arena.nodes[i];
+            if n.size == 0 {
+                continue;
+            }
+            if !n.is_dir {
+                kind_bytes[n.kind.index()] += n.size;
+                let node = i as u32;
+                enter_largest(
+                    top_files,
+                    TOP_FILES,
+                    n.size,
+                    |t: &TopFile| t.size,
+                    || TopFile {
+                        node,
+                        size: n.size,
+                        name: shorten(&n.name, 48),
+                        path: shorten(&node_path(&arena.nodes, node), 64),
+                        kind: n.kind,
+                    },
+                );
+            }
+            if let Some(m) = matcher {
+                if !n.is_root && m.is_match(&n.name) {
+                    *search_total += 1;
+                    let node = i as u32;
+                    enter_largest(
+                        search_results,
+                        SEARCH_HITS,
+                        n.size,
+                        |h: &SearchHit| h.size,
+                        || SearchHit {
+                            node,
+                            size: n.size,
+                            is_dir: n.is_dir,
+                            name: n.name.clone(),
+                            path: shorten(&node_path(&arena.nodes, node), 72),
+                            kind: n.kind,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Folders that grew since the last frame take their new size into the
+    /// hits of the search being run. A folder is only as big as what has
+    /// arrived under it so far, so while a scan runs a hit would otherwise
+    /// keep the size it had when it first matched.
+    fn note_grown(&mut self) {
+        let mut grown = std::mem::take(&mut self.grown);
+        self.feed.grown_into(&mut grown);
+        let Self {
+            arena,
+            search_results,
+            matcher,
+            ..
+        } = self;
+        let Some(m) = matcher else {
+            return;
+        };
+        for d in grown.drain(..) {
+            let n = &arena.nodes[d as usize];
+            if !n.is_dir || n.is_root || !m.is_match(&n.name) {
+                continue;
+            }
+            match search_results.iter().position(|h| h.node == d) {
+                Some(old) => {
+                    // it only grows, so it only ever moves up
+                    let hit = search_results.remove(old);
+                    let at = search_results.partition_point(|h| h.size > hit.size);
+                    search_results.insert(
+                        at,
+                        SearchHit {
+                            size: n.size,
+                            ..hit
+                        },
+                    );
+                }
+                None => {
+                    enter_largest(
+                        search_results,
+                        SEARCH_HITS,
+                        n.size,
+                        |h: &SearchHit| h.size,
+                        || SearchHit {
+                            node: d,
+                            size: n.size,
+                            is_dir: true,
+                            name: n.name.clone(),
+                            path: shorten(&node_path(&arena.nodes, d), 72),
+                            kind: n.kind,
+                        },
+                    );
+                }
+            }
+        }
     }
 
     /// Top children of a folder, for the tooltip of cells too small to show
@@ -987,11 +1148,15 @@ impl App {
             self.nav_forward.retain(|v| !is_under(nodes, *v, old_node));
         }
         // batches buffered for the old scan's folders are stale now
-        self.pending.retain(|p, _| !p.strip_prefix(&path).is_ok());
+        self.feed.forget_under(&path);
         self.hover_detail = None;
         self.zoom = None;
         self.tree_version += 1;
         self.dirty = true;
+        // the old tree is on its way out: the lists and the search hits are rebuilt from what replaces it
+        self.lists_stale = true;
+        self.search_stale = true;
+        self.lists_at = a_second_ago();
     }
 
     pub fn remove_root(&mut self, rid: u64) {
@@ -1026,11 +1191,14 @@ impl App {
         {
             self.list_view = None;
         }
-        self.pending.retain(|p, _| !p.strip_prefix(&r_path).is_ok());
+        self.feed.forget_under(&r_path);
         self.hover_detail = None;
         self.zoom = None;
         self.tree_version += 1;
         self.dirty = true;
+        self.lists_stale = true;
+        self.search_stale = true;
+        self.lists_at = a_second_ago();
     }
 
     /// Drop every directory index entry inside `root_node`'s subtree.
@@ -1047,9 +1215,33 @@ impl App {
 
     // -- scanner messages ---------------------------------------------------
 
-    fn drain_messages(&mut self) {
+    /// Take what the scanners have sent so far and work it into the tree.
+    /// Batches pile up while a frame is drawn; applying the whole pile would
+    /// make the next frame as long as the pile, so the work stops at
+    /// `DRAIN_BUDGET` and the rest waits for the next frame — which is asked
+    /// for at once. Messages keep their order: a scan is never reported
+    /// finished while its batches are still waiting.
+    fn drain_messages(&mut self, ctx: &egui::Context) {
+        let deadline = Instant::now() + DRAIN_BUDGET;
+        let first_new = self.arena.nodes.len();
         let mut changed = false;
-        while let Ok(msg) = self.rx.try_recv() {
+        let mut left = false;
+        loop {
+            if !self.feed.is_empty() {
+                changed = true;
+                let all = self
+                    .feed
+                    .apply(&mut self.arena, &mut self.dir_index, Some(deadline));
+                if !all {
+                    left = true;
+                    break;
+                }
+                continue;
+            }
+            let msg = match self.rx.try_recv() {
+                Ok(m) => m,
+                Err(_) => break,
+            };
             match msg {
                 Msg::Started => {}
                 Msg::Dir {
@@ -1065,18 +1257,7 @@ impl App {
                             self.fonts_dirty = true;
                         }
                     }
-                    scan::apply_dir_batch(
-                        &mut self.arena,
-                        &mut self.dir_index,
-                        &mut self.pending,
-                        dir,
-                        entries,
-                    );
-                    // Batches arrive out of order, so anything below may have
-                    // just changed size: no cached child order can be trusted.
-                    // Only the visible folders get re-sorted, which is cheap.
-                    self.cache.clear();
-                    changed = true;
+                    self.feed.push(dir, entries);
                 }
                 Msg::Entries { scan_id, batch } => {
                     if !self.scan_is_live(scan_id) {
@@ -1086,23 +1267,9 @@ impl App {
                         if !e.name.is_ascii() && theme::note_scripts(&e.name, &mut self.scripts) {
                             self.fonts_dirty = true;
                         }
-                        let Some(&par) = self.dir_index.get(&e.parent) else {
-                            self.dropped += 1;
-                            continue;
-                        };
-                        let child_path = e.parent.join(&e.name);
-                        let i = self.arena.insert(par, e.name, e.size, e.is_dir);
-                        if e.is_dir {
-                            self.dir_index.insert(child_path, i);
-                        }
-                        // this engine fills a folder over several batches:
-                        // keep its sorted order from going stale
-                        let mut c = Some(par);
-                        while let Some(x) = c {
-                            self.cache.remove(&x);
-                            c = self.arena.nodes[x as usize].parent;
-                        }
+                        self.feed.entry(&mut self.arena, &mut self.dir_index, e);
                     }
+                    self.feed.end_batch(&mut self.arena, &mut self.dir_index);
                     changed = true;
                 }
                 Msg::Done {
@@ -1145,7 +1312,6 @@ impl App {
                         self.set_status(msg);
                     }
                     changed = true;
-                    self.lists_at = a_second_ago(); // refresh the lists at once
                 }
                 Msg::Cancelled { scan_id } => {
                     self.scanners.remove(&scan_id);
@@ -1161,7 +1327,14 @@ impl App {
                 }
             }
         }
+        if left {
+            ctx.request_repaint();
+        }
         if changed {
+            if self.arena.nodes.len() > first_new {
+                self.note_new_nodes(first_new);
+            }
+            self.note_grown();
             self.dirty = true;
             self.tree_version += 1;
         }
@@ -1206,18 +1379,13 @@ impl App {
     /// Take a deleted node out of the tree in place — no rescan, the view
     /// stays where it is.
     pub fn remove_node(&mut self, node: u32) {
-        let Some(parent) = self.arena.nodes[node as usize].parent else {
+        let Some(parent) = self.arena.nodes[node as usize].parent.get() else {
             return;
         };
         let was_inside = self.is_in_subtree(self.current, node);
         self.arena.remove_subtree(parent, node);
         self.dir_index
             .retain(|_, &mut idx| !self.arena.nodes[idx as usize].dead);
-        let mut c = Some(parent);
-        while let Some(x) = c {
-            self.cache.remove(&x);
-            c = self.arena.nodes[x as usize].parent;
-        }
         let nodes = &self.arena.nodes;
         self.nav_back.retain(|v| !is_under(nodes, *v, node));
         self.nav_forward.retain(|v| !is_under(nodes, *v, node));
@@ -1248,6 +1416,9 @@ impl App {
         self.hover_detail = None;
         self.tree_version += 1;
         self.dirty = true;
+        // what was taken out: the lists and the search hits are rebuilt from the tree
+        self.lists_stale = true;
+        self.search_stale = true;
         self.lists_at = a_second_ago();
         // the volume's free space is what actually changed on disk
         if let Some((rid, path)) = self.root_of_node(parent).map(|r| (r.rid, r.path.clone())) {
@@ -1348,13 +1519,51 @@ pub fn volume_info(path: &Path) -> Option<Volume> {
 }
 
 /// True when `node` is `ancestor` itself or lies inside it.
-fn is_under(nodes: &[scan::Node], node: Option<u32>, ancestor: u32) -> bool {
+/// Absolute path of a node (root names are already absolute).
+fn node_path(nodes: &scan::Nodes, node: u32) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    let mut c = Some(node);
+    while let Some(i) = c {
+        let n = &nodes[i as usize];
+        parts.push(&n.name);
+        c = n.parent.get();
+    }
+    let mut s = String::new();
+    for p in parts.iter().rev() {
+        if !s.is_empty() && !s.ends_with('/') {
+            s.push('/');
+        }
+        s.push_str(p);
+    }
+    s
+}
+
+/// Make room for `node` among the `cap` largest in `v`, which is kept
+/// largest first — and among equals the earlier node, so a newcomer only
+/// belongs ahead of an equal. Returns whether it went in.
+fn enter_largest<T>(
+    v: &mut Vec<T>,
+    cap: usize,
+    size: u64,
+    size_of: impl Fn(&T) -> u64,
+    make: impl FnOnce() -> T,
+) -> bool {
+    if v.len() >= cap && size <= size_of(&v[cap - 1]) {
+        return false;
+    }
+    let at = v.partition_point(|t| size_of(t) >= size);
+    v.insert(at, make());
+    v.truncate(cap);
+    true
+}
+
+fn is_under(nodes: &scan::Nodes, node: Option<u32>, ancestor: u32) -> bool {
     let mut c = node;
     while let Some(i) = c {
         if i == ancestor {
             return true;
         }
-        c = nodes[i as usize].parent;
+        c = nodes[i as usize].parent.get();
     }
     false
 }
@@ -1371,9 +1580,44 @@ fn keep_top_by_size(v: &mut Vec<(u64, u32)>, k: usize) {
 // ---------------------------------------------------------------------------
 // Frame loop
 
+/// How the window is made. It draws its own title bar, as the system's apps
+/// do with a toolbar in it: the frame stays — the traffic lights, the shadow,
+/// the resize edges — and the content runs under it to the top of the window.
+fn window(opts: &Options) -> egui::ViewportBuilder {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(NAME)
+        .with_app_id(NAME)
+        .with_inner_size([1320.0, 860.0])
+        .with_min_inner_size([900.0, 600.0])
+        .with_titlebar_shown(false)
+        .with_titlebar_buttons_shown(true)
+        .with_fullsize_content_view(true)
+        .with_title_shown(false)
+        // hidden until its first finished frame: see `App::reveal`
+        .with_visible(false);
+    if let Some([x, y, w, h]) = opts.window {
+        viewport = viewport.with_position([x, y]).with_inner_size([w, h]);
+    }
+    if let Some(icon) = crate::icon::window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
+    viewport
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.ui(ctx);
+        self.dress();
+    }
+}
+
+impl App {
+    /// Give the window its title-bar strip, as soon as there is a window.
+    fn dress(&mut self) {
+        if !self.window_dressed && self.dress_tries < 120 {
+            self.window_dressed = crate::platform::dress_window();
+            self.dress_tries += 1;
+        }
     }
 }
 
@@ -1407,10 +1651,14 @@ impl App {
     /// screen, which is what lets the self-test drive it with real input.
     pub fn ui(&mut self, ctx: &egui::Context) {
         HITS.with(|h| h.borrow_mut().clear());
-        self.drain_messages();
+        self.drain_messages(ctx);
         self.handle_drops(ctx);
+        if let Ok(Some(faces)) = self.sys_font_rx.try_recv() {
+            self.sys_fonts = Some(faces);
+            self.fonts_dirty = true;
+        }
         if self.fonts_dirty {
-            theme::install_fonts(ctx, &self.scripts);
+            theme::install_fonts(ctx, &self.scripts, self.sys_fonts.as_deref());
             self.fonts_dirty = false;
             self.dirty = true;
         }
@@ -1421,45 +1669,7 @@ impl App {
         self.handle_keys(ctx);
         self.update_title(ctx);
 
-        let pal = theme::palette_for(ctx.style().visuals.dark_mode);
-        toolbar::show(ctx, self);
-        egui::TopBottomPanel::bottom("status-bar")
-            .frame(
-                egui::Frame::side_top_panel(&ctx.style())
-                    .fill(pal.panel)
-                    .inner_margin(egui::Margin::symmetric(12.0, 5.0)),
-            )
-            .show(ctx, |ui| self.status_bar(ui));
-        let side_fill = pal.panel;
-        egui::SidePanel::left("sidebar")
-            .resizable(true)
-            .default_width(318.0)
-            .width_range(248.0..=460.0)
-            .frame(
-                egui::Frame::side_top_panel(&ctx.style())
-                    .fill(side_fill)
-                    .inner_margin(egui::Margin::symmetric(12.0, 0.0)),
-            )
-            .show(ctx, |ui| sidebar::show(ui, self));
-        // under the map, right of the sidebar, above the status bar
-        if self.kind_bytes.iter().any(|&b| b > 0) {
-            egui::TopBottomPanel::bottom("kind-legend")
-                .frame(
-                    egui::Frame::side_top_panel(&ctx.style())
-                        .fill(pal.panel)
-                        .inner_margin(egui::Margin::symmetric(10.0, 5.0)),
-                )
-                .show(ctx, |ui| sidebar::kind_legend(ui, self));
-        }
-        let canvas_fill = pal.canvas;
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::central_panel(&ctx.style())
-                    .fill(canvas_fill)
-                    .inner_margin(egui::Margin::same(0.0)),
-            )
-            .show(ctx, |ui| canvas::show(ui, self));
-
+        self.frame(ctx);
         dialogs::show(ctx, self);
         for id in self.focus_requests.drain(..) {
             ctx.memory_mut(|m| m.surrender_focus(id));
@@ -1476,6 +1686,166 @@ impl App {
         }
         if self.zoom.is_some() || self.focus_ring_animating() {
             ctx.request_repaint();
+        }
+        if !self.shown {
+            self.reveal(ctx);
+        }
+    }
+}
+
+impl App {
+    /// Open the window on its first finished frame. It starts hidden: the
+    /// colours, the font and the symbols come from the system on other
+    /// threads while the window is being created, and a frame drawn without
+    /// them is not one to show anyone. After `SHOW_TIMEOUT` it opens with
+    /// whatever has arrived, so a slow system delays the window, it never
+    /// loses it.
+    fn reveal(&mut self, ctx: &egui::Context) {
+        let waited = self.started.elapsed();
+        let complete = self.system_ready() && self.complete_since.is_some();
+        if complete || waited >= SHOW_TIMEOUT {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            self.shown = true;
+        } else {
+            if self.system_ready() {
+                self.complete_since = Some(Instant::now());
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    /// Whether everything the interface is drawn with has arrived: the system
+    /// font (installed, not just read), the accent colour and the symbols.
+    fn system_ready(&self) -> bool {
+        self.sys_fonts.is_some() && !self.fonts_dirty && crate::platform::ready()
+    }
+}
+
+impl App {
+    /// The parts of the window that stay where they are: the sidebar, the
+    /// strip at the top, the content area with the map and the legend in it,
+    /// and the status bar — laid out the way a window with a full-height
+    /// sidebar is laid out, with the content floating on the window's backdrop.
+    fn frame(&mut self, ctx: &egui::Context) {
+        let pal = *theme::palette_for(ctx.style().visuals.dark_mode);
+        let style = ctx.style();
+        let frame = |fill| {
+            egui::Frame::side_top_panel(&style)
+                .fill(fill)
+                .inner_margin(egui::Margin::ZERO)
+        };
+
+        // The window's backdrop shows wherever nothing else draws: round the
+        // content area, and under the sidebar and the strip at the top.
+        egui::Painter::new(ctx.clone(), egui::LayerId::background(), ctx.screen_rect())
+            .rect_filled(ctx.screen_rect(), 0.0, pal.sidebar);
+
+        // The sidebar runs the full height of the window, under the traffic
+        // lights; everything else is laid out in the column next to it.
+        let mut sidebar_edge: Option<f32> = None;
+        if !self.sidebar_hidden {
+            let side = egui::SidePanel::left("sidebar")
+                .resizable(true)
+                .default_width(268.0)
+                .width_range(220.0..=420.0)
+                .frame(frame(pal.sidebar).inner_margin(egui::Margin::symmetric(10.0, 0.0)))
+                .show(ctx, |ui| sidebar::show(ui, self));
+            sidebar_edge = Some(side.response.rect.right());
+        }
+        toolbar::show(ctx, self);
+
+        // The status bar belongs to the window's frame: below the content,
+        // on the backdrop, with a little information about what is shown.
+        egui::TopBottomPanel::bottom("status-bar")
+            .frame(frame(pal.sidebar).inner_margin(egui::Margin::symmetric(12.0, 0.0)))
+            .exact_height(metrics::STATUS_BAR)
+            .show(ctx, |ui| self.status_bar(ui));
+
+        // The content area: one rounded panel that floats on the backdrop,
+        // with the map in it and the legend of file kinds at its bottom edge.
+        let inset = egui::Margin::symmetric(metrics::CONTENT_INSET, 0.0);
+        let corner = metrics::CONTENT_CORNER;
+        let has_legend = self.kind_bytes.iter().any(|&b| b > 0);
+        let mut legend_rect: Option<egui::Rect> = None;
+        if has_legend {
+            let panel = egui::TopBottomPanel::bottom("kind-legend")
+                .frame(
+                    frame(pal.panel)
+                        .outer_margin(inset)
+                        .inner_margin(egui::Margin::symmetric(12.0, 0.0))
+                        .rounding(egui::Rounding {
+                            nw: 0.0,
+                            ne: 0.0,
+                            sw: corner,
+                            se: corner,
+                        }),
+                )
+                .show(ctx, |ui| sidebar::kind_legend(ui, self));
+            legend_rect = Some(panel.response.rect);
+        }
+        let map = egui::CentralPanel::default()
+            .frame(
+                egui::Frame::central_panel(&style)
+                    .fill(pal.canvas)
+                    .inner_margin(egui::Margin::ZERO)
+                    .outer_margin(inset)
+                    .rounding(egui::Rounding {
+                        nw: corner,
+                        ne: corner,
+                        sw: if has_legend { 0.0 } else { corner },
+                        se: if has_legend { 0.0 } else { corner },
+                    }),
+            )
+            .show(ctx, |ui| canvas::show(ui, self));
+
+        // What the content was drawn over: the corners of its rounded panel,
+        // and the hairline between the sidebar and everything else. Painted
+        // after the panels, in their own layer, so popups still cover them.
+        let window = ctx.screen_rect();
+        let over = egui::Painter::new(ctx.clone(), egui::LayerId::background(), window);
+        if let Some(x) = sidebar_edge {
+            over.vline(
+                x - 0.5,
+                0.0..=window.bottom(),
+                egui::Stroke::new(1.0_f32, pal.border),
+            );
+        }
+        let map_rect = map
+            .response
+            .rect
+            .shrink2(egui::Vec2::new(metrics::CONTENT_INSET, 0.0));
+        gfx::cover_corner(
+            &over,
+            map_rect.left_top(),
+            egui::vec2(1.0, 1.0),
+            corner,
+            pal.sidebar,
+        );
+        gfx::cover_corner(
+            &over,
+            map_rect.right_top(),
+            egui::vec2(-1.0, 1.0),
+            corner,
+            pal.sidebar,
+        );
+        let bottom = legend_rect.map_or(map_rect, |r| {
+            r.shrink2(egui::Vec2::new(metrics::CONTENT_INSET, 0.0))
+        });
+        if bottom.height() > 0.0 {
+            gfx::cover_corner(
+                &over,
+                bottom.left_bottom(),
+                egui::vec2(1.0, -1.0),
+                corner,
+                pal.sidebar,
+            );
+            gfx::cover_corner(
+                &over,
+                bottom.right_bottom(),
+                egui::vec2(-1.0, -1.0),
+                corner,
+                pal.sidebar,
+            );
         }
     }
 }
@@ -1525,29 +1895,42 @@ impl App {
         let typing = ctx.memory(|m| m.focused().is_some());
         self.was_typing = typing;
 
-        let (cmd_f, escape, backspace, enter, back, forward, up, rescan, quit) = ctx.input(|i| {
-            let cmd = if cfg!(target_os = "macos") {
-                i.modifiers.mac_cmd
-            } else {
-                i.modifiers.ctrl
-            };
-            let alt = i.modifiers.alt;
-            (
-                cmd && i.key_pressed(Key::F),
-                i.key_pressed(Key::Escape),
-                i.key_pressed(Key::Backspace),
-                i.key_pressed(Key::Enter),
-                (alt && i.key_pressed(Key::ArrowLeft)) || (cmd && i.key_pressed(Key::OpenBracket)),
-                (alt && i.key_pressed(Key::ArrowRight))
-                    || (cmd && i.key_pressed(Key::CloseBracket)),
-                cmd && i.key_pressed(Key::ArrowUp),
-                cmd && i.key_pressed(Key::R),
-                cmd && (i.key_pressed(Key::Q) || i.key_pressed(Key::W)),
-            )
-        });
+        let (cmd_f, escape, backspace, enter, back, forward, up, rescan, quit, sidebar) = ctx
+            .input(|i| {
+                let cmd = if cfg!(target_os = "macos") {
+                    i.modifiers.mac_cmd
+                } else {
+                    i.modifiers.ctrl
+                };
+                let alt = i.modifiers.alt;
+                (
+                    cmd && i.key_pressed(Key::F),
+                    i.key_pressed(Key::Escape),
+                    i.key_pressed(Key::Backspace),
+                    i.key_pressed(Key::Enter),
+                    (alt && i.key_pressed(Key::ArrowLeft))
+                        || (cmd && i.key_pressed(Key::OpenBracket)),
+                    (alt && i.key_pressed(Key::ArrowRight))
+                        || (cmd && i.key_pressed(Key::CloseBracket)),
+                    cmd && i.key_pressed(Key::ArrowUp),
+                    cmd && i.key_pressed(Key::R),
+                    cmd && (i.key_pressed(Key::Q) || i.key_pressed(Key::W)),
+                    // the Finder's shortcut for the sidebar
+                    i.modifiers.ctrl && cmd && i.key_pressed(Key::S),
+                )
+            });
 
         if cmd_f {
             self.focus_search = true;
+        }
+        if sidebar {
+            self.sidebar_hidden = !self.sidebar_hidden;
+            ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::COMMAND, Key::S));
+        }
+        // Esc closes the Contents window first, as it closes a sheet
+        if escape && self.list_view.is_some() && !menu_open {
+            self.list_view = None;
+            ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         }
         if modal {
             if escape {
@@ -1688,10 +2071,14 @@ impl App {
         }
     }
 
+    /// The strip under the content area: what is being scanned or what is
+    /// shown, and on the right how much of it there is. Small text, as the
+    /// Finder's status bar is.
     fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let p = theme::palette_for(ui.visuals().dark_mode);
-        ui.horizontal(|ui| {
-            ui.add_space(2.0);
+        let p = *theme::palette_for(ui.visuals().dark_mode);
+        let small = theme::size::SMALL;
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             let scanning: Vec<(u64, u64, f64, Option<Volume>, bool)> = self
                 .scanning_roots()
                 .map(|r| {
@@ -1705,9 +2092,7 @@ impl App {
                     )
                 })
                 .collect();
-            if !scanning.is_empty() {
-                ui.add(egui::Spinner::new().size(13.0))
-                    .on_hover_text("Scanning");
+            let text = if !scanning.is_empty() {
                 let bytes: u64 = scanning.iter().map(|s| s.0).sum();
                 let files: u64 = scanning.iter().map(|s| s.1).sum();
                 let secs = scanning
@@ -1738,16 +2123,28 @@ impl App {
                         ));
                     }
                 }
-                ui.label(egui::RichText::new(text).color(p.text_weak));
-            } else if let Some((s, _)) = &self.status {
-                ui.label(egui::RichText::new(s.clone()).color(p.text_weak));
-            } else if !self.roots.is_empty() {
-                ui.label(egui::RichText::new("Ready").color(p.text_faint));
+                ui.add(egui::Spinner::new().size(11.0).color(p.text_weak));
+                Some(text)
             } else {
-                ui.label(
-                    egui::RichText::new("Drop a folder anywhere to scan it").color(p.text_faint),
-                );
+                match &self.status {
+                    Some((s, _)) => Some(s.clone()),
+                    None if !self.roots.is_empty() => None,
+                    None => Some("Drop a folder anywhere to scan it".to_owned()),
+                }
+            };
+            if let Some(text) = text {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(text)
+                            .size(small)
+                            .family(num())
+                            .color(p.text_weak),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text("Nothing is ever written to disk: no logs, no history, no settings");
             }
+
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let panics = LAST_PANIC.lock().map(|p| p.len()).unwrap_or(0);
                 if panics > self.last_panic_count {
@@ -1757,15 +2154,25 @@ impl App {
                     );
                 }
                 if panics > 0 {
-                    ui.label(
-                        egui::RichText::new(format!("{panics} internal error(s)")).color(p.danger),
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("{panics} internal error(s)"))
+                                .size(small)
+                                .color(p.danger),
+                        )
+                        .truncate(),
                     )
                     .on_hover_text(LAST_PANIC.lock().map(|p| p.join("\n")).unwrap_or_default());
                 }
-                if self.dropped > 0 {
-                    ui.label(
-                        egui::RichText::new(format!("{} orphaned", human_count(self.dropped)))
-                            .color(p.warning),
+                let dropped = self.feed.dropped();
+                if dropped > 0 {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("{} orphaned", human_count(dropped)))
+                                .size(small)
+                                .color(p.warning),
+                        )
+                        .truncate(),
                     )
                     .on_hover_text("Entries whose parent folder vanished before they were read");
                 }
@@ -1780,21 +2187,26 @@ impl App {
                     let dirs: u64 = self
                         .roots
                         .iter()
-                        .map(|r| self.arena.nodes[r.node as usize].dirs)
+                        .map(|r| u64::from(self.arena.nodes[r.node as usize].dirs))
                         .sum();
                     let total: u64 = self
                         .roots
                         .iter()
                         .map(|r| self.arena.nodes[r.node as usize].size)
                         .sum();
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} · {} files · {} folders",
-                            human_size(total),
-                            human_count(files),
-                            human_count(dirs)
-                        ))
-                        .color(p.text_weak),
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!(
+                                "{} · {} files · {} folders",
+                                human_size(total),
+                                human_count(files),
+                                human_count(dirs)
+                            ))
+                            .size(small)
+                            .family(num())
+                            .color(p.text_weak),
+                        )
+                        .truncate(),
                     )
                     .on_hover_text(format!(
                         "{} tree entries in memory (~{} MB)",

@@ -57,6 +57,17 @@ engine) are welcome — open an issue first so we agree on the approach.
 - **Sizes must match `du -l`.** If a change alters the byte total of a scan,
   it is wrong, or it is a bug fix — prove which with a before/after against
   `du -l`.
+- **A frame is a budget.** The interface thread has about 8 ms a frame on a
+  120 Hz display, and less on a slower Mac. Run `snout --bench DemoDisk`
+  before and after a change that touches the interface or the scanner:
+  with `--headless` it measures off screen, which compares like with like;
+  without it, it opens a window and reports what a frame really costs on
+  screen. If the average frame during a scan moves by more than the
+  run-to-run noise, find out why before you push.
+- **Ask macOS first.** For anything the system has a convention for — a
+  font weight, the height of a control, a symbol, a colour — use the
+  system's (`theme.rs` and `platform.rs`); draw your own only where macOS
+  has no equivalent.
 - Keep the UI calm: fewer colours, fewer controls, readable labels.
 
 ## Reporting bugs

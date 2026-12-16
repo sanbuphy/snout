@@ -24,15 +24,26 @@ License texts: [`LICENSE-MIT`](third_party/getattrlistbulk/LICENSE-MIT) and
 
 The Inter typeface by Rasmus Andersson, licensed under the **SIL Open Font
 License 1.1**. The full text is in [`assets/fonts/OFL-Inter.txt`](assets/fonts/OFL-Inter.txt).
+It is the fallback: snout sets its interface in it only on a Mac whose
+system font cannot be read.
+
+## The system's font and symbols
+
+San Francisco and SF Symbols belong to Apple. snout asks macOS for them
+while it runs — and instances the weights it needs from the system's own
+font file, in memory — and ships neither.
 
 ## Rust crates
 
 The binary links a number of crates from [crates.io](https://crates.io) — among
 them [egui](https://github.com/emilk/egui) (MIT OR Apache-2.0),
 [wgpu](https://github.com/gfx-rs/wgpu) (MIT OR Apache-2.0),
+[objc2](https://github.com/madsmtm/objc2) (MIT),
 [jwalk](https://github.com/Byron/jwalk) (MIT), [trash](https://github.com/Byron/trash-rs)
 (MIT OR Apache-2.0), [aho-corasick](https://github.com/BurntSushi/aho-corasick)
-(MIT OR Unlicense), [mimalloc](https://github.com/microsoft/mimalloc) (MIT) and
+(MIT OR Unlicense), [mimalloc](https://github.com/microsoft/mimalloc) (MIT),
+[ttf-parser](https://github.com/harfbuzz/ttf-parser) (MIT OR Apache-2.0),
+[oxifont-subset](https://github.com/cool-japan/oxifont) (Apache-2.0) and
 [rfd](https://github.com/PolyMeilex/rfd) (MIT). The exact versions are pinned
 in `Cargo.lock`; each crate carries its own license text in its source
 distribution.

@@ -4,6 +4,69 @@ All notable changes to snout are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [SemVer](https://semver.org/).
 
+## [0.2.0] — 2026-12-16
+
+### Changed
+
+- **The interface looks like a Mac app.** A unified toolbar with the folder
+  path in the middle and the search field on the right; a source-list
+  sidebar with Favorites, Locations and the largest files; the system font
+  (San Francisco, at the weights the interface uses, with digits that line
+  up in a column); SF Symbols for every icon; the accent colour picked in
+  System Settings, read the way it looks in dark and in light; and the
+  measures macOS uses for controls, rows and windows. Dialogs are alerts,
+  the right-click menu is a menu, the contents browser has the title strip
+  of a window.
+- The window opens on its first finished frame — fonts, colours and symbols
+  in — instead of appearing first and filling in afterwards.
+- View options live in the toolbar's `…` menu: Show Files, Show Free Space,
+  Appearance (System / Light / Dark) and Merge Items Smaller Than. They
+  apply at once and are never saved.
+- The scanner runs one walker per core (it ran one and a half, up to 24).
+  More walkers than cores did not read any faster and cost the interface
+  thread: at 15 walkers the average frame took two and a half times what it
+  takes at four, and the slow ones six.
+
+### Performance
+
+Measured with `snout --bench` on an Apple M4 (ten cores), on a demo disk of
+481,471 entries. A frame while the scan fills the map, off screen:
+
+| | 0.1.1 | 0.2.0 |
+|---|---:|---:|
+| Average | 9.0 ms | **4.8 ms** |
+| 95th percentile | 22.9 ms | **15.1 ms** |
+| Worst frame | 93.2 ms | **24.9 ms** |
+
+In a window on screen — where macOS gives a process the priority it does
+not get off screen — the same frames take 2.2 ms on average, 4.7 at the
+95th percentile and 14.7 at worst, and 3 of 215 miss one refresh of a
+120 Hz display. Once the tree is in, a frame with the pointer moving over
+the map went from 0.66 to 0.48 ms, a relayout from 1.61 to 1.46, and a
+search keystroke from 4.8 to 3.4 ms.
+
+- The sorted order of a folder's children is remembered from one frame to
+  the next and checked against the tree, instead of being sorted again
+  every frame.
+- Scan results reach the tree under a budget of 3 ms per frame, in order:
+  no frame is monopolised, and no folder is ever shown half filled.
+- The largest-files list, the totals per file type and the search results
+  are extended as entries arrive, instead of being recomputed from the
+  whole tree every frame; only a removal recomputes.
+- Each node of the tree is exactly one cache line, and the arena hands them
+  out in chunks that never move.
+- The first colour, the first symbol and the font instances are asked for on
+  a second thread while the window is being created. Symbols are drawn
+  straight into a bitmap instead of taking the detour through TIFF and
+  PNG: about 1 ms each instead of 10.
+
+### Added
+
+- `snout --bench PATH` measures what a frame costs: off screen with
+  `--headless`, otherwise in a real window that opens, scans, zooms and
+  closes by itself.
+- `⌃⌘S` shows or hides the sidebar, as it does in the Finder.
+
 ## [0.1.1] — 2026-12-16
 
 ### Fixed

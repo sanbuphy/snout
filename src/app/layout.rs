@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use eframe::egui::{Pos2, Rect, Vec2};
 
-use crate::kind::{self, Kind};
+use crate::kind::Kind;
 use crate::scan::{Arena, Node};
 use crate::treemap;
 
@@ -65,27 +65,100 @@ pub fn header_h(r: Rect) -> f32 {
     }
 }
 
-pub fn sort_children(arena: &Arena, v: &mut [u32]) {
-    v.sort_by(|&a, &b| {
-        let (x, y) = (&arena.nodes[a as usize], &arena.nodes[b as usize]);
-        y.size.cmp(&x.size).then_with(|| x.name.cmp(&y.name))
-    });
+/// A folder's child with all the layout asks of it: how big, which node,
+/// and whether it is a folder itself. Kept together on purpose — sorting
+/// these sorts neighbouring keys, it does not walk through the tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kid {
+    pub size: u64,
+    pub node: u32,
+    pub is_dir: bool,
 }
 
-/// Children of a node, largest first. Sorted orders are cached per node and
-/// invalidated by the owner whenever the tree changes under it.
-pub fn sorted_children(arena: &Arena, idx: u32, cache: &mut HashMap<u32, Vec<u32>>) -> Vec<u32> {
-    if let Some(v) = cache.get(&idx) {
-        return v.clone();
+fn kid(n: &Node, node: u32) -> Kid {
+    Kid {
+        size: n.size,
+        node,
+        is_dir: n.is_dir,
     }
-    let mut v = arena.child_list(idx);
-    sort_children(arena, &mut v);
-    cache.insert(idx, v.clone());
-    v
 }
 
-fn include_node(n: &Node, show_files: bool) -> bool {
-    n.size > 0 && (n.is_dir || show_files)
+/// Largest first; ties go to the earlier node, so nothing flickers between
+/// two frames or two scans.
+fn larger_first(a: &Kid, b: &Kid) -> std::cmp::Ordering {
+    b.size.cmp(&a.size).then(a.node.cmp(&b.node))
+}
+
+/// The children of one folder as they were last laid out: a memo of their
+/// order. Sizes change while a scan runs and children keep arriving, so a
+/// memo is checked against the tree every time it is used, and corrected only
+/// where it has gone wrong — which, frame to frame, is a small minority of
+/// folders (files never change, and a folder rarely overtakes its next
+/// bigger sibling within a frame or two).
+#[derive(Default)]
+struct Kids {
+    /// the children in insertion order, with the sizes they were last seen at
+    seen: Vec<Kid>,
+    /// positions into `seen`, largest first
+    order: Vec<u32>,
+    /// `seen` in `order`, ready to be handed out
+    sorted: Vec<Kid>,
+}
+
+/// What one layout leaves for the next: the order memos, and a buffer to
+/// read children into so they are not allocated for every folder.
+#[derive(Default)]
+pub struct Memos {
+    folders: HashMap<u32, Kids>,
+    buffer: Vec<Kid>,
+}
+
+impl Memos {
+    /// Forget every memo (the tree changed in a way the checks would not
+    /// notice, or the memos are simply no longer wanted).
+    pub fn clear(&mut self) {
+        self.folders.clear();
+    }
+
+    /// Children of `idx`, largest first.
+    pub fn children(&mut self, arena: &Arena, idx: u32) -> Vec<Kid> {
+        let buffer = &mut self.buffer;
+        buffer.clear();
+        let mut c = arena.nodes[idx as usize].first_child;
+        while let Some(i) = c.get() {
+            let n = &arena.nodes[i as usize];
+            buffer.push(kid(n, i));
+            c = n.next_sibling;
+        }
+        let memo = self.folders.entry(idx).or_default();
+        if *buffer == memo.seen {
+            return memo.sorted.clone();
+        }
+        // Children are appended, so the ones seen before keep their positions
+        // unless one was detached.
+        let same_nodes = buffer.len() == memo.seen.len()
+            && buffer.iter().zip(&memo.seen).all(|(a, b)| a.node == b.node);
+        let still_sorted = same_nodes
+            && memo.order.windows(2).all(|w| {
+                larger_first(&buffer[w[0] as usize], &buffer[w[1] as usize])
+                    != std::cmp::Ordering::Greater
+            });
+        if !still_sorted {
+            memo.order.clear();
+            memo.order.extend(0..buffer.len() as u32);
+            memo.order
+                .sort_unstable_by(|&a, &b| larger_first(&buffer[a as usize], &buffer[b as usize]));
+        }
+        memo.sorted.clear();
+        memo.sorted
+            .extend(memo.order.iter().map(|&p| buffer[p as usize]));
+        std::mem::swap(&mut memo.seen, buffer);
+        memo.sorted.clone()
+    }
+}
+
+fn include(k: &Kid, show_files: bool) -> bool {
+    k.size > 0 && (k.is_dir || show_files)
 }
 
 /// Lay out the current view inside `bounds`.
@@ -95,22 +168,24 @@ pub fn build(
     current: Option<u32>,
     bounds: Rect,
     opts: Opts,
-    cache: &mut HashMap<u32, Vec<u32>>,
+    memos: &mut Memos,
     matcher: Option<&Matcher>,
 ) -> Vec<Cell> {
-    let view_children: Vec<u32> = match current {
+    let view_children: Vec<Kid> = match current {
         None => {
-            let mut v: Vec<u32> = roots.iter().map(|r| r.node).collect();
-            sort_children(arena, &mut v);
+            let mut v: Vec<Kid> = roots
+                .iter()
+                .map(|r| kid(&arena.nodes[r.node as usize], r.node))
+                .collect();
+            v.sort_unstable_by(larger_first);
             v
         }
-        Some(i) => sorted_children(arena, i, cache),
+        Some(i) => memos.children(arena, i),
     };
     let mut total: u64 = view_children
         .iter()
-        .copied()
-        .filter(|&i| include_node(&arena.nodes[i as usize], opts.show_files))
-        .map(|i| arena.nodes[i as usize].size)
+        .filter(|k| include(k, opts.show_files))
+        .map(|k| k.size)
         .sum();
     // The view of a whole volume includes its free space as a real-sized
     // block. A folder's map shows only what was scanned: a 13 GiB folder on a
@@ -131,7 +206,7 @@ pub fn build(
     }
 
     let mut cells = Vec::new();
-    let mut scratch: Vec<u32> = Vec::new();
+    let mut tail_items: Vec<u32> = Vec::new();
     layout_level(
         arena,
         &view_children,
@@ -140,8 +215,8 @@ pub fn build(
         opts,
         free_bytes,
         &mut cells,
-        cache,
-        &mut scratch,
+        memos,
+        &mut tail_items,
     );
 
     if let Some(m) = matcher {
@@ -158,7 +233,7 @@ pub fn build(
 
 #[derive(Clone, Copy)]
 enum Tag {
-    Item(u32),
+    Item(Kid),
     Tiny(u64, u32),
     Free(u64),
 }
@@ -167,20 +242,19 @@ enum Tag {
 #[allow(clippy::too_many_arguments)]
 fn layout_level(
     arena: &Arena,
-    children: &[u32],
+    children: &[Kid],
     rect: Rect,
     view_total: u64,
     opts: Opts,
     free_bytes: Option<u64>,
     cells: &mut Vec<Cell>,
-    cache: &mut HashMap<u32, Vec<u32>>,
+    memos: &mut Memos,
     tail_items: &mut Vec<u32>,
 ) {
-    let mut items: Vec<(f64, u32)> = children
+    let mut items: Vec<Kid> = children
         .iter()
+        .filter(|k| include(k, opts.show_files))
         .copied()
-        .filter(|&i| include_node(&arena.nodes[i as usize], opts.show_files))
-        .map(|i| (arena.nodes[i as usize].size as f64, i))
         .collect();
     if items.is_empty() {
         return;
@@ -193,32 +267,36 @@ fn layout_level(
     let mut tiny: Option<(u64, u32)> = None;
     tail_items.clear();
     if opts.tiny_px > 0.0 && rect.area() > 0.0 && items.len() > 12 {
-        let level_total: f64 = items.iter().map(|x| x.0).sum();
+        let level_total: f64 = items.iter().map(|k| k.size as f64).sum();
         let side = opts.tiny_px as f64;
         let threshold = level_total * side * side / rect.area() as f64;
-        if let Some(k) = items.iter().position(|&(s, _)| s < threshold) {
-            let tail_count = (items.len() - k) as u32;
-            if tail_count >= 8 {
-                let tail_sum: f64 = items[k..].iter().map(|x| x.0).sum();
-                *tail_items = items[k..].iter().map(|&(_, i)| i).collect();
-                items.truncate(k);
-                if tail_sum > 0.0 {
-                    tiny = Some((tail_sum as u64, tail_count));
-                }
+        let k = items.partition_point(|k| k.size as f64 >= threshold);
+        let tail_count = (items.len() - k) as u32;
+        if tail_count >= 8 {
+            let tail_sum: u64 = items[k..].iter().map(|k| k.size).sum();
+            tail_items.extend(items[k..].iter().map(|k| k.node));
+            items.truncate(k);
+            if tail_sum > 0 {
+                tiny = Some((tail_sum, tail_count));
             }
         }
     }
 
     // combined entries keep squarify's sorted-descending precondition while
     // mixing real items with the synthetic tiny/free trailers
-    let mut entries: Vec<(f64, Tag)> = items.iter().map(|&(s, i)| (s, Tag::Item(i))).collect();
+    let mut entries: Vec<(f64, Tag)> = items
+        .iter()
+        .map(|k| (k.size as f64, Tag::Item(*k)))
+        .collect();
     if let Some((bytes, count)) = tiny {
         entries.push((bytes as f64, Tag::Tiny(bytes, count)));
     }
     if let Some(f) = free_bytes {
         entries.push((f as f64, Tag::Free(f)));
     }
-    entries.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    if entries.len() > 1 {
+        entries.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    }
     let weights: Vec<f64> = entries.iter().map(|x| x.0).collect();
     let rects = treemap::squarify(
         &weights,
@@ -271,23 +349,19 @@ fn layout_level(
                 }
                 continue;
             }
-            Tag::Item(idx) => {
+            Tag::Item(kid) => {
                 let r = to_rect(rects[k]);
                 if r.width() < min || r.height() < min {
                     continue;
                 }
+                let idx = kid.node;
                 let n = &arena.nodes[idx as usize];
-                let kind = if n.is_dir {
-                    kind::package_kind(&n.name).unwrap_or(Kind::Other)
-                } else {
-                    kind::kind_of(&n.name)
-                };
                 let cell = Cell {
                     node: Some(idx),
                     rect: r,
                     frac,
                     has_inner: false,
-                    kind,
+                    kind: n.kind,
                     tiny: None,
                     tiny_items: Vec::new(),
                     free: false,
@@ -297,18 +371,18 @@ fn layout_level(
                 // but only when their children really are what fills them
                 // (a folder that is mostly its own directory entry, holding a
                 // stray tiny file, is shown as one tile)
-                if n.is_dir
+                if kid.is_dir
                     && n.first_child.is_some()
                     && r.width() >= MIN_EXPAND
                     && r.height() >= MIN_EXPAND
                 {
-                    let kids = sorted_children(arena, idx, cache);
+                    let kids = memos.children(arena, idx);
                     let kids_sum: u64 = kids
                         .iter()
-                        .filter(|&&c| include_node(&arena.nodes[c as usize], opts.show_files))
-                        .map(|&c| arena.nodes[c as usize].size)
+                        .filter(|k| include(k, opts.show_files))
+                        .map(|k| k.size)
                         .sum();
-                    if kids_sum > 0 && kids_sum.saturating_mul(2) >= n.size {
+                    if kids_sum > 0 && kids_sum.saturating_mul(2) >= kid.size {
                         cells.push(Cell {
                             has_inner: true,
                             ..cell
@@ -317,7 +391,7 @@ fn layout_level(
                         inner.min.y += header_h(r);
                         let before = cells.len();
                         layout_level(
-                            arena, &kids, inner, view_total, opts, None, cells, cache, tail_items,
+                            arena, &kids, inner, view_total, opts, None, cells, memos, tail_items,
                         );
                         // every child is too small to draw: show the folder as
                         // one solid tile instead of an empty frame
@@ -365,7 +439,7 @@ mod tests {
     fn cells_cover_the_view_without_leaving_it() {
         let (arena, r) = arena_with_sizes(&(1u64..=400).map(|i| 1000 * i * i).collect::<Vec<_>>());
         let bounds = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(900.0, 600.0));
-        let mut cache = HashMap::new();
+        let mut cache = Memos::default();
         let cells = build(&arena, &[], Some(r), bounds, opts(), &mut cache, None);
         assert!(cells.len() >= 12);
         for c in &cells {
@@ -400,7 +474,7 @@ mod tests {
         a.insert(r, "Empty-ish".into(), 900_000_000, true);
         a.insert(r + 3, "tiny.txt".into(), 3, false);
         let bounds = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(1000.0, 700.0));
-        let mut cache = HashMap::new();
+        let mut cache = Memos::default();
         let cells = build(&a, &[], Some(r), bounds, opts(), &mut cache, None);
         let folder = cells
             .iter()
@@ -446,7 +520,7 @@ mod tests {
         a.insert(d, "bin".into(), 10, false);
         a.insert(r, "big".into(), 100_000_000, false);
         let bounds = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(400.0, 200.0));
-        let mut cache = HashMap::new();
+        let mut cache = Memos::default();
         let cells = build(&a, &[], Some(r), bounds, opts(), &mut cache, None);
         let folder = cells.iter().find(|c| c.node == Some(d)).unwrap();
         assert!(!folder.has_inner);
@@ -459,7 +533,7 @@ mod tests {
         arena.nodes[r as usize + 1].name = "Report.PDF".into();
         let m = crate::app::Matcher::new("pdf");
         let bounds = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(300.0, 200.0));
-        let mut cache = HashMap::new();
+        let mut cache = Memos::default();
         let cells = build(&arena, &[], Some(r), bounds, opts(), &mut cache, Some(&m));
         let hits: Vec<u32> = cells
             .iter()

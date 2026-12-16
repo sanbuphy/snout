@@ -1,15 +1,21 @@
-//! Hand-drawn vector icons and small painting helpers. Everything is painted
-//! with primitives — lines, circles, polygons — so it stays crisp at any
-//! scale and needs no icon font.
+//! The controls of macOS, drawn on egui's painter with the system's measures
+//! and the system's own symbols: a push button, a toolbar item, a segmented
+//! control, a text field's frame, a tooltip, a menu's frame.
 
 use eframe::egui;
-use egui::{Color32, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Vec2};
+use egui::{
+    Color32, ColorImage, FontId, Painter, Pos2, Rect, Response, Sense, Stroke, TextureHandle,
+    TextureOptions, Vec2,
+};
 
-use crate::theme::{palette_for, semibold, Palette};
-use crate::treemap;
+use crate::platform::{self, Weight};
+use crate::theme::{self, metrics, num, palette_for, semibold, Palette};
 
+/// A symbol of the system's set (SF Symbols), with the weight the system
+/// draws it at in the same place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
+    Sidebar,
     Back,
     Forward,
     Up,
@@ -18,212 +24,73 @@ pub enum Icon {
     Trash,
     Refresh,
     Close,
-    Settings,
     List,
-    Sun,
-    Moon,
     Locate,
     Eye,
     Disk,
     Copy,
+    Home,
+    Downloads,
+    Documents,
+    Applications,
+    SortUp,
+    SortDown,
+    Check,
+    Clear,
+    Chevron,
+    More,
 }
 
-fn pts(c: Pos2, h: f32, v: &[(f32, f32)]) -> Vec<Pos2> {
-    v.iter()
-        .map(|&(x, y)| c + Vec2::new(x * h, y * h))
-        .collect()
+impl Icon {
+    fn symbol(self) -> (&'static str, Weight) {
+        use platform::{BOLD, MEDIUM, REGULAR, SEMIBOLD};
+        match self {
+            Icon::Sidebar => ("sidebar.leading", MEDIUM),
+            Icon::Back => ("chevron.backward", SEMIBOLD),
+            Icon::Forward => ("chevron.forward", SEMIBOLD),
+            Icon::Up => ("arrow.up", MEDIUM),
+            Icon::Search => ("magnifyingglass", MEDIUM),
+            Icon::Folder => ("folder", MEDIUM),
+            Icon::Trash => ("trash", MEDIUM),
+            Icon::Refresh => ("arrow.clockwise", MEDIUM),
+            Icon::Close => ("xmark", SEMIBOLD),
+            Icon::List => ("list.bullet", MEDIUM),
+            Icon::Locate => ("scope", MEDIUM),
+            Icon::Eye => ("eye", MEDIUM),
+            Icon::Disk => ("internaldrive", MEDIUM),
+            Icon::Copy => ("doc.on.doc", MEDIUM),
+            Icon::Home => ("house", MEDIUM),
+            Icon::Downloads => ("arrow.down.circle", MEDIUM),
+            Icon::Documents => ("doc.richtext", MEDIUM),
+            Icon::Applications => ("square.grid.2x2", MEDIUM),
+            Icon::SortUp => ("chevron.up", SEMIBOLD),
+            Icon::SortDown => ("chevron.down", SEMIBOLD),
+            Icon::Check => ("checkmark", BOLD),
+            Icon::Clear => ("xmark.circle.fill", REGULAR),
+            Icon::Chevron => ("chevron.right", SEMIBOLD),
+            Icon::More => ("ellipsis", BOLD),
+        }
+    }
 }
 
-fn polyline(p: &Painter, c: Pos2, h: f32, v: &[(f32, f32)], w: f32, color: Color32) {
-    p.add(Shape::line(pts(c, h, v), Stroke::new(w, color)));
-}
-
-fn polygon(p: &Painter, c: Pos2, h: f32, v: &[(f32, f32)], color: Color32) {
-    p.add(Shape::convex_polygon(pts(c, h, v), color, Stroke::NONE));
-}
-
-/// Points on a circle arc from angle `a0` to `a1` (radians), inclusive.
-fn arc(c: Pos2, r: f32, a0: f32, a1: f32, n: usize) -> Vec<Pos2> {
-    (0..=n)
-        .map(|i| {
-            let a = a0 + (a1 - a0) * i as f32 / n as f32;
-            c + Vec2::new(a.cos() * r, a.sin() * r)
-        })
-        .collect()
-}
-
-/// Paint `icon` centered at `center`, `size` points wide.
-pub fn icon(p: &Painter, i: Icon, center: Pos2, size: f32, color: Color32) {
-    let h = size * 0.5;
-    let w = (size * 0.11).clamp(1.2, 2.2);
-    let c = center;
-    match i {
-        Icon::Back => polyline(
-            p,
-            c,
-            h,
-            &[(-0.12, -0.6), (-0.66, 0.0), (-0.12, 0.6)],
-            w,
-            color,
-        ),
-        Icon::Forward => polyline(p, c, h, &[(0.12, -0.6), (0.66, 0.0), (0.12, 0.6)], w, color),
-        Icon::Up => {
-            polyline(p, c, h, &[(0.0, 0.7), (0.0, -0.7)], w, color);
-            polyline(
-                p,
-                c,
-                h,
-                &[(-0.58, -0.08), (0.0, -0.68), (0.58, -0.08)],
-                w,
+/// Paint the symbol for `icon` with its centre at `center`, drawn `points`
+/// big — the size the system would give it. The texture is made once per size.
+pub fn icon(p: &Painter, icon: Icon, center: Pos2, points: f32, color: Color32) {
+    let (name, weight) = icon.symbol();
+    let id = egui::Id::new(("symbol", name, weight.to_bits(), points.to_bits()));
+    match platform::texture(p.ctx(), id, name, points, weight) {
+        Some((texture, size)) => {
+            let rect = Rect::from_center_size(center, size);
+            p.image(
+                texture.id(),
+                rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                 color,
             );
         }
-        Icon::Search => {
-            let k = c + Vec2::new(-0.16 * h, -0.16 * h);
-            p.add(Shape::line(
-                arc(k, 0.6 * h, 0.0, std::f32::consts::TAU, 32),
-                Stroke::new(w, color),
-            ));
-            polyline(p, c, h, &[(0.28, 0.28), (0.72, 0.72)], w, color);
-        }
-        Icon::Close => {
-            polyline(p, c, h, &[(-0.52, -0.52), (0.52, 0.52)], w, color);
-            polyline(p, c, h, &[(-0.52, 0.52), (0.52, -0.52)], w, color);
-        }
-        Icon::Folder => polyline(
-            p,
-            c,
-            h,
-            &[
-                (-0.82, 0.52),
-                (-0.82, -0.46),
-                (-0.72, -0.56),
-                (-0.22, -0.56),
-                (-0.08, -0.4),
-                (0.72, -0.4),
-                (0.82, -0.3),
-                (0.82, 0.52),
-            ],
-            w,
-            color,
-        ),
-        Icon::Trash => {
-            polyline(p, c, h, &[(-0.66, -0.5), (0.66, -0.5)], w, color);
-            polyline(p, c, h, &[(-0.2, -0.74), (0.2, -0.74)], w, color);
-            polyline(
-                p,
-                c,
-                h,
-                &[(-0.5, -0.28), (-0.42, 0.72), (0.42, 0.72), (0.5, -0.28)],
-                w,
-                color,
-            );
-            polyline(p, c, h, &[(-0.17, -0.06), (-0.15, 0.48)], w * 0.8, color);
-            polyline(p, c, h, &[(0.17, -0.06), (0.15, 0.48)], w * 0.8, color);
-        }
-        Icon::Refresh => {
-            // open ring with an arrow head where it ends
-            let ring = arc(c, 0.62 * h, -2.2, 2.6, 30);
-            p.add(Shape::line(ring, Stroke::new(w, color)));
-            let tip = c + Vec2::new(2.6f32.cos() * 0.62 * h, 2.6f32.sin() * 0.62 * h);
-            polygon(
-                p,
-                tip,
-                h * 0.26,
-                &[(-0.1, 1.1), (1.5, 0.1), (-1.3, -0.5)],
-                color,
-            );
-        }
-        // three sliders, the usual "view options" glyph (a cog reads as a
-        // sun next to the theme button)
-        Icon::Settings => {
-            for (y, knob) in [(-0.62, 0.36), (0.0, -0.3), (0.62, 0.12)] {
-                polyline(p, c, h, &[(-0.92, y), (knob - 0.3, y)], w, color);
-                polyline(p, c, h, &[(knob + 0.3, y), (0.92, y)], w, color);
-                p.circle_filled(c + Vec2::new(knob * h, y * h), 0.24 * h, color);
-            }
-        }
-        Icon::List => {
-            for (y, len) in [(-0.56, 0.74), (0.0, 0.74), (0.56, 0.74)] {
-                p.circle_filled(c + Vec2::new(-0.78 * h, y * h), w * 0.62, color);
-                polyline(p, c, h, &[(-0.48, y), (len, y)], w, color);
-            }
-        }
-        Icon::Sun => {
-            let ring = arc(c, 0.36 * h, 0.0, std::f32::consts::TAU, 24);
-            p.add(Shape::line(ring, Stroke::new(w, color)));
-            for k in 0..8 {
-                let a = k as f32 * std::f32::consts::TAU / 8.0;
-                let d = Vec2::new(a.cos(), a.sin());
-                polyline(
-                    p,
-                    c,
-                    h,
-                    &[(0.56 * d.x, 0.56 * d.y), (0.82 * d.x, 0.82 * d.y)],
-                    w,
-                    color,
-                );
-            }
-        }
-        Icon::Moon => {
-            // crescent: outer arc of one circle, inner arc of a second one
-            let mut v = Vec::new();
-            for pnt in arc(c, 0.74 * h, 0.94, std::f32::consts::TAU - 0.94, 26) {
-                v.push(pnt);
-            }
-            let k = c + Vec2::new(0.42 * h, 0.0);
-            for pnt in arc(k, 0.60 * h, std::f32::consts::TAU - 0.92, 0.92, 22) {
-                v.push(pnt);
-            }
-            p.add(Shape::convex_polygon(v, color, Stroke::NONE));
-        }
-        Icon::Locate => {
-            // crosshair
-            let ring = arc(c, 0.5 * h, 0.0, std::f32::consts::TAU, 24);
-            p.add(Shape::line(ring, Stroke::new(w, color)));
-            polyline(p, c, h, &[(0.0, -0.84), (0.0, -0.3)], w, color);
-            polyline(p, c, h, &[(0.0, 0.3), (0.0, 0.84)], w, color);
-            polyline(p, c, h, &[(-0.84, 0.0), (-0.3, 0.0)], w, color);
-            polyline(p, c, h, &[(0.3, 0.0), (0.84, 0.0)], w, color);
-            p.circle_filled(c, w * 0.6, color);
-        }
-        Icon::Eye => {
-            // lens outline with a pupil
-            let mut v = Vec::new();
-            for i in 0..=20 {
-                let t = i as f32 / 20.0;
-                let x = -0.82 + 1.64 * t;
-                let y = -0.5 * (std::f32::consts::PI * (t - 0.5)).sin() * 0.72;
-                v.push(c + Vec2::new(x * h, y * h));
-            }
-            for i in (0..=20).rev() {
-                let t = i as f32 / 20.0;
-                let x = -0.82 + 1.64 * t;
-                let y = 0.5 * (std::f32::consts::PI * (t - 0.5)).sin() * 0.72;
-                v.push(c + Vec2::new(x * h, y * h));
-            }
-            p.add(Shape::closed_line(v, Stroke::new(w, color)));
-            p.circle_stroke(c, 0.26 * h, Stroke::new(w, color));
-        }
-        Icon::Disk => {
-            let r = Rect::from_center_size(c, Vec2::new(1.7 * h, 1.15 * h));
-            // a rounded drive: body + status light
-            p.rect_stroke(r, 2.5, Stroke::new(w, color));
-            p.circle_filled(
-                Pos2::new(r.right() - 0.42 * h, r.center().y),
-                w * 0.55,
-                color,
-            );
-        }
-        Icon::Copy => {
-            // two overlapping sheets: the back one is open toward the front
-            polyline(p, c, h, &[(0.85, -0.95), (0.85, -0.3)], w, color);
-            polyline(p, c, h, &[(0.2, -0.95), (0.85, -0.95)], w, color);
-            let f = Rect::from_center_size(
-                c + Vec2::new(-0.25 * h, 0.25 * h),
-                Vec2::new(1.1 * h, 1.3 * h),
-            );
-            p.rect_stroke(f, 2.0, Stroke::new(w, color));
+        None => {
+            // a system without that symbol: a dot, so the control is still there
+            p.circle_filled(center, (points * 0.22).max(1.5), color);
         }
     }
 }
@@ -305,200 +172,524 @@ pub fn text_galley(
     })
 }
 
-/// The app mark: a miniature squarified treemap (the output of the very
-/// algorithm the app is built on) on a dark rounded tile.
-pub fn draw_logo(p: &Painter, rect: Rect, rounding: f32, pal: &Palette) {
-    let bg = Color32::from_rgb(0x16, 0x17, 0x1C);
-    p.rect_filled(rect, rounding, bg);
-    p.rect_stroke(
-        rect,
-        rounding,
-        Stroke::new(1.0_f32, Color32::from_white_alpha(26)),
-    );
-    let inner = rect.shrink(rect.width() * 0.13);
-    let weights = [36.0, 21.0, 15.0, 12.0, 9.0, 7.0];
-    let layout = treemap::squarify(
-        &weights,
-        treemap::Rect {
-            x: inner.min.x,
-            y: inner.min.y,
-            w: inner.width(),
-            h: inner.height(),
-        },
-    );
-    let gap = rect.width() * 0.022;
-    let colors = [
-        pal.kind[crate::kind::Kind::Video.index()],
-        pal.kind[crate::kind::Kind::Image.index()],
-        pal.kind[crate::kind::Kind::Audio.index()],
-        pal.kind[crate::kind::Kind::Archive.index()],
-        pal.kind[crate::kind::Kind::Document.index()],
-        pal.kind[crate::kind::Kind::Code.index()],
-    ];
-    for (k, r) in layout.iter().enumerate() {
-        let rr = Rect::from_min_size(
-            Pos2::new(r.x + gap * 0.5, r.y + gap * 0.5),
-            Vec2::new((r.w - gap).max(0.0), (r.h - gap).max(0.0)),
-        );
-        p.rect_filled(rr, rounding * 0.3, colors[k % colors.len()]);
-    }
+/// The kinds a push button comes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    /// bordered, for everything that is not the way forward
+    Regular,
+    /// filled with the accent colour: the default button
+    Accent,
+    /// bordered, with its title in red: an action that cannot be undone, the
+    /// way an alert offers it
+    Destructive,
 }
 
-/// A square, borderless button holding one icon.
-pub fn icon_button(ui: &mut egui::Ui, i: Icon, enabled: bool, tooltip: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(30.0, 28.0), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let pal = palette_for(ui.visuals().dark_mode);
-        let mut p = ui.painter_at(rect);
-        if !enabled {
-            p.set_opacity(0.32);
-        }
-        let v = ui.style().interact(&resp);
-        if enabled && resp.is_pointer_button_down_on() {
-            p.rect_filled(rect, 6.0, v.bg_fill);
-        } else if enabled && resp.hovered() {
-            p.rect_filled(rect, 6.0, v.weak_bg_fill);
-        }
-        icon(&p, i, rect.center(), 17.0, pal.text);
-        p.set_opacity(1.0);
-    }
-    resp.on_hover_text(tooltip)
-}
-
-/// A filled, borderless button with its own hover / pressed colors.
-pub fn filled_button(ui: &mut egui::Ui, label: &str, look: ButtonLook) -> Response {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), FontId::new(13.5, semibold()), look.text);
-    let size = galley.size() + Vec2::new(26.0, 12.0);
+/// A push button of macOS, 24 pt tall: the text in the body size, 10 pt of
+/// air on each side, and never less than `min_w` (52 pt by default) wide.
+pub fn push_button_min(ui: &mut egui::Ui, text: &str, kind: Button, min_w: f32) -> Response {
+    let pal = palette_for(ui.visuals().dark_mode);
+    let font = FontId::new(theme::size::BODY, egui::FontFamily::Proportional);
+    let g = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), pal.text);
+    let size = Vec2::new((g.size().x + 20.0).max(min_w), metrics::CONTROL);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    if ui.is_rect_visible(rect) {
-        let fill = if resp.is_pointer_button_down_on() {
-            look.active
-        } else if resp.hovered() {
-            look.hover
-        } else {
-            look.fill
-        };
-        ui.painter().rect(rect, 7.0, fill, Stroke::NONE);
-        ui.painter()
-            .galley(rect.center() - galley.size() / 2.0, galley, look.text);
+    if !ui.is_rect_visible(rect) {
+        return resp;
     }
+    // the fill first, the border after it: drawn together, an opaque fill
+    // covers half of the border
+    let p = ui.painter();
+    let (fill, stroke, text) = button_colors(pal, kind, &resp);
+    p.rect_filled(rect, metrics::CORNER, fill);
+    // the border just inside the button, where the system draws it
+    p.rect_stroke(rect.shrink(0.5), metrics::CORNER - 0.5, stroke);
+    p.galley(rect.center() - g.size() / 2.0, g, text);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Colors of a filled button.
-#[derive(Clone, Copy)]
-pub struct ButtonLook {
-    pub fill: Color32,
-    pub hover: Color32,
-    pub active: Color32,
-    pub text: Color32,
+/// A push button, as `push_button_min` with the system's least width.
+pub fn push_button(ui: &mut egui::Ui, text: &str, kind: Button) -> Response {
+    push_button_min(ui, text, kind, 52.0)
 }
 
-/// The one prominent button on screen (Scan): filled with the accent color.
-pub fn primary_button(ui: &mut egui::Ui, label: &str) -> Response {
-    let pal = palette_for(ui.visuals().dark_mode);
-    filled_button(
-        ui,
-        label,
-        ButtonLook {
-            fill: pal.accent,
-            hover: pal.accent_hover,
-            active: pal.accent_active,
-            text: pal.on_accent,
-        },
-    )
-}
-
-/// The destructive button (Move to Trash).
-pub fn danger_button(ui: &mut egui::Ui, label: &str) -> Response {
-    let pal = palette_for(ui.visuals().dark_mode);
-    filled_button(
-        ui,
-        label,
-        ButtonLook {
-            fill: pal.danger,
-            hover: lighten(pal.danger),
-            active: pal.danger.linear_multiply(0.8),
-            text: Color32::WHITE,
-        },
-    )
-}
-
-/// 10% toward white.
-pub fn lighten(c: Color32) -> Color32 {
-    let f = |v: u8| (v as u16 + (255 - v as u16) / 10) as u8;
-    Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
-}
-
-/// Small-caps section title with a hairline running to the right edge.
-pub fn section_header(ui: &mut egui::Ui, title: &str) {
-    let pal = palette_for(ui.visuals().dark_mode);
-    let galley = ui.painter().layout_no_wrap(
-        title.to_uppercase(),
-        FontId::new(11.0, semibold()),
-        pal.text_faint,
-    );
-    let h = galley.size().y + 8.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
-    ui.painter().galley(
-        Pos2::new(rect.min.x + 2.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        pal.text_faint,
-    );
-    let text_w = ui.fonts(|f| {
-        f.layout_no_wrap(
-            title.to_uppercase(),
-            FontId::new(11.0, semibold()),
-            pal.text_faint,
-        )
-        .size()
-        .x
-    });
-    let x0 = rect.min.x + 2.0 + text_w + 8.0;
-    ui.painter().hline(
-        x0..=rect.right(),
-        rect.center().y,
-        Stroke::new(1.0_f32, pal.border),
-    );
-}
-
-/// Frame of a sidebar card.
-pub fn card(ui: &egui::Ui) -> egui::Frame {
-    let pal = palette_for(ui.visuals().dark_mode);
-    egui::Frame::none()
-        .fill(pal.card)
-        .stroke(Stroke::new(1.0_f32, pal.border))
-        .rounding(8.0)
-        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
-}
-
-/// Rounded usage bar (volume used / total), colored by how full it is.
-pub fn usage_bar(ui: &mut egui::Ui, frac: f32, width: f32) -> Response {
-    let pal = palette_for(ui.visuals().dark_mode);
-    let frac = frac.clamp(0.0, 1.0);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 6.0), Sense::hover());
-    ui.painter().rect_filled(rect, 3.0, pal.border);
-    if frac > 0.0 {
-        let color = if frac >= 0.92 {
-            pal.danger
-        } else if frac >= 0.8 {
-            pal.warning
-        } else {
-            pal.success
-        };
-        let fill = Rect::from_min_size(
-            rect.min,
-            Vec2::new((rect.width() * frac).max(6.0), rect.height()),
+/// The same button, greyed out and inert while `enabled` is false.
+pub fn push_button_if(
+    ui: &mut egui::Ui,
+    text: &str,
+    kind: Button,
+    enabled: bool,
+    min_w: f32,
+) -> Response {
+    if enabled {
+        return push_button_min(ui, text, kind, min_w);
+    }
+    let font = FontId::new(theme::size::BODY, egui::FontFamily::Proportional);
+    let g = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let size = Vec2::new((g.size().x + 20.0).max(min_w), metrics::CONTROL);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let pal = palette_for(ui.visuals().dark_mode);
+        let p = ui.painter();
+        p.rect_filled(rect, metrics::CORNER, quiet_fill(pal));
+        p.rect_stroke(
+            rect.shrink(0.5),
+            metrics::CORNER - 0.5,
+            Stroke::new(1.0_f32, pal.border),
         );
-        ui.painter().rect_filled(fill, 3.0, color);
+        p.galley(rect.center() - g.size() / 2.0, g, pal.text_faint);
     }
     resp
 }
 
+fn button_colors(pal: &Palette, kind: Button, resp: &Response) -> (Color32, Stroke, Color32) {
+    let over = resp.hovered();
+    let down = over && resp.is_pointer_button_down_on();
+    match kind {
+        Button::Accent => {
+            let fill = if down {
+                pal.accent_active
+            } else if over {
+                pal.accent_hover
+            } else {
+                pal.accent
+            };
+            (fill, Stroke::NONE, pal.on_accent)
+        }
+        Button::Destructive => {
+            let (fill, stroke, _) = button_colors(pal, Button::Regular, resp);
+            (fill, stroke, pal.danger)
+        }
+        Button::Regular => {
+            let fill = if down {
+                pal.card_hover
+            } else if over {
+                hover_fill(pal)
+            } else {
+                quiet_fill(pal)
+            };
+            (fill, Stroke::new(1.0_f32, pal.border_strong), pal.text)
+        }
+    }
+}
+
+/// The fill of a bordered button at rest: a shade off the background.
+pub fn quiet_fill(pal: &Palette) -> Color32 {
+    if pal.dark {
+        theme::white(28)
+    } else {
+        Color32::from_rgb(0xFE, 0xFE, 0xFE)
+    }
+}
+
+/// The fill of a bordered button under the pointer.
+pub fn hover_fill(pal: &Palette) -> Color32 {
+    if pal.dark {
+        theme::white(44)
+    } else {
+        Color32::from_rgb(0xF3, 0xF3, 0xF5)
+    }
+}
+
+/// A toolbar item: a 32 × 28 pt target around a symbol, lit only under the
+/// pointer, as the system's toolbar items are.
+pub fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tooltip: &str) -> Response {
+    toolbar_item(ui, icon, 15.0, enabled, tooltip)
+}
+
+pub fn toolbar_item(
+    ui: &mut egui::Ui,
+    symbol: Icon,
+    points: f32,
+    enabled: bool,
+    tooltip: &str,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(32.0, 28.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let pal = palette_for(ui.visuals().dark_mode);
+        let p = ui.painter_at(rect);
+        if enabled {
+            if resp.is_pointer_button_down_on() {
+                p.rect_filled(rect, metrics::CORNER, pal.card_hover);
+            } else if resp.hovered() {
+                p.rect_filled(rect, metrics::CORNER, pal.card);
+            }
+        }
+        let color = if enabled { pal.text } else { pal.text_faint };
+        icon(&p, symbol, rect.center(), points, color);
+    }
+    let resp = resp.on_hover_text(tooltip);
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+/// What a segment of a segmented control shows: a symbol, or a word.
+#[derive(Clone, Copy)]
+pub enum SegText<'a> {
+    Symbol(Icon),
+    Text(&'a str),
+}
+
+#[derive(Clone, Copy)]
+pub struct Segment<'a> {
+    pub content: SegText<'a>,
+    pub selected: bool,
+    pub enabled: bool,
+    pub tooltip: &'a str,
+}
+
+/// A segmented control in the regular size: 24 pt tall, symbols at 14 pt,
+/// text at 13 pt. Returns the segment that was clicked.
+pub fn segmented(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash,
+    segments: &[Segment],
+) -> Option<usize> {
+    segment_control(ui, id_salt, segments, metrics::CONTROL, theme::size::BODY)
+}
+
+/// The same in the small size: 20 pt tall, text at 11 pt.
+pub fn small_segmented(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash,
+    segments: &[Segment],
+) -> Option<usize> {
+    segment_control(
+        ui,
+        id_salt,
+        segments,
+        metrics::CONTROL_SMALL,
+        theme::size::SMALL,
+    )
+}
+
+/// A row of segments in one bordered capsule, the chosen one lit.
+fn segment_control(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash,
+    segments: &[Segment],
+    height: f32,
+    text_size: f32,
+) -> Option<usize> {
+    let font = FontId::new(text_size, egui::FontFamily::Proportional);
+    let widths: Vec<f32> = segments
+        .iter()
+        .map(|seg| match seg.content {
+            SegText::Symbol(_) => 32.0,
+            SegText::Text(text) => {
+                let w = ui
+                    .painter()
+                    .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER)
+                    .size()
+                    .x;
+                (w + 20.0).max(32.0)
+            }
+        })
+        .collect();
+    let size = Vec2::new(widths.iter().sum::<f32>() + 4.0, height);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return None;
+    }
+    let pal = palette_for(ui.visuals().dark_mode);
+    let p = ui.painter_at(rect);
+    p.rect(
+        rect,
+        height / 2.0,
+        pal.card,
+        Stroke::new(1.0_f32, pal.border_strong),
+    );
+    let mut clicked = None;
+    let inner_h = height - 4.0;
+    let base = ui.id().with(id_salt);
+    let mut x = rect.left() + 2.0;
+    for (k, seg) in segments.iter().enumerate() {
+        let inner = Rect::from_min_size(
+            Pos2::new(x, rect.top() + 2.0),
+            Vec2::new(widths[k], inner_h),
+        );
+        x += widths[k];
+        let resp = ui.interact(inner, base.with(k), Sense::click());
+        if seg.selected {
+            let lit = if pal.dark {
+                theme::white(48)
+            } else {
+                Color32::WHITE
+            };
+            p.rect_filled(inner, inner_h / 2.0, lit);
+            if !pal.dark {
+                p.rect_stroke(inner, inner_h / 2.0, Stroke::new(1.0_f32, theme::black(26)));
+            }
+        } else if seg.enabled && resp.hovered() && !resp.is_pointer_button_down_on() {
+            p.rect_filled(inner, inner_h / 2.0, hover_fill(pal));
+        }
+        let color = if seg.enabled {
+            pal.text
+        } else {
+            pal.text_faint
+        };
+        match seg.content {
+            SegText::Symbol(symbol) => icon(&p, symbol, inner.center(), 14.0, color),
+            SegText::Text(text) => {
+                let g = p.layout_no_wrap(text.to_owned(), font.clone(), color);
+                p.galley(inner.center() - g.size() / 2.0, g, color);
+            }
+        }
+        let resp = resp.on_hover_text(seg.tooltip);
+        if resp.clicked() && seg.enabled {
+            clicked = Some(k);
+        }
+        if seg.enabled {
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+    }
+    clicked
+}
+
+/// The background of a row in a source list: a neutral pill when selected, a
+/// quiet tint under the pointer — in that order of precedence.
+pub fn row_background(ui: &egui::Ui, rect: Rect, selected: bool, hovered: bool) {
+    let pal = palette_for(ui.visuals().dark_mode);
+    let p = ui.painter_at(rect);
+    if selected {
+        p.rect_filled(rect, 6.0, pal.selected_sidebar);
+    } else if hovered {
+        p.rect_filled(rect, 6.0, quiet_fill(pal));
+    }
+}
+
+fn quiet_border(pal: &Palette) -> Color32 {
+    if pal.dark {
+        theme::white(64)
+    } else {
+        theme::black(70)
+    }
+}
+
+/// Where the text of a text field goes: the frame is drawn around it, and the
+/// caller puts a frameless `TextEdit` inside the rect returned.
+pub struct Field {
+    /// the frame, clear of its hairline: what a popover is placed under
+    pub rect: Rect,
+    /// where the text goes
+    pub inner: Rect,
+}
+
+/// What sits at the leading edge of a text field.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Lead {
+    None,
+    /// a capsule with a magnifier: a search field
+    Search,
+    /// a capsule with any other symbol
+    Icon(Icon),
+}
+
+/// The frame of a text field: its fill, a hairline, the accent colour all
+/// round it while it has the focus.
+pub fn field_frame(ui: &mut egui::Ui, id: egui::Id, size: Vec2, lead: Lead) -> Field {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let pal = palette_for(ui.visuals().dark_mode);
+    let focused = ui.memory(|m| m.has_focus(id));
+    let capsule = size.y / 2.0;
+    let (rounding, lead_icon) = match lead {
+        Lead::Search => (capsule, Some(Icon::Search)),
+        Lead::Icon(icon) => (capsule, Some(icon)),
+        Lead::None => (metrics::CORNER, None),
+    };
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter_at(rect);
+        let fill = if pal.dark {
+            theme::white(22)
+        } else {
+            theme::black(14)
+        };
+        let stroke = if focused {
+            Stroke::new(3.0_f32, pal.accent.gamma_multiply(0.45))
+        } else {
+            Stroke::new(1.0_f32, quiet_border(pal))
+        };
+        p.rect(rect, rounding, fill, stroke);
+        if let Some(lead_icon) = lead_icon {
+            icon(
+                &p,
+                lead_icon,
+                Pos2::new(rect.left() + 12.0, rect.center().y),
+                13.0,
+                pal.text_weak,
+            );
+        }
+    }
+    let left = if lead == Lead::None { 9.0 } else { 24.0 };
+    Field {
+        rect: rect.shrink(1.0),
+        inner: Rect::from_min_max(
+            rect.min + Vec2::new(left, 0.0),
+            Pos2::new(rect.right() - 8.0, rect.bottom()),
+        ),
+    }
+}
+
+/// A frameless single-line editor that fills `rect`, in the body size, showing
+/// `hint` while it is empty.
+pub fn text_edit(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    id: egui::Id,
+    text: &mut String,
+    hint: &str,
+) -> Response {
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(id)
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    let resp = child.add(
+        egui::TextEdit::singleline(text)
+            .frame(false)
+            .desired_width(f32::INFINITY)
+            .font(egui::FontId::new(
+                theme::size::BODY,
+                egui::FontFamily::Proportional,
+            ))
+            .hint_text(
+                egui::RichText::new(hint)
+                    .size(theme::size::BODY)
+                    .color(palette_for(ui.visuals().dark_mode).text_faint),
+            )
+            .vertical_align(egui::Align::Center),
+    );
+    resp
+}
+
+/// The title of a group in a sidebar ("Favorites"): small, bold, quiet.
+pub fn section_header(ui: &mut egui::Ui, title: &str) {
+    let pal = palette_for(ui.visuals().dark_mode);
+    let font = FontId::new(theme::size::SMALL, semibold());
+    let g = ui
+        .painter()
+        .layout_no_wrap(title.to_owned(), font, pal.text_weak);
+    let (rect, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), g.size().y + 14.0),
+        Sense::hover(),
+    );
+    if ui.is_rect_visible(rect) {
+        ui.painter().galley(
+            Pos2::new(rect.left() + 12.0, rect.top() + 10.0),
+            g,
+            pal.text_weak,
+        );
+    }
+}
+
+/// A hairline.
+pub fn separator(ui: &mut egui::Ui) {
+    let pal = palette_for(ui.visuals().dark_mode);
+    let rect = ui.available_rect_before_wrap();
+    let y = (rect.top() + 0.5).round();
+    ui.painter()
+        .hline(rect.x_range(), y, Stroke::new(1.0_f32, pal.border));
+    ui.add_space(1.0);
+}
+
+/// A volume's capacity as a thin bar: the accent colour for what is used, red
+/// when the volume is nearly full.
+/// The bar `usage_bar` draws, painted into `rect`.
+pub fn paint_usage_bar(p: &Painter, rect: Rect, frac: f32) {
+    let dark = p.ctx().style().visuals.dark_mode;
+    let pal = palette_for(dark);
+    let frac = frac.clamp(0.0, 1.0);
+    let r = rect.height() / 2.0;
+    p.rect_filled(rect, r, quiet_border(pal));
+    if frac > 0.0 {
+        let fill = Rect::from_min_size(
+            rect.min,
+            Vec2::new((rect.width() * frac).max(rect.height()), rect.height()),
+        );
+        p.rect_filled(fill, r, if frac >= 0.92 { pal.danger } else { pal.accent });
+    }
+}
+
+/// The app's own icon, `size` points tall, drawn once and kept.
+pub fn app_icon(p: &Painter, center: Pos2, size: f32) {
+    let ctx = p.ctx();
+    let key = egui::Id::new("app-icon");
+    let handle = match ctx.data_mut(|d| d.get_temp::<TextureHandle>(key)) {
+        Some(found) => found,
+        None => {
+            // as many pixels as the display has points under it
+            let scale = ctx.pixels_per_point().max(1.0);
+            let img = crate::icon::render((size * scale).ceil() as u32);
+            let image = ColorImage::from_rgba_unmultiplied(
+                [img.width as usize, img.height as usize],
+                &img.pixels,
+            );
+            let made = ctx.load_texture("app-icon", image, TextureOptions::LINEAR);
+            ctx.data_mut(|d| d.insert_temp(key, made.clone()));
+            made
+        }
+    };
+    p.image(
+        handle.id(),
+        Rect::from_center_size(center, Vec2::splat(size)),
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
+/// The box a menu, a popover or a list of results comes in: the content
+/// colour, a hairline, a shadow that falls below it.
+pub fn popup_frame(ui: &egui::Ui, margin: f32) -> egui::Frame {
+    let pal = palette_for(ui.visuals().dark_mode);
+    egui::Frame::popup(ui.style())
+        .fill(pal.panel)
+        .stroke(Stroke::new(1.0_f32, pal.border_strong))
+        .rounding(metrics::CORNER_PANEL + 2.0)
+        .shadow(egui::epaint::Shadow {
+            offset: Vec2::new(0.0, 6.0),
+            blur: 20.0,
+            spread: 0.0,
+            color: theme::black(if pal.dark { 150 } else { 45 }),
+        })
+        .inner_margin(egui::Margin::same(margin))
+}
+
+/// Paint over the corner of a rounded area that something square was drawn
+/// into: `corner` is the square corner, `dir` points into the area (+1 or −1
+/// per axis), `radius` the rounding that has to show again.
+pub fn cover_corner(p: &Painter, corner: Pos2, dir: Vec2, radius: f32, color: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let (dx, dy) = (dir.x.signum(), dir.y.signum());
+    const STEPS: u32 = 8;
+    let vertex = |pos| egui::epaint::Vertex {
+        pos,
+        uv: egui::epaint::WHITE_UV,
+        color,
+    };
+    // points along the arc, from the vertical edge round to the horizontal one
+    for i in 0..=STEPS {
+        let a = (i as f32 / STEPS as f32) * std::f32::consts::FRAC_PI_2;
+        mesh.vertices.push(vertex(
+            corner + Vec2::new(dx * radius * (1.0 - a.cos()), dy * radius * (1.0 - a.sin())),
+        ));
+    }
+    // a fan from the corner of the square covers what the rounding leaves free
+    let tip = mesh.vertices.len() as u32;
+    mesh.vertices.push(vertex(corner));
+    for i in 0..STEPS {
+        mesh.add_triangle(tip, i, i + 1);
+    }
+    p.add(egui::Shape::Mesh(mesh));
+}
+
 // ---------------------------------------------------------------------------
-// Canvas tooltip
+// Tooltip
 
 /// One line of a tooltip.
 pub struct Tip {
@@ -508,14 +699,8 @@ pub struct Tip {
 struct TipLine {
     text: String,
     size: f32,
-    weight: TipWeight,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TipWeight {
-    Regular,
-    SemiBold,
-    Mono,
+    family: egui::FontFamily,
+    tone: TipTone,
 }
 
 impl Tip {
@@ -524,63 +709,80 @@ impl Tip {
     }
 
     pub fn title(mut self, text: impl Into<String>) -> Self {
-        self.push(text, 13.0, TipWeight::SemiBold);
+        self.push(text, theme::size::CALL_OUT, semibold(), TipTone::Label);
         self
     }
 
     pub fn row(mut self, text: impl Into<String>) -> Self {
-        self.push(text, 12.0, TipWeight::Regular);
+        self.push(
+            text,
+            theme::size::SMALL,
+            egui::FontFamily::Proportional,
+            TipTone::Secondary,
+        );
         self
     }
 
     pub fn dim(mut self, text: impl Into<String>) -> Self {
-        self.push(text, 11.5, TipWeight::Regular);
+        self.push(
+            text,
+            theme::size::SMALL,
+            egui::FontFamily::Proportional,
+            TipTone::Tertiary,
+        );
         self
     }
 
+    /// A size, a count: digits of one width.
     pub fn mono(mut self, text: impl Into<String>) -> Self {
-        self.push(text, 11.5, TipWeight::Mono);
+        self.push(text, theme::size::SMALL, num(), TipTone::Label);
         self
     }
 
-    fn push(&mut self, text: impl Into<String>, size: f32, weight: TipWeight) {
+    fn push(
+        &mut self,
+        text: impl Into<String>,
+        size: f32,
+        family: egui::FontFamily,
+        tone: TipTone,
+    ) {
         self.lines.push(TipLine {
             text: text.into(),
             size,
-            weight,
+            family,
+            tone,
         });
     }
 
     /// Paint the tooltip next to `anchor`, kept inside `bounds`.
     pub fn paint(self, ctx: &egui::Context, painter: &Painter, anchor: Pos2, bounds: Rect) {
         let pal = palette_for(ctx.style().visuals.dark_mode);
-        let mut galleys = Vec::new();
         let mut w = 0.0f32;
         let mut h = 0.0f32;
-        for line in &self.lines {
-            let color = match line.weight {
-                TipWeight::SemiBold => pal.text,
-                TipWeight::Regular => pal.text_weak,
-                TipWeight::Mono => pal.text,
-            };
-            let family = match line.weight {
-                TipWeight::SemiBold => semibold(),
-                TipWeight::Regular => egui::FontFamily::Proportional,
-                TipWeight::Mono => egui::FontFamily::Monospace,
-            };
-            let g = ctx.fonts(|f| {
-                f.layout_job(egui::text::LayoutJob::simple_singleline(
-                    line.text.clone(),
-                    FontId::new(line.size, family),
-                    color,
-                ))
-            });
+        let galleys: Vec<_> = self
+            .lines
+            .iter()
+            .map(|line| {
+                let color = match line.tone {
+                    TipTone::Label => pal.text,
+                    TipTone::Secondary => pal.text_weak,
+                    TipTone::Tertiary => pal.text_faint,
+                };
+                ctx.fonts(|f| {
+                    f.layout_job(egui::text::LayoutJob::simple_singleline(
+                        line.text.clone(),
+                        FontId::new(line.size, line.family.clone()),
+                        color,
+                    ))
+                })
+            })
+            .collect();
+        for g in &galleys {
             w = w.max(g.size().x);
-            h += g.size().y + 3.0;
-            galleys.push(g);
+            h += g.size().y + 2.0;
         }
-        let pad = 10.0;
-        let size = Vec2::new(w + pad * 2.0, h + pad * 2.0 - 3.0);
+        let pad = 8.0;
+        let size = Vec2::new(w + pad * 2.0, h + pad * 2.0 - 2.0);
         let mut origin = anchor + Vec2::new(16.0, 18.0);
         if origin.x + size.x > bounds.right() - 2.0 {
             origin.x = anchor.x - size.x - 14.0;
@@ -593,25 +795,29 @@ impl Tip {
             origin.y.max(bounds.top() + 2.0),
         );
         let rect = Rect::from_min_size(origin, size);
-        // soft shadow, then the card
-        let sh = rect.translate(Vec2::new(0.0, 6.0));
-        painter.rect_filled(
-            sh,
-            9.0,
-            Color32::from_black_alpha(if pal.dark { 90 } else { 34 }),
-        );
-        painter.rect_filled(rect, 8.0, pal.panel);
-        painter.rect_stroke(rect, 8.0, Stroke::new(1.0_f32, pal.border_strong));
+        // the system's tooltip: a small opaque box with a hairline and a shadow
+        let sh = rect.translate(Vec2::new(0.0, 4.0));
+        painter.rect_filled(sh, 6.0, theme::black(if pal.dark { 110 } else { 40 }));
+        let fill = if pal.dark {
+            Color32::from_rgb(0x36, 0x36, 0x38)
+        } else {
+            Color32::from_rgb(0xF7, 0xF7, 0xF7)
+        };
+        painter.rect_filled(rect, 6.0, fill);
+        painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, quiet_border(pal)));
         let mut y = rect.min.y + pad;
         for g in &galleys {
-            painter.galley(
-                Pos2::new(rect.min.x + pad, y),
-                g.clone(),
-                Color32::PLACEHOLDER,
-            );
-            y += g.size().y + 3.0;
+            // a galley drawn with its layout colours; this is only the fallback
+            painter.galley(Pos2::new(rect.min.x + pad, y), g.clone(), pal.text);
+            y += g.size().y + 2.0;
         }
     }
+}
+
+enum TipTone {
+    Label,
+    Secondary,
+    Tertiary,
 }
 
 #[cfg(test)]

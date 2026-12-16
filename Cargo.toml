@@ -1,6 +1,6 @@
 [package]
 name = "snout"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 description = "Sniff out what's eating your disk — a fast, GPU-accelerated treemap disk usage analyzer for macOS"
 license = "MIT"
@@ -24,6 +24,23 @@ rayon = "1"
 rustc-hash = "2"
 # already in the dependency tree (eframe) — used to write the app icon PNG
 png = "0.18"
+
+# the system font, instanced at start-up: macOS ships it as one variable file
+ttf-parser = "0.25"
+oxifont-subset = "0.2"
+
+# what the system knows about itself: the accent colour, its symbols
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std", "NSArray", "NSString", "NSData", "NSDictionary", "NSGeometry", "NSZone",
+  "objc2-core-foundation",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std", "NSAppearance", "NSApplication", "NSBitmapImageRep", "NSColor", "NSColorSpace",
+  "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder",
+  "NSToolbar", "NSToolbarItem", "NSView", "NSWindow",
+] }
 
 [profile.release]
 lto = "thin"

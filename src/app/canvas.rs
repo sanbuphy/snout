@@ -9,13 +9,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use egui::{Color32, FontFamily, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+use egui::{Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 
 use crate::fmtutil::{human_count, human_size};
-use crate::gfx::{self, Tip};
+use crate::gfx::{self, Button, Tip};
 use crate::kind::Kind;
 use crate::scan::{Arena, Node};
-use crate::theme::{palette_for, semibold, Palette};
+use crate::theme::{self, metrics, num, palette_for, semibold, Palette};
 use crate::util::shorten;
 
 use super::layout::{self, header_h, GAP};
@@ -149,7 +149,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                             human_count(count as u64 - shown as u64)
                         ));
                     }
-                    t.dim("Zoom in, or lower “Group small items”, to see them")
+                    t.dim("Zoom in, or lower “Merge Items Smaller Than”, to see them")
                 });
             }
         }
@@ -230,7 +230,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     search_hits,
                     &mut labels,
                 );
-                rings(&ctx, &painter, app, &pal);
+                rings(&painter, app, &pal);
                 if app.cells.is_empty() {
                     placeholder(&ctx, &painter, canvas, app, &pal);
                 }
@@ -238,9 +238,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         }
         if app.drag_hover {
             let r = canvas.shrink(10.0);
-            painter.rect_stroke(r, 12.0, Stroke::new(2.0_f32, pal.link));
-            let g = lay(&ctx, "Drop to scan", 15.0, semibold(), pal.link);
-            painter.galley(r.center() - g.size() / 2.0, g, pal.link);
+            painter.rect_stroke(r, metrics::CORNER_PANEL, Stroke::new(2.0_f32, pal.accent));
+            let g = title_text(&ctx, "Drop to scan", theme::size::TITLE3, pal.accent);
+            painter.galley(r.center() - g.size() / 2.0, g, pal.accent);
         }
         if let (Some(t), Some(pos)) = (tip, pointer) {
             if zoom.is_none() {
@@ -324,67 +324,48 @@ fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
 // ---------------------------------------------------------------------------
 // Text helpers
 
-fn lay(
+/// Text in the system font, at one of the system's sizes.
+fn text_at(
     ctx: &egui::Context,
     text: &str,
     size: f32,
-    family: FontFamily,
+    digits: bool,
+    strong: bool,
     color: Color32,
 ) -> Arc<egui::Galley> {
-    ctx.fonts(|f| {
-        f.layout_job(egui::text::LayoutJob::simple_singleline(
-            text.to_owned(),
-            FontId::new(size, family),
-            color,
-        ))
-    })
+    let family = if digits {
+        num()
+    } else if strong {
+        semibold()
+    } else {
+        egui::FontFamily::Proportional
+    };
+    gfx::text_galley(ctx, text, &FontId::new(size, family), color)
 }
 
-/// Text cut with an ellipsis so it fits `max_w` points (binary search on the
-/// character count). `None` when not even a few characters fit.
-fn fit(
-    ctx: &egui::Context,
-    text: &str,
-    size: f32,
-    family: FontFamily,
-    color: Color32,
-    max_w: f32,
-) -> Option<Arc<egui::Galley>> {
-    if text.is_empty() || max_w < 8.0 {
-        return None;
-    }
-    let g = lay(ctx, text, size, family.clone(), color);
-    if g.size().x <= max_w {
-        return Some(g);
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let mut lo = 0usize; // fits (with ellipsis)
-    let mut hi = chars.len(); // does not fit
-    while hi - lo > 1 {
-        let mid = (lo + hi) / 2;
-        let mut s: String = chars[..mid].iter().collect();
-        s.push('\u{2026}');
-        if lay(ctx, &s, size, family.clone(), color).size().x <= max_w {
-            lo = mid;
+/// The font a label on the map is set in.
+fn label_font(size: f32, strong: bool) -> FontId {
+    FontId::new(
+        size,
+        if strong {
+            semibold()
         } else {
-            hi = mid;
-        }
-    }
-    if lo == 0 {
-        return None;
-    }
-    let mut s: String = chars[..lo].iter().collect();
-    s.push('\u{2026}');
-    Some(lay(ctx, &s, size, family, color))
+            egui::FontFamily::Proportional
+        },
+    )
+}
+
+fn title_text(ctx: &egui::Context, text: &str, size: f32, color: Color32) -> Arc<egui::Galley> {
+    text_at(ctx, text, size, false, true, color)
 }
 
 /// Text with a 1px drop shadow (legible over busy tiles).
 fn shadowed(p: &egui::Painter, pos: Pos2, g: Arc<egui::Galley>, color: Color32) {
     let lum = 0.299 * color.r() as f32 + 0.587 * color.g() as f32 + 0.114 * color.b() as f32;
     let shadow = if lum > 128.0 {
-        Color32::from_black_alpha(150)
+        theme::black(150)
     } else {
-        Color32::from_white_alpha(170)
+        theme::white(170)
     };
     p.galley(pos + Vec2::new(0.0, 1.0), g.clone(), shadow);
     p.galley(pos, g, color);
@@ -422,7 +403,7 @@ fn paint_cells(
             Some(n) => {
                 let node = &arena.nodes[n as usize];
                 if c.has_inner {
-                    p.rect_filled(inner, 1.0, pal.folder);
+                    p.rect_filled(inner, 3.0, pal.folder);
                     let hh = header_h(inner);
                     if hh > 0.0 {
                         p.rect_filled(
@@ -437,14 +418,14 @@ fn paint_cells(
                     } else {
                         pal.kind_color(c.kind)
                     };
-                    p.rect_filled(inner, 1.0, fill);
+                    p.rect_filled(inner, 2.0, fill);
                     sheen(&p, inner);
                 }
                 if c.hit && search_hits {
                     p.rect_stroke(
                         inner.shrink2(Vec2::new(0.75, 0.75)),
-                        1.0,
-                        Stroke::new(2.0_f32, pal.warning),
+                        2.0,
+                        Stroke::new(2.0_f32, pal.hit),
                     );
                 }
             }
@@ -453,7 +434,7 @@ fn paint_cells(
                 hatch(&p, inner, pal.free_hatch);
             }
             None => {
-                p.rect_filled(inner, 1.0, pal.small_items);
+                p.rect_filled(inner, 2.0, pal.small_items);
                 dots(&p, inner, pal.small_dots);
             }
         }
@@ -470,7 +451,7 @@ fn paint_cells(
                 None => true,
             };
             if dim && clip.intersects(c.rect) {
-                p.rect_filled(c.rect.shrink2(Vec2::new(GAP, GAP)), 1.0, pal.dim);
+                p.rect_filled(c.rect.shrink2(Vec2::new(GAP, GAP)), 2.0, pal.dim);
             }
         }
     }
@@ -497,27 +478,30 @@ fn paint_cells(
                 let tc = pal.free_text;
                 let sub = human_size(bytes);
                 if r.height() >= 34.0 && r.width() >= 70.0 {
-                    if let Some(g) = fit(ctx, "Free space", 11.5, semibold(), tc, r.width() - 12.0)
-                    {
-                        push_label(labels, r.min + Vec2::new(6.0, 5.0), &g);
-                        p.galley(r.min + Vec2::new(6.0, 5.0), g, tc);
-                    }
-                    if let Some(g) = fit(
+                    if let Some(g) = gfx::fit_text(
                         ctx,
-                        &sub,
-                        11.0,
-                        FontFamily::Proportional,
+                        "Free space",
+                        label_font(theme::size::SMALL, true),
                         tc,
                         r.width() - 12.0,
                     ) {
-                        push_label(labels, r.min + Vec2::new(6.0, 21.0), &g);
-                        p.galley(r.min + Vec2::new(6.0, 21.0), g, tc);
+                        push_label(labels, r.min + Vec2::new(6.0, 5.0), &g);
+                        p.galley(r.min + Vec2::new(6.0, 5.0), g, tc);
                     }
-                } else if let Some(g) = fit(
+                    if let Some(g) = gfx::fit_text(
+                        ctx,
+                        &sub,
+                        label_font(theme::size::SMALL, false),
+                        tc,
+                        r.width() - 12.0,
+                    ) {
+                        push_label(labels, r.min + Vec2::new(6.0, 19.0), &g);
+                        p.galley(r.min + Vec2::new(6.0, 19.0), g, tc);
+                    }
+                } else if let Some(g) = gfx::fit_text(
                     ctx,
                     &sub,
-                    11.0,
-                    FontFamily::Proportional,
+                    label_font(theme::size::SMALL, false),
                     tc,
                     r.width() - 10.0,
                 ) {
@@ -531,29 +515,33 @@ fn paint_cells(
                     continue;
                 };
                 let tc = pal.text_weak;
-                let title = format!("{} small", human_count(count as u64));
+                let title = format!("{} small items", human_count(count as u64));
                 let sub = human_size(bytes);
                 if r.height() >= 34.0 && r.width() >= 70.0 {
-                    if let Some(g) = fit(ctx, &title, 11.5, semibold(), tc, r.width() - 12.0) {
-                        push_label(labels, r.min + Vec2::new(6.0, 5.0), &g);
-                        p.galley(r.min + Vec2::new(6.0, 5.0), g, tc);
-                    }
-                    if let Some(g) = fit(
+                    if let Some(g) = gfx::fit_text(
                         ctx,
-                        &sub,
-                        11.0,
-                        FontFamily::Proportional,
+                        &title,
+                        label_font(theme::size::SMALL, true),
                         tc,
                         r.width() - 12.0,
                     ) {
-                        push_label(labels, r.min + Vec2::new(6.0, 21.0), &g);
-                        p.galley(r.min + Vec2::new(6.0, 21.0), g, tc);
+                        push_label(labels, r.min + Vec2::new(6.0, 5.0), &g);
+                        p.galley(r.min + Vec2::new(6.0, 5.0), g, tc);
                     }
-                } else if let Some(g) = fit(
+                    if let Some(g) = gfx::fit_text(
+                        ctx,
+                        &sub,
+                        label_font(theme::size::SMALL, false),
+                        tc,
+                        r.width() - 12.0,
+                    ) {
+                        push_label(labels, r.min + Vec2::new(6.0, 19.0), &g);
+                        p.galley(r.min + Vec2::new(6.0, 19.0), g, tc);
+                    }
+                } else if let Some(g) = gfx::fit_text(
                     ctx,
                     &sub,
-                    11.0,
-                    FontFamily::Proportional,
+                    label_font(theme::size::SMALL, false),
                     tc,
                     r.width() - 10.0,
                 ) {
@@ -580,8 +568,8 @@ fn folder_fill(pal: &Palette, kind: Kind) -> Color32 {
 /// Subtle top-light / bottom-shade gradient that gives tiles some depth.
 fn sheen(p: &egui::Painter, r: Rect) {
     let mut mesh = egui::Mesh::default();
-    let top = Color32::from_white_alpha(26);
-    let bottom = Color32::from_black_alpha(30);
+    let top = theme::white(26);
+    let bottom = theme::black(30);
     // vertices [LT, RT, LB, RB], same winding as Mesh::add_rect_with_uv
     let i = mesh.vertices.len() as u32;
     mesh.add_triangle(i, i + 1, i + 2);
@@ -652,11 +640,12 @@ fn header_label(
     let band = Rect::from_min_size(r.min + Vec2::new(5.0, 0.0), Vec2::new(r.width() - 10.0, hh));
     let cy = band.center().y;
     let size_text = human_size(node.size);
-    let size_g = lay(
+    let size_g = text_at(
         ctx,
         &size_text,
-        11.0,
-        FontFamily::Proportional,
+        theme::size::SMALL,
+        true,
+        false,
         pal.text_weak,
     );
     let show_size = band.width() >= size_g.size().x + 150.0;
@@ -666,7 +655,13 @@ fn header_label(
         } else {
             0.0
         };
-    if let Some(g) = fit(ctx, &node.name, 11.5, semibold(), pal.text, name_w) {
+    if let Some(g) = gfx::fit_text(
+        ctx,
+        &node.name,
+        label_font(theme::size::SMALL, true),
+        pal.text,
+        name_w,
+    ) {
         let pos = Pos2::new(band.left(), cy - g.size().y / 2.0);
         push_label(labels, pos, &g);
         p.galley(pos, g, pal.text);
@@ -696,46 +691,45 @@ fn leaf_label(
     };
     let pad = 6.0;
     let w = r.width() - pad * 2.0;
-    if r.height() >= 38.0 && r.width() >= 96.0 {
+    if r.height() >= 36.0 && r.width() >= 96.0 {
+        // two lines: the name, then its size (and share)
         let big = r.width() * r.height() >= 24_000.0;
-        if let Some(g) = fit(
-            ctx,
-            &node.name,
-            if big { 13.0 } else { 12.0 },
-            semibold(),
-            tc,
-            w,
-        ) {
+        let name_size = if big {
+            theme::size::BODY
+        } else {
+            theme::size::CALL_OUT
+        };
+        let sub_y = if big { 21.0 } else { 20.0 };
+        if let Some(g) = gfx::fit_text(ctx, &node.name, label_font(name_size, true), tc, w) {
             push_label(labels, r.min + Vec2::new(pad, 5.0), &g);
             shadowed(p, r.min + Vec2::new(pad, 5.0), g, tc);
         }
         let sub = if is_dir {
             format!(
-                "{} · {}",
+                "{} · {} items",
                 human_size(node.size),
-                human_count(node.files + node.dirs)
+                human_count(node.files + u64::from(node.dirs))
             )
         } else {
             format!("{} · {:.1}%", human_size(node.size), frac * 100.0)
         };
-        if let Some(g) = fit(ctx, &sub, 11.0, FontFamily::Proportional, tc, w) {
-            push_label(labels, r.min + Vec2::new(pad, 22.0), &g);
-            shadowed(p, r.min + Vec2::new(pad, 22.0), g, tc);
+        if let Some(g) = gfx::fit_text(ctx, &sub, label_font(theme::size::SMALL, false), tc, w) {
+            push_label(labels, r.min + Vec2::new(pad, sub_y), &g);
+            shadowed(p, r.min + Vec2::new(pad, sub_y), g, tc);
         }
     } else if r.height() >= 16.0 && r.width() >= 44.0 {
         // one line: the name if it fits, otherwise the size
         let pos = Pos2::new(r.min.x + pad, r.center().y);
-        match fit(ctx, &node.name, 11.0, semibold(), tc, w) {
+        match gfx::fit_text(ctx, &node.name, label_font(theme::size::SMALL, true), tc, w) {
             Some(g) => {
                 push_label(labels, pos - Vec2::new(0.0, g.size().y / 2.0), &g);
                 shadowed(p, pos - Vec2::new(0.0, g.size().y / 2.0), g, tc);
             }
             None => {
-                if let Some(g) = fit(
+                if let Some(g) = gfx::fit_text(
                     ctx,
                     &human_size(node.size),
-                    11.0,
-                    FontFamily::Proportional,
+                    label_font(theme::size::SMALL, false),
                     tc,
                     w,
                 ) {
@@ -756,19 +750,20 @@ fn kind_of(node: &Node) -> Kind {
 }
 
 /// Hover ring, focus ring.
-fn rings(ctx: &egui::Context, p: &egui::Painter, app: &App, pal: &Palette) {
+fn rings(p: &egui::Painter, app: &App, pal: &Palette) {
     let focus = app.focus_node;
     if let Some(h) = app.hovered {
-        if let Some(r) = app.cells.get(h).map(|c| c.rect) {
-            if app.cells[h].node.is_some() {
+        if let Some(c) = app.cells.get(h) {
+            if c.node.is_some() {
+                let r = c.rect;
                 p.rect_filled(
                     r.shrink2(Vec2::new(GAP, GAP)),
-                    1.0,
-                    Color32::from_white_alpha(if pal.dark { 20 } else { 60 }),
+                    2.0,
+                    theme::white(if pal.dark { 20 } else { 60 }),
                 );
                 p.rect_stroke(
                     r.shrink2(Vec2::new(1.25, 1.25)),
-                    2.0,
+                    3.0,
                     Stroke::new(2.5_f32, pal.hover_ring),
                 );
             }
@@ -776,6 +771,7 @@ fn rings(ctx: &egui::Context, p: &egui::Painter, app: &App, pal: &Palette) {
     }
     if let Some(f) = focus {
         if let Some(c) = app.cells.iter().rev().find(|c| c.node == Some(f)) {
+            // it pulses for a moment after a jump, then settles
             let age = app.focus_at.elapsed().as_secs_f64();
             let alpha = if age < 2.4 {
                 0.55 + 0.45 * (age * std::f32::consts::TAU as f64 * 1.5).sin()
@@ -785,20 +781,16 @@ fn rings(ctx: &egui::Context, p: &egui::Painter, app: &App, pal: &Palette) {
             let ring = pal.focus_ring.linear_multiply(alpha as f32);
             p.rect_stroke(
                 c.rect,
-                1.0,
-                Stroke::new(
-                    4.5_f32,
-                    Color32::from_black_alpha(if pal.dark { 110 } else { 50 }),
-                ),
+                2.0,
+                Stroke::new(5.5_f32, theme::black(if pal.dark { 110 } else { 50 })),
             );
             p.rect_stroke(
                 c.rect.shrink2(Vec2::new(1.5, 1.5)),
-                1.0,
+                2.0,
                 Stroke::new(3.0_f32, ring),
             );
         }
     }
-    let _ = ctx;
 }
 
 // ---------------------------------------------------------------------------
@@ -817,7 +809,7 @@ fn tooltip(app: &App, node: u32, frac: f64, roster: &[(String, u64)]) -> Tip {
         t = t.row(format!(
             "{} files, {} folders",
             human_count(n.files),
-            human_count(n.dirs)
+            human_count(u64::from(n.dirs))
         ));
     } else {
         t = t.row(kind_of(n).label().to_owned());
@@ -828,7 +820,7 @@ fn tooltip(app: &App, node: u32, frac: f64, roster: &[(String, u64)]) -> Tip {
         for (name, size) in roster.iter().take(8) {
             t = t.row(format!("{:>9}  {}", human_size(*size), shorten(name, 40)));
         }
-        t = t.dim("Zoom in, or lower “Group small items”, to see them");
+        t = t.dim("Zoom in, or lower “Merge Items Smaller Than”, to see them");
     }
     t
 }
@@ -837,15 +829,16 @@ fn placeholder(ctx: &egui::Context, p: &egui::Painter, canvas: Rect, app: &App, 
     let text = match app.current {
         Some(c) if app.arena.nodes[c as usize].first_child.is_none() => "This folder is empty.",
         Some(_) if !app.show_files => {
-            "Only folders are shown — enable “Show files” to see their contents."
+            "Only folders are shown — turn on “Show Files” to see their contents."
         }
         Some(_) => "Nothing to draw here.",
         None => "Add a folder to see it here.",
     };
-    let g = lay(ctx, text, 14.0, FontFamily::Proportional, pal.text_faint);
+    let g = text_at(ctx, text, theme::size::BODY, false, false, pal.text_faint);
     p.galley(canvas.center() - g.size() / 2.0, g, pal.text_faint);
 }
 
+/// The first screen: what the app is for, and the ways to start.
 fn welcome(
     ui: &mut egui::Ui,
     p: &egui::Painter,
@@ -856,94 +849,76 @@ fn welcome(
     let ctx = p.ctx().clone();
     let mut start = None;
     let cx = canvas.center().x;
-    // the mark
-    let logo_size = 88.0;
-    gfx::draw_logo(
-        p,
-        Rect::from_center_size(
-            Pos2::new(cx, canvas.min.y + canvas.height() * 0.30),
-            Vec2::splat(logo_size),
-        ),
-        20.0,
-        pal,
-    );
-    let title = lay(
+    // centred a little above the middle, as a window's first screen is
+    let logo_size = 96.0;
+    let top = canvas.center().y - 112.0;
+    gfx::app_icon(p, Pos2::new(cx, top + logo_size / 2.0), logo_size);
+    let title = text_at(
         &ctx,
         "See what's eating your disk.",
-        21.0,
-        semibold(),
+        theme::size::TITLE1,
+        false,
+        true,
         pal.text,
     );
     p.galley(
-        Pos2::new(
-            cx - title.size().x / 2.0,
-            canvas.min.y + canvas.height() * 0.30 + logo_size / 2.0 + 18.0,
-        ),
-        title.clone(),
+        Pos2::new(cx - title.size().x / 2.0, top + logo_size + 18.0),
+        title,
         pal.text,
     );
-    let sub = lay(
+    let sub = text_at(
         &ctx,
         "Every file becomes a rectangle, sized by the space it really occupies on disk.",
-        13.0,
-        FontFamily::Proportional,
+        theme::size::BODY,
+        false,
+        false,
         pal.text_weak,
     );
     p.galley(
-        Pos2::new(
-            cx - sub.size().x / 2.0,
-            canvas.min.y + canvas.height() * 0.30 + logo_size / 2.0 + 46.0,
-        ),
+        Pos2::new(cx - sub.size().x / 2.0, top + logo_size + 46.0),
         sub,
         pal.text_weak,
     );
     // the three ways to start
-    let row_y = canvas.min.y + canvas.height() * 0.30 + logo_size / 2.0 + 78.0;
-    let row = Rect::from_min_size(Pos2::new(cx - 260.0, row_y), Vec2::new(520.0, 34.0));
+    let row_y = top + logo_size + 84.0;
+    let row = Rect::from_min_size(
+        Pos2::new(cx - 270.0, row_y),
+        Vec2::new(540.0, metrics::CONTROL),
+    );
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(row), |ui| {
         ui.horizontal_centered(|ui| {
-            ui.add_space(2.0);
-            if gfx::primary_button(ui, "Scan home folder").clicked() {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+            if gfx::push_button(ui, "Scan Home Folder", Button::Accent).clicked() {
                 start = Some(Start::Home);
             }
-            if ui
-                .add(
-                    egui::Button::new(egui::RichText::new("Scan entire disk").color(pal.text))
-                        .fill(pal.card),
-                )
-                .clicked()
-            {
+            if gfx::push_button(ui, "Scan Entire Disk", Button::Regular).clicked() {
                 start = Some(Start::Disk);
             }
-            if ui
-                .add(
-                    egui::Button::new(egui::RichText::new("Choose folder…").color(pal.text))
-                        .fill(pal.card),
-                )
-                .clicked()
-            {
+            if gfx::push_button(ui, "Choose Folder…", Button::Regular).clicked() {
                 start = Some(Start::Browse);
             }
         });
     });
-    let hint = lay(
+    let hint = text_at(
         &ctx,
         "…or drop a folder anywhere in this window",
-        12.0,
-        FontFamily::Proportional,
+        theme::size::SMALL,
+        false,
+        false,
         pal.text_faint,
     );
     p.galley(
-        Pos2::new(cx - hint.size().x / 2.0, row_y + 46.0),
+        Pos2::new(cx - hint.size().x / 2.0, row_y + metrics::CONTROL + 16.0),
         hint,
         pal.text_faint,
     );
     if drag {
+        // a sheet of glass over the window, with the target drawn on it
         let r = canvas.shrink(10.0);
-        p.rect_filled(canvas, 0.0, Color32::from_black_alpha(40));
-        p.rect_stroke(r, 12.0, Stroke::new(2.0_f32, pal.link));
-        let g = lay(&ctx, "Drop to scan", 15.0, semibold(), pal.link);
-        p.galley(r.center() - g.size() / 2.0, g, pal.link);
+        p.rect_filled(canvas, 0.0, theme::black(40));
+        p.rect_stroke(r, metrics::CORNER_PANEL, Stroke::new(2.0_f32, pal.accent));
+        let g = title_text(&ctx, "Drop to scan", theme::size::TITLE3, pal.accent);
+        p.galley(r.center() - g.size() / 2.0, g, pal.accent);
     }
     start
 }

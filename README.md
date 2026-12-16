@@ -23,6 +23,11 @@ Every file becomes a rectangle, sized by the space it really occupies on
 disk. Big things look big. Click one to zoom in, and the culprit is usually
 two clicks away.
 
+The window is built the way macOS builds its own: a unified toolbar with the
+folder path in the middle, a source-list sidebar, the system font, SF
+Symbols, and the accent colour you picked in System Settings. Dark or light,
+it follows the system.
+
 ## Why snout
 
 There are good disk analyzers. SpaceSniffer and WinDirStat are for Windows,
@@ -32,9 +37,10 @@ settings, no network.
 
 | | |
 |---|---|
-| **Fast** | about 500,000 files and folders per second; a whole disk in seconds |
+| **Fast** | about 500,000 files and folders per second; a whole disk in seconds, and the map keeps up while it fills in |
 | **Accurate** | same byte total as `du -l`, checked on every release |
 | **GPU-rendered** | the map is drawn with Metal (through wgpu); zooming is an animation, not a redraw |
+| **Native** | the system font, SF Symbols, your accent colour; follows the system's appearance |
 | **Private** | nothing is written anywhere unless you ask for it |
 | **Safe** | deleting goes through the Trash and asks first; opening a file asks first |
 | **Free** | MIT. No account, no nag screen |
@@ -82,7 +88,11 @@ are welcome.
   video file, click again to clear.
 - **Contents browser** — a sortable list of any folder, for when a tree of
   ten thousand cache files is easier to read as rows.
-- **Dark and light themes**, following the system.
+- **View options** in the toolbar's `…` menu — files, free space, the
+  appearance, and how small an item must be to be merged into a dotted
+  block. They apply at once and are never saved.
+- **At home on macOS** — the system font, SF Symbols, the accent colour from
+  System Settings; dark and light, following the system.
 - **Names in any script** — Chinese, Japanese and Korean file names load
   their system fonts on demand.
 - **Headless mode** for scripts and SSH: `snout --headless ~/Library`.
@@ -90,6 +100,11 @@ are welcome.
 <p>
 <img src="docs/screenshots/dark-trash.png" alt="Asking before moving a file to the Trash" width="49%">
 <img src="docs/screenshots/dark-list.png" alt="The contents browser" width="49%">
+</p>
+
+<p>
+<img src="docs/screenshots/light-menu.png" alt="The right-click menu, light mode" width="49%">
+<img src="docs/screenshots/dark-options.png" alt="The view options menu" width="49%">
 </p>
 
 ## Keyboard and mouse
@@ -100,6 +115,7 @@ are welcome.
 | Zoom out | `Esc`, `Backspace`, `⌘↑` |
 | Back / forward | `⌘[`, `⌘]`, `Alt+←`, `Alt+→`, or the toolbar buttons. `⌘[` and `⌘]` also work while you type in the search field |
 | Search | `⌘F`, then type; `Enter` opens the largest match |
+| Show / hide the sidebar | `⌃⌘S`, the Finder's shortcut for it |
 | Open a file | double-click — it asks first |
 | Actions | right-click: Open, Reveal in Finder, Copy path, Move to Trash… |
 | Rescan | `⌘R` |
@@ -114,12 +130,13 @@ a release the totals are compared with `du -l`:
 
 | Tree | Files + folders | `du -l` | snout | snout with `SNOUT_WALKER=jwalk` |
 |---|---:|---:|---:|---:|
-| `/Applications` (with Xcode) | 960,806 | 16.95 s | **1.90 s** | 6.42 s |
-| demo disk, 370 GiB of APFS clones | 482,301 | 9.82 s | **1.14 s** | 3.47 s |
-| `/System/Library` | 479,415 | 7.70 s | **1.38 s** | 3.44 s |
+| `/Applications` (with Xcode) | 960,810 | 17.75 s | **1.89 s** | 6.99 s |
+| demo disk, 366 GiB of APFS clones | 481,471 | 11.34 s | **1.16 s** | 3.66 s |
+| `/System/Library` | 475,429 | 8.20 s | **1.40 s** | 3.59 s |
 
-Each total matched `du -l` to the byte. Measured once on an Apple Silicon
-Mac; cold caches and hard disks will be slower.
+Each total matched `du -l` to the byte, with both scanners. Measured with
+0.2.0 on an Apple M4 with macOS 27, warm caches; a cold cache or a hard disk
+will be slower.
 
 A few things work the way `du` works, on purpose:
 
@@ -136,12 +153,46 @@ A few things work the way `du` works, on purpose:
   your terminal (or to snout.app) in *System Settings → Privacy & Security*.
   Unreadable folders are counted and shown in the status line.
 
+## How fast
+
+The tree is read by a small pool of threads while the interface thread draws
+whatever has arrived so far, a few milliseconds' worth per frame; nothing
+waits for the scan to finish. `snout --bench PATH` measures it — off screen
+with `--headless`, otherwise in a real window that opens, scans, zooms and
+closes by itself. Apple M4 with ten cores, a demo disk of 481,471 entries,
+dark theme:
+
+| A frame, while the scan fills the map | 0.1.1 | 0.2.0 |
+|---|---:|---:|
+| Off screen: average | 9.0 ms | **4.8 ms** |
+| Off screen: 95th percentile | 22.9 ms | **15.1 ms** |
+| Off screen: the worst frame | 93.2 ms | **24.9 ms** |
+| In a window on screen: average | — | **2.2 ms** |
+| In a window on screen: 95th percentile | — | **4.7 ms** |
+| In a window on screen: the worst frame | — | **14.7 ms** |
+
+Off screen, a process gets none of the priority macOS gives a window that is
+on screen, so those are the pessimistic numbers — and the like-for-like
+comparison with 0.1.1. In the window, 3 of 215 frames took longer than one
+refresh of a 120 Hz display and none longer than two. The window is on
+screen 0.17–0.24 s after launch, complete. Once the tree is in, a frame
+costs about half a millisecond with the pointer moving over the map and
+0.7 ms in a zoom animation, and nothing is repainted while nothing changes.
+
+The redesign cost nothing where it matters: reading the tree is as fast as
+before (1.16 s for the demo disk, 1.89 s for `/Applications`), and the
+finished map draws in about 4,000 vertices.
+
 ## Privacy
 
 snout **never** writes a log, a history, a recent-files list or a settings
 file, and never opens a network connection. Close the window and it is gone.
 The only traces are the ones you ask for: a file you moved to the Trash, a
 file you chose to open.
+
+To look the part it reads the system's own font files and asks macOS for its
+colours and symbols; besides the folders you scan, it opens nothing else by
+itself.
 
 Moving a file to the Trash calls the system's own API. snout does not script
 the Finder, so macOS never asks you to let it control Finder, and the file's
@@ -156,16 +207,16 @@ paste it anywhere.
 ```console
 $ snout --headless DemoDisk
 Scanning DemoDisk ...
-  410,834 files, 71,467 folders, 369.7 GiB (396,960,108,544 bytes) on disk
+  410,277 files, 71,194 folders, 365.6 GiB (392,522,465,280 bytes) on disk
   0 unreadable, 0 duplicate mounts skipped, 0 dropped
-  finished in 1.13s  (425,684 entries/s)
+  finished in 1.22s  (396,272 entries/s)
   breakdown:
-  ████████████████████████  288.3 GiB   78.0%  Users/
-  ███   31.9 GiB    8.6%  Applications/
-  ██   16.0 GiB    4.3%  System/
-  ██   13.1 GiB    3.6%  opt/
-  ██   13.1 GiB    3.5%  Library/
-  █    4.1 GiB    1.1%  private/
+  ████████████████████████  288.7 GiB   79.0%  Users/
+  ███   31.9 GiB    8.7%  Applications/
+  ██   15.4 GiB    4.2%  System/
+  █   11.7 GiB    3.2%  Library/
+  █   10.0 GiB    2.7%  opt/
+  █    3.9 GiB    1.1%  private/
 ```
 
 ## Try it on a demo disk
@@ -180,7 +231,7 @@ python3 scripts/demo_tree.py ~/Desktop/DemoDisk
 ```
 
 It takes two or three minutes and builds about 410,000 files that *claim*
-370 GiB. They are APFS clones of a few small blobs, so it really uses about
+366 GiB. They are APFS clones of a few small blobs, so it really uses about
 530 MiB. Delete the folder to get that back.
 
 ## Develop
@@ -190,6 +241,7 @@ cargo test --release             # unit tests
 python3 scripts/selftest.py      # drives the real interface: 100+ checks + screenshots
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
+./target/release/snout --bench DemoDisk   # what a frame costs; --headless to measure off screen
 ```
 
 `scripts/selftest.py` builds a small demo disk in your temp folder and runs
@@ -208,11 +260,12 @@ DemoDisk`.
 
 On macOS, snout reads whole directories at a time with `getattrlistbulk`:
 one system call returns the name, type and allocated size of every entry,
-where `stat` would need one call per file. A small pool of worker threads
-walks the tree, results are applied in whatever order they arrive, and the
-map fills in as they do. The jwalk engine (`SNOUT_WALKER=jwalk`) is the
-portable fallback. [CONTRIBUTING.md](CONTRIBUTING.md) explains the project's
-rules.
+where `stat` would need one call per file. A small pool of worker threads —
+one per core — walks the tree, and the results are applied in whatever order
+they arrive, a bounded amount per frame, so the map fills in as they do
+without holding up the interface. The jwalk engine (`SNOUT_WALKER=jwalk`)
+is the portable fallback. [CONTRIBUTING.md](CONTRIBUTING.md) explains the
+project's rules.
 
 ### Environment variables
 
@@ -220,17 +273,19 @@ rules.
 |---|---|
 | `SNOUT_DEBUG=1` | diagnostic trace on stderr (off by default) |
 | `SNOUT_WALKER=jwalk` | use the portable scanner instead of `getattrlistbulk` |
-| `SNOUT_WORKERS=N` | scanner threads (default: 1.5 × cores, between 4 and 24) |
+| `SNOUT_WORKERS=N` | scanner threads (default: one per core, between 4 and 16) |
 | `SNOUT_BULKBUF=N` | bytes per directory read (default 64 KiB) |
 
 ## Project layout
 
 ```
 src/
-  main.rs       command line: GUI or headless report
+  main.rs       command line: GUI, headless report, bench
   scan.rs       the scanner: worker pool, out-of-order batches, the tree
   bulk/         vendored getattrlistbulk bindings (see THIRD_PARTY_NOTICES.md)
   treemap.rs    squarified treemap
+  platform.rs   what the system knows: accent colour, appearance, SF Symbols, the window's toolbar strip
+  fonts.rs      the system font, instanced at the weights the interface uses
   app/
     canvas.rs   the map: drawing, hover, zoom animation
     layout.rs   cells for one frame, tiny-item merging
@@ -238,6 +293,7 @@ src/
     sidebar.rs  scan controls, locations, largest files, type legend
     dialogs.rs  context menu, confirmation dialogs, contents browser
     selftest.rs drives the interface for --selftest (real input, off screen)
+    bench.rs    measures what a frame costs (--bench)
   kind.rs       file-type table
   theme.rs      colours, fonts, text styles
   gfx.rs        icons, buttons, text fitting
@@ -263,5 +319,7 @@ The idea goes back to [SpaceSniffer](https://www.uderzo.it/main_products/space_s
 and [WinDirStat](https://windirstat.net/); snout shares no code with either.
 Built with [egui](https://github.com/emilk/egui),
 [wgpu](https://github.com/gfx-rs/wgpu),
-[getattrlistbulk](https://github.com/quivent/getattrlistbulk-rs) and the
+[objc2](https://github.com/madsmtm/objc2),
+[getattrlistbulk](https://github.com/quivent/getattrlistbulk-rs) and — where
+the system font cannot be read — the
 [Inter](https://rsms.me/inter/) typeface.

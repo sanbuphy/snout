@@ -1,26 +1,68 @@
-//! Look & feel: two palettes (dark / light), the widget style built from
-//! them, and font setup.
+//! Look & feel: the colours, sizes and weights of macOS — read from the system
+//! where it lets us (see `platform.rs`), two palettes (dark / light), the
+//! widget style built from them, and font setup.
 //!
-//! Typography is [Inter] (embedded, SIL OFL — see `assets/fonts/OFL-Inter.txt`)
-//! for Latin/Greek/Cyrillic. Scripts outside that range (Chinese, Japanese,
-//! Korean…) fall back to a system font that is loaded from disk *only when a
-//! scanned name actually needs it*, so a Latin-only disk never pays for a
-//! 25–55 MB CJK font.
-//!
-//! [Inter]: https://rsms.me/inter/
+//! Text is set in the system font. macOS ships it as one variable file, so the
+//! weights the interface uses are instanced from it at start-up (`fonts.rs`);
+//! the embedded Inter faces only step in when that is not possible. Scripts
+//! outside Latin, Greek and Cyrillic (Chinese, Japanese, Korean…) fall back to
+//! a system font that is loaded from disk *only when a scanned name actually
+//! needs it*, so a Latin-only disk never pays for a 25–55 MB CJK font.
 
 use eframe::egui;
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle};
 
 use crate::kind::{Kind, COUNT};
+use crate::platform::Accent;
 
+// The fallback, for a Mac whose system font cannot be read: Inter, embedded
+// (SIL OFL — see `assets/fonts/OFL-Inter.txt`). https://rsms.me/inter/
 const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter_400Regular.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter_600SemiBold.ttf");
 
 pub const FAMILY_SEMIBOLD: &str = "snout-semibold";
+/// digits of one width, for columns of sizes
+pub const FAMILY_NUM: &str = "snout-num";
 
 pub fn semibold() -> FontFamily {
     FontFamily::Name(FAMILY_SEMIBOLD.into())
+}
+
+pub fn num() -> FontFamily {
+    FontFamily::Name(FAMILY_NUM.into())
+}
+
+/// Font sizes of macOS, in points.
+pub mod size {
+    pub const CAPTION: f32 = 10.0;
+    pub const SMALL: f32 = 11.0;
+    pub const CALL_OUT: f32 = 12.0;
+    pub const BODY: f32 = 13.0;
+    pub const TITLE3: f32 = 15.0;
+    pub const TITLE1: f32 = 20.0;
+}
+
+/// Geometry of a macOS window, in points. The title bar numbers are what AppKit
+/// lays out for a window with a toolbar.
+pub mod metrics {
+    /// the strip at the top: the traffic lights and the toolbar
+    pub const TITLE_BAR: f32 = 52.0;
+    /// traffic lights: 14 pt circles, the first centred 26 pt from the top and
+    /// the left edge, 23 pt apart — nothing else goes left of `TRAFFIC_RIGHT`
+    pub const TRAFFIC_RIGHT: f32 = 26.0 + 2.0 * 23.0 + 7.0;
+    /// the air left round the content area, which floats on the window
+    pub const CONTENT_INSET: f32 = 6.0;
+    /// the rounding of the content area's corners
+    pub const CONTENT_CORNER: f32 = 12.0;
+    /// the strip at the bottom
+    pub const STATUS_BAR: f32 = 24.0;
+    /// controls, as AppKit sizes them
+    pub const CONTROL: f32 = 24.0;
+    pub const CONTROL_SMALL: f32 = 20.0;
+    /// a row in a source list or a table
+    pub const ROW: f32 = 24.0;
+    pub const CORNER: f32 = 6.0;
+    pub const CORNER_PANEL: f32 = 10.0;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +73,7 @@ pub enum ThemeMode {
 }
 
 impl ThemeMode {
-    pub fn parse(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<ThemeMode> {
         match s.trim().to_ascii_lowercase().as_str() {
             "system" | "auto" => Some(ThemeMode::System),
             "dark" => Some(ThemeMode::Dark),
@@ -39,44 +81,46 @@ impl ThemeMode {
             _ => None,
         }
     }
-
-    pub fn cycle(self) -> Self {
-        match self {
-            ThemeMode::System => ThemeMode::Dark,
-            ThemeMode::Dark => ThemeMode::Light,
-            ThemeMode::Light => ThemeMode::System,
-        }
-    }
 }
 
-// ---------------------------------------------------------------------------
-// Palette
-
+/// Every colour the interface uses. The names are what macOS calls them.
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub dark: bool,
+    /// the content area, and the fill of windows and popovers
     pub panel: Color32,
+    /// the sidebar
+    pub sidebar: Color32,
+    /// a quiet fill: a toolbar item under the pointer, an idle token
     pub card: Color32,
     pub card_hover: Color32,
+    /// text fields
     pub field: Color32,
+    /// hairlines between parts
     pub border: Color32,
+    /// the outline of controls
     pub border_strong: Color32,
+    /// label, secondary label, tertiary label
     pub text: Color32,
     pub text_weak: Color32,
     pub text_faint: Color32,
-    /// primary button fill, and the text drawn on it
+    /// the accent colour: default buttons, switches, the focus ring
     pub accent: Color32,
     pub accent_hover: Color32,
     pub accent_active: Color32,
     pub on_accent: Color32,
-    /// soft tint for selection / hover of selected rows
+    /// the accent at low alpha: a tint behind something selected
     pub accent_soft: Color32,
+    /// a selected row in a table; a selected row in a sidebar (which is neutral)
+    pub selected: Color32,
+    pub selected_sidebar: Color32,
     pub link: Color32,
     pub danger: Color32,
-    pub success: Color32,
     pub warning: Color32,
+    /// the ring drawn round a search hit
+    pub hit: Color32,
 
-    // canvas
+    // the map
     pub canvas: Color32,
     /// fill of a folder frame (visible as the gutters between its children)
     pub folder: Color32,
@@ -92,170 +136,252 @@ pub struct Palette {
     pub kind: [Color32; COUNT],
 }
 
-const fn palette(dark: bool) -> Palette {
-    let (panel, card, card_hover, field, border, border_strong, text, text_weak, text_faint) =
-        if dark {
-            (
-                Color32::from_rgb(0x1B, 0x1C, 0x21),
-                Color32::from_rgb(0x20, 0x22, 0x29),
-                Color32::from_rgb(0x26, 0x28, 0x31),
-                Color32::from_rgb(0x11, 0x12, 0x17),
-                Color32::from_rgb(0x2B, 0x2D, 0x35),
-                Color32::from_rgb(0x3A, 0x3D, 0x47),
-                Color32::from_rgb(0xE7, 0xE8, 0xEC),
-                Color32::from_rgb(0xA0, 0xA3, 0xAE),
-                Color32::from_rgb(0x7A, 0x7E, 0x8A),
-            )
-        } else {
-            (
-                Color32::from_rgb(0xFF, 0xFF, 0xFF),
-                Color32::from_rgb(0xF0, 0xF1, 0xF5),
-                Color32::from_rgb(0xE7, 0xE9, 0xEF),
-                Color32::from_rgb(0xFF, 0xFF, 0xFF),
-                Color32::from_rgb(0xDD, 0xDF, 0xE5),
-                Color32::from_rgb(0xC5, 0xC9, 0xD2),
-                Color32::from_rgb(0x1B, 0x1D, 0x23),
-                Color32::from_rgb(0x5B, 0x60, 0x70),
-                Color32::from_rgb(0x76, 0x7B, 0x89),
-            )
-        };
-    let (accent, on_accent, link, danger, success, warning) = if dark {
-        (
-            Color32::from_rgb(0xF2, 0xF3, 0xF5),
-            Color32::from_rgb(0x14, 0x15, 0x19),
-            Color32::from_rgb(0x8A, 0xB4, 0xF8),
-            Color32::from_rgb(0xFF, 0x6B, 0x6B),
-            Color32::from_rgb(0x3D, 0xD6, 0x8C),
-            Color32::from_rgb(0xFF, 0xB4, 0x54),
-        )
+/// The standard blue: what the interface wears until the system's accent has
+/// been read — and for good on a system that has none.
+const DEFAULT_ACCENTS: [Accent; 2] = [
+    Accent {
+        accent: Color32::from_rgb(0x0A, 0x84, 0xFF),
+        selected: Color32::from_rgb(0x00, 0x59, 0xD1),
+    },
+    Accent {
+        accent: Color32::from_rgb(0x00, 0x7A, 0xFF),
+        selected: Color32::from_rgb(0x00, 0x64, 0xE1),
+    },
+];
+
+/// The accent as the system shows it in the `dark` appearance. The accent is
+/// read on another thread while the window is being created, so for the first
+/// frames this is the standard blue.
+fn system_accent(dark: bool) -> Accent {
+    crate::platform::accents().map_or(DEFAULT_ACCENTS[usize::from(!dark)], |a| {
+        a[usize::from(!dark)]
+    })
+}
+
+/// White at `alpha`/255, mixed the way the system mixes it: in the scale the
+/// display shows. (`Color32::from_white_alpha` goes by linear light, which
+/// comes out far brighter than the system's percentage.)
+pub fn white(alpha: u8) -> Color32 {
+    Color32::from_rgba_premultiplied(alpha, alpha, alpha, alpha)
+}
+
+/// Black at `alpha`/255, mixed in the scale the display shows.
+pub fn black(alpha: u8) -> Color32 {
+    Color32::from_black_alpha(alpha)
+}
+
+fn hsv(hue_degrees: f32, s: f32, v: f32) -> Color32 {
+    Color32::from(egui::ecolor::Hsva::new(hue_degrees / 360.0, s, v, 1.0))
+}
+
+/// Mix `c` towards white (`amount` > 0) or black (`amount` < 0).
+fn shade(c: Color32, amount: f32) -> Color32 {
+    let (r, g, b) = (c.r() as f32, c.g() as f32, c.b() as f32);
+    let to = if amount >= 0.0 { 255.0 } else { 0.0 };
+    let t = amount.abs().clamp(0.0, 1.0);
+    Color32::from_rgb(
+        (r + (to - r) * t).round() as u8,
+        (g + (to - g) * t).round() as u8,
+        (b + (to - b) * t).round() as u8,
+    )
+}
+
+/// One kind of file in one appearance: a saturation and a brightness.
+type Tone = (f32, f32);
+
+/// One kind of file, in both appearances: the hue by kind, with the tone at
+/// which a map full of them stays calm.
+struct KindTone {
+    hue: f32,
+    dark: Tone,
+    light: Tone,
+}
+
+const KINDS: [KindTone; COUNT] = [
+    KindTone {
+        hue: 250.0,
+        dark: (0.62, 0.86),
+        light: (0.52, 0.80),
+    }, // Video
+    KindTone {
+        hue: 175.0,
+        dark: (0.60, 0.80),
+        light: (0.55, 0.68),
+    }, // Image
+    KindTone {
+        hue: 335.0,
+        dark: (0.62, 0.90),
+        light: (0.58, 0.86),
+    }, // Audio
+    KindTone {
+        hue: 25.0,
+        dark: (0.78, 0.96),
+        light: (0.80, 0.95),
+    }, // Archive
+    KindTone {
+        hue: 140.0,
+        dark: (0.58, 0.82),
+        light: (0.52, 0.74),
+    }, // Document
+    KindTone {
+        hue: 215.0,
+        dark: (0.75, 0.96),
+        light: (0.68, 0.93),
+    }, // Code
+    KindTone {
+        hue: 45.0,
+        dark: (0.80, 0.95),
+        light: (0.82, 0.93),
+    }, // Data
+    KindTone {
+        hue: 0.0,
+        dark: (0.70, 0.94),
+        light: (0.66, 0.92),
+    }, // App
+    KindTone {
+        hue: 85.0,
+        dark: (0.60, 0.84),
+        light: (0.55, 0.74),
+    }, // Font
+    KindTone {
+        hue: 220.0,
+        dark: (0.10, 0.68),
+        light: (0.14, 0.60),
+    }, // Other
+];
+
+fn palette(dark: bool, Accent { accent, selected }: Accent) -> Palette {
+    let kind = KINDS.map(|t| {
+        let (s, v) = if dark { t.dark } else { t.light };
+        hsv(t.hue, s, v)
+    });
+    let mut p = if dark {
+        Palette {
+            dark,
+            panel: Color32::from_rgb(0x1E, 0x1E, 0x1E),
+            sidebar: Color32::from_rgb(0x28, 0x28, 0x28),
+            card: white(20),
+            card_hover: white(36),
+            field: white(18),
+            border: white(30),
+            border_strong: white(64),
+            text: white(217),
+            text_weak: white(140),
+            text_faint: white(64),
+            selected_sidebar: white(40),
+            link: Color32::from_rgb(0x40, 0x9C, 0xFF),
+            danger: Color32::from_rgb(0xFF, 0x54, 0x4A),
+            warning: Color32::from_rgb(0xFF, 0x9F, 0x0A),
+            hit: Color32::from_rgb(0xFF, 0xD6, 0x0A),
+            canvas: Color32::from_rgb(0x1E, 0x1E, 0x1E),
+            folder: Color32::from_rgb(0x2C, 0x2C, 0x2E),
+            folder_header: black(84),
+            small_items: Color32::from_rgb(0x32, 0x32, 0x34),
+            small_dots: Color32::from_rgb(0x5A, 0x5A, 0x60),
+            free_hatch: Color32::from_rgb(0x3A, 0x3A, 0x3C),
+            free_text: Color32::from_rgb(0x98, 0x98, 0x9D),
+            hover_ring: white(235),
+            dim: black(130),
+            ..blank()
+        }
     } else {
-        (
-            Color32::from_rgb(0x1B, 0x1D, 0x23),
-            Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            Color32::from_rgb(0x1F, 0x6F, 0xEB),
-            Color32::from_rgb(0xD9, 0x36, 0x3E),
-            Color32::from_rgb(0x1A, 0x9E, 0x5C),
-            Color32::from_rgb(0xB4, 0x6A, 0x00),
-        )
+        Palette {
+            dark,
+            panel: Color32::WHITE,
+            sidebar: Color32::from_rgb(0xF2, 0xF2, 0xF4),
+            card: black(14),
+            card_hover: black(26),
+            field: Color32::WHITE,
+            border: black(26),
+            border_strong: black(58),
+            text: black(217),
+            text_weak: black(128),
+            text_faint: black(66),
+            selected_sidebar: black(28),
+            link: Color32::from_rgb(0x00, 0x66, 0xD6),
+            danger: Color32::from_rgb(0xFF, 0x3B, 0x30),
+            warning: Color32::from_rgb(0xE8, 0x8B, 0x00),
+            hit: Color32::from_rgb(0xD9, 0x86, 0x00),
+            canvas: Color32::WHITE,
+            folder: Color32::from_rgb(0xE8, 0xE8, 0xEA),
+            folder_header: white(150),
+            small_items: Color32::from_rgb(0xE2, 0xE2, 0xE6),
+            small_dots: Color32::from_rgb(0xB4, 0xB4, 0xBA),
+            free_hatch: Color32::from_rgb(0xC8, 0xC8, 0xCC),
+            free_text: Color32::from_rgb(0x8E, 0x8E, 0x93),
+            hover_ring: black(220),
+            dim: black(70),
+            ..blank()
+        }
     };
-    let (accent_hover, accent_active) = if dark {
-        (
-            Color32::from_rgb(0xE0, 0xE2, 0xE7),
-            Color32::from_rgb(0xCF, 0xD2, 0xD9),
-        )
-    } else {
-        (
-            Color32::from_rgb(0x2E, 0x31, 0x3A),
-            Color32::from_rgb(0x3C, 0x40, 0x4C),
-        )
-    };
-    let accent_soft = if dark {
-        Color32::from_rgba_premultiplied(22, 22, 22, 22)
-    } else {
-        Color32::from_black_alpha(16)
-    };
-    let kind = if dark {
-        [
-            Color32::from_rgb(0xA7, 0x8B, 0xFA), // Video
-            Color32::from_rgb(0x2D, 0xD4, 0xBF), // Image
-            Color32::from_rgb(0xF4, 0x72, 0xB6), // Audio
-            Color32::from_rgb(0xFB, 0x92, 0x3C), // Archive
-            Color32::from_rgb(0x4A, 0xDE, 0x80), // Document
-            Color32::from_rgb(0x60, 0xA5, 0xFA), // Code
-            Color32::from_rgb(0xFA, 0xCC, 0x15), // Data
-            Color32::from_rgb(0xF8, 0x71, 0x71), // App
-            Color32::from_rgb(0xA3, 0xE6, 0x35), // Font
-            Color32::from_rgb(0x94, 0xA3, 0xB8), // Other
-        ]
-    } else {
-        [
-            Color32::from_rgb(0x7C, 0x3A, 0xED),
-            Color32::from_rgb(0x0D, 0x94, 0x88),
-            Color32::from_rgb(0xDB, 0x27, 0x77),
-            Color32::from_rgb(0xEA, 0x58, 0x0C),
-            Color32::from_rgb(0x16, 0xA3, 0x4A),
-            Color32::from_rgb(0x25, 0x63, 0xEB),
-            Color32::from_rgb(0xCA, 0x8A, 0x04),
-            Color32::from_rgb(0xDC, 0x26, 0x26),
-            Color32::from_rgb(0x65, 0xA3, 0x0D),
-            Color32::from_rgb(0x64, 0x74, 0x8B),
-        ]
-    };
-    let (canvas, folder, folder_header, small_items, small_dots, free_hatch, free_text) = if dark {
-        (
-            Color32::from_rgb(0x0E, 0x0F, 0x12),
-            Color32::from_rgb(0x22, 0x24, 0x2B),
-            Color32::from_black_alpha(120),
-            Color32::from_rgb(0x1A, 0x1B, 0x20),
-            Color32::from_rgb(0x36, 0x38, 0x40),
-            Color32::from_rgb(0x27, 0x29, 0x30),
-            Color32::from_rgb(0x5E, 0x62, 0x6D),
-        )
-    } else {
-        (
-            Color32::from_rgb(0xE6, 0xE7, 0xEC),
-            Color32::from_rgb(0xD3, 0xD5, 0xDC),
-            Color32::from_rgba_premultiplied(190, 190, 190, 190),
-            Color32::from_rgb(0xCF, 0xD1, 0xD9),
-            Color32::from_rgb(0xB0, 0xB4, 0xBF),
-            Color32::from_rgb(0xC8, 0xCB, 0xD4),
-            Color32::from_rgb(0x7A, 0x7F, 0x8C),
-        )
-    };
+    p.accent = accent;
+    p.accent_hover = shade(accent, 0.10);
+    p.accent_active = shade(accent, -0.14);
+    p.on_accent = Color32::WHITE;
+    p.accent_soft = accent.gamma_multiply(0.22);
+    p.selected = selected;
+    p.focus_ring = accent;
+    p.kind = kind;
+    p
+}
+
+const fn blank() -> Palette {
     Palette {
-        dark,
-        panel,
-        card,
-        card_hover,
-        field,
-        border,
-        border_strong,
-        text,
-        text_weak,
-        text_faint,
-        accent,
-        accent_hover,
-        accent_active,
-        on_accent,
-        accent_soft,
-        link,
-        danger,
-        success,
-        warning,
-        canvas,
-        folder,
-        folder_header,
-        small_items,
-        small_dots,
-        free_hatch,
-        free_text,
-        hover_ring: if dark {
-            Color32::from_rgba_premultiplied(235, 235, 235, 235)
-        } else {
-            Color32::from_black_alpha(200)
-        },
-        focus_ring: if dark {
-            Color32::WHITE
-        } else {
-            Color32::from_rgb(0x10, 0x11, 0x14)
-        },
-        dim: if dark {
-            Color32::from_black_alpha(130)
-        } else {
-            Color32::from_rgba_premultiplied(170, 170, 170, 170)
-        },
-        kind,
+        dark: false,
+        panel: Color32::TRANSPARENT,
+        sidebar: Color32::TRANSPARENT,
+        card: Color32::TRANSPARENT,
+        card_hover: Color32::TRANSPARENT,
+        field: Color32::TRANSPARENT,
+        border: Color32::TRANSPARENT,
+        border_strong: Color32::TRANSPARENT,
+        text: Color32::TRANSPARENT,
+        text_weak: Color32::TRANSPARENT,
+        text_faint: Color32::TRANSPARENT,
+        accent: Color32::TRANSPARENT,
+        accent_hover: Color32::TRANSPARENT,
+        accent_active: Color32::TRANSPARENT,
+        on_accent: Color32::TRANSPARENT,
+        accent_soft: Color32::TRANSPARENT,
+        selected: Color32::TRANSPARENT,
+        selected_sidebar: Color32::TRANSPARENT,
+        link: Color32::TRANSPARENT,
+        danger: Color32::TRANSPARENT,
+        warning: Color32::TRANSPARENT,
+        hit: Color32::TRANSPARENT,
+        canvas: Color32::TRANSPARENT,
+        folder: Color32::TRANSPARENT,
+        folder_header: Color32::TRANSPARENT,
+        small_items: Color32::TRANSPARENT,
+        small_dots: Color32::TRANSPARENT,
+        free_hatch: Color32::TRANSPARENT,
+        free_text: Color32::TRANSPARENT,
+        hover_ring: Color32::TRANSPARENT,
+        focus_ring: Color32::TRANSPARENT,
+        dim: Color32::TRANSPARENT,
+        kind: [Color32::TRANSPARENT; COUNT],
     }
 }
 
+type Kept = std::sync::Mutex<Option<(Accent, &'static Palette)>>;
+static KEPT_DARK: Kept = std::sync::Mutex::new(None);
+static KEPT_LIGHT: Kept = std::sync::Mutex::new(None);
+
+/// The palette of one appearance, built once per accent colour: the system's
+/// accent is read off the main thread and can arrive a frame or two late, and
+/// the palette follows it when it does.
 pub fn palette_for(dark: bool) -> &'static Palette {
-    static DARK: Palette = palette(true);
-    static LIGHT: Palette = palette(false);
-    if dark {
-        &DARK
-    } else {
-        &LIGHT
+    let accent = system_accent(dark);
+    let kept = if dark { &KEPT_DARK } else { &KEPT_LIGHT };
+    let mut kept = kept.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((had, palette)) = *kept {
+        if had == accent {
+            return palette;
+        }
     }
+    let made: &'static Palette = Box::leak(Box::new(palette(dark, accent)));
+    *kept = Some((accent, made));
+    made
 }
 
 impl Palette {
@@ -263,11 +389,11 @@ impl Palette {
         self.kind[k.index()]
     }
 
-    /// Readable text color for a filled tile of the given color.
+    /// Text that reads on a tile of `fill`: dark on light tiles, light on dark.
     pub fn text_on(fill: Color32) -> Color32 {
         let l = 0.299 * fill.r() as f32 + 0.587 * fill.g() as f32 + 0.114 * fill.b() as f32;
         if l > 128.0 {
-            Color32::from_rgb(20, 20, 24)
+            Color32::from_rgb(20, 20, 22)
         } else {
             Color32::from_rgb(250, 250, 252)
         }
@@ -286,9 +412,8 @@ pub fn is_dark(ctx: &egui::Context, mode: ThemeMode) -> bool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Widget style
-
+/// The style for one frame: everything a stock egui widget draws, set to the
+/// system's measures.
 pub fn apply_style(ctx: &egui::Context, dark: bool) {
     let p = palette_for(dark);
     let mut v = if dark {
@@ -302,101 +427,70 @@ pub fn apply_style(ctx: &egui::Context, dark: bool) {
     v.extreme_bg_color = p.field;
     v.faint_bg_color = p.card;
     v.code_bg_color = p.card;
-    v.window_stroke = Stroke::new(1.0_f32, p.border);
-    v.window_rounding = egui::Rounding::same(10.0);
-    v.menu_rounding = egui::Rounding::same(8.0);
-    v.window_shadow = egui::epaint::Shadow {
-        offset: egui::vec2(0.0, 14.0),
-        blur: 32.0,
-        spread: 0.0,
-        color: Color32::from_black_alpha(if dark { 150 } else { 55 }),
-    };
-    v.popup_shadow = egui::epaint::Shadow {
-        offset: egui::vec2(0.0, 8.0),
-        blur: 18.0,
-        spread: 0.0,
-        color: Color32::from_black_alpha(if dark { 160 } else { 60 }),
-    };
-    v.selection.bg_fill = if dark {
-        Color32::from_rgba_premultiplied(40, 40, 40, 40)
-    } else {
-        Color32::from_black_alpha(28)
-    };
-    v.selection.stroke = Stroke::new(1.0_f32, p.text_weak);
+    v.window_stroke = Stroke::new(1.0_f32, p.border_strong);
+    v.window_rounding = egui::Rounding::same(metrics::CORNER_PANEL);
+    v.menu_rounding = egui::Rounding::same(metrics::CORNER);
+    // a window's shadow falls below it and spreads far; a menu's does not
+    v.window_shadow = shadow(22.0, 48.0, if dark { 170 } else { 55 });
+    v.popup_shadow = shadow(8.0, 22.0, if dark { 190 } else { 60 });
+    v.selection.bg_fill = p.selected;
+    v.selection.stroke = Stroke::new(1.0_f32, p.on_accent);
     v.hyperlink_color = p.link;
     v.warn_fg_color = p.warning;
     v.error_fg_color = p.danger;
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
 
-    for (w, bg, bg_hover, bg_active) in [
-        (
-            &mut v.widgets.noninteractive,
-            p.card,
-            p.card_hover,
-            p.card_hover,
-        ),
-        (
-            &mut v.widgets.inactive,
-            p.card,
-            p.card_hover,
-            p.border_strong,
-        ),
-        (
-            &mut v.widgets.hovered,
-            p.card_hover,
-            p.card_hover,
-            p.border_strong,
-        ),
-        (
-            &mut v.widgets.active,
-            p.border_strong,
-            p.border_strong,
-            p.border_strong,
-        ),
+    for (w, fill, over) in [
+        (&mut v.widgets.noninteractive, p.card, p.card_hover),
+        (&mut v.widgets.inactive, p.card, p.card_hover),
+        (&mut v.widgets.hovered, p.card_hover, p.card_hover),
+        (&mut v.widgets.active, p.card_hover, p.card_hover),
     ] {
-        w.rounding = egui::Rounding::same(6.0);
-        w.weak_bg_fill = bg;
-        w.bg_fill = bg_hover;
-        w.bg_stroke = Stroke::new(1.0_f32, p.border);
+        w.rounding = egui::Rounding::same(metrics::CORNER);
+        w.weak_bg_fill = fill;
+        w.bg_fill = over;
+        w.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
         w.fg_stroke = Stroke::new(1.0_f32, p.text);
-        let _ = bg_active;
     }
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
-    v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text);
-    v.widgets.active.weak_bg_fill = if dark {
-        Color32::from_rgba_premultiplied(30, 30, 30, 30)
-    } else {
-        Color32::from_black_alpha(24)
-    };
-    v.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.text);
     ctx.set_visuals(v);
 
     let mut style = (*ctx.style()).clone();
     let regular = FontFamily::Proportional;
     style.text_styles = [
-        (TextStyle::Small, FontId::new(11.5, regular.clone())),
-        (TextStyle::Body, FontId::new(13.5, regular.clone())),
-        (TextStyle::Button, FontId::new(13.5, regular.clone())),
-        (TextStyle::Heading, FontId::new(17.0, semibold())),
+        (TextStyle::Small, FontId::new(size::SMALL, regular.clone())),
+        (TextStyle::Body, FontId::new(size::BODY, regular.clone())),
+        (TextStyle::Button, FontId::new(size::BODY, regular.clone())),
+        (TextStyle::Heading, FontId::new(size::TITLE3, semibold())),
         (
             TextStyle::Monospace,
-            FontId::new(12.0, FontFamily::Monospace),
+            FontId::new(size::CALL_OUT, FontFamily::Monospace),
         ),
     ]
     .into_iter()
     .collect();
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-    style.spacing.button_padding = egui::vec2(12.0, 5.0);
-    style.spacing.interact_size = egui::vec2(32.0, 28.0);
+    // a 24 pt control: a 13 pt line and 4 pt above and below it
+    style.spacing.button_padding = egui::vec2(10.0, 4.0);
+    style.spacing.interact_size = egui::vec2(32.0, metrics::CONTROL);
     style.spacing.slider_width = 130.0;
-    style.spacing.window_margin = egui::Margin::same(14.0);
-    style.spacing.menu_margin = egui::Margin::same(6.0);
+    style.spacing.window_margin = egui::Margin::same(16.0);
+    style.spacing.menu_margin = egui::Margin::same(5.0);
     style.spacing.tooltip_width = 360.0;
+    // the thin bar that appears while scrolling, as on macOS
     style.spacing.scroll.floating = true;
-    style.spacing.scroll.bar_inner_margin = 4.0;
-    style.spacing.scroll.floating_width = 8.0;
-    style.spacing.scroll.bar_width = 10.0;
+    style.spacing.scroll.bar_inner_margin = 3.0;
+    style.spacing.scroll.floating_width = 9.0;
+    style.spacing.scroll.bar_width = 11.0;
     ctx.set_style(style);
+}
+
+fn shadow(y: f32, blur: f32, alpha: u8) -> egui::epaint::Shadow {
+    egui::epaint::Shadow {
+        offset: egui::vec2(0.0, y),
+        blur,
+        spread: 0.0,
+        color: black(alpha),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -476,18 +570,10 @@ fn first_existing(paths: &[&str]) -> Option<std::path::PathBuf> {
         .map(|p| p.to_path_buf())
 }
 
-/// (Re)install fonts: the embedded Latin faces plus every fallback the
-/// scanned names turned out to need.
-pub fn install_fonts(ctx: &egui::Context, needs: &ScriptNeeds) {
+/// (Re)install fonts: the system faces (or the embedded ones when they could
+/// not be made) plus every fallback the scanned names turned out to need.
+pub fn install_fonts(ctx: &egui::Context, needs: &ScriptNeeds, sys: Option<&crate::fonts::Faces>) {
     let mut fonts = FontDefinitions::default();
-    fonts
-        .font_data
-        .insert("inter".into(), FontData::from_static(INTER_REGULAR));
-    fonts.font_data.insert(
-        "inter-semibold".into(),
-        FontData::from_static(INTER_SEMIBOLD),
-    );
-
     let mut fallbacks: Vec<(String, std::path::PathBuf)> = Vec::new();
     if needs.cjk {
         if let Some(p) = first_existing(CJK_FONTS) {
@@ -502,38 +588,71 @@ pub fn install_fonts(ctx: &egui::Context, needs: &ScriptNeeds) {
         }
     }
     for (name, path) in &fallbacks {
-        match std::fs::read(path) {
-            Ok(bytes) => {
-                fonts
-                    .font_data
-                    .insert(name.clone(), FontData::from_owned(bytes));
-            }
-            Err(_) => continue,
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts
+                .font_data
+                .insert(name.clone(), FontData::from_owned(bytes));
         }
     }
 
-    // every family: Latin first, then the system fallbacks, then egui's own
-    let mut order = |family: FontFamily, lead: Vec<String>| {
-        let mut names = lead;
-        for (name, _) in &fallbacks {
-            names.push(name.clone());
+    // every family: its own faces first, then the fallbacks, then egui's own
+    // emoji and anything-goes faces
+    let mut order = |family: FontFamily, mut lead: Vec<String>| {
+        lead.extend(fallbacks.iter().map(|(name, _)| name.clone()));
+        lead.push("NotoEmoji-Regular".into());
+        lead.push("emoji-icon-font".into());
+        lead.push("Ubuntu-Light".into());
+        fonts.families.insert(family, lead);
+    };
+    let named = |name: &str| FontFamily::Name(name.into());
+
+    match sys {
+        Some(f) => {
+            let mut add = |key: &str, bytes: &[u8]| {
+                fonts
+                    .font_data
+                    .insert(key.into(), FontData::from_owned(bytes.to_vec()));
+            };
+            add("sf", &f.regular);
+            add("sf-semibold", &f.semibold);
+            add("sf-tab", &f.regular_tab);
+            if let Some(mono) = &f.mono {
+                add("sf-mono", mono);
+            }
+            order(FontFamily::Proportional, vec!["sf".into()]);
+            order(
+                FontFamily::Monospace,
+                if f.mono.is_some() {
+                    vec!["sf-mono".into(), "sf".into()]
+                } else {
+                    vec!["sf".into()]
+                },
+            );
+            order(
+                named(FAMILY_SEMIBOLD),
+                vec!["sf-semibold".into(), "sf".into()],
+            );
+            order(named(FAMILY_NUM), vec!["sf-tab".into(), "sf".into()]);
         }
-        fonts.families.insert(family, names);
-    };
-    let emoji = |names: &mut Vec<String>| {
-        names.push("NotoEmoji-Regular".into());
-        names.push("emoji-icon-font".into());
-        names.push("Ubuntu-Light".into());
-    };
-    let mut prop = vec!["inter".into()];
-    emoji(&mut prop);
-    order(FontFamily::Proportional, prop);
-    let mut mono = vec!["Hack".into(), "inter".into()];
-    emoji(&mut mono);
-    order(FontFamily::Monospace, mono);
-    let mut semi = vec!["inter-semibold".into(), "inter".into()];
-    emoji(&mut semi);
-    order(FontFamily::Name(FAMILY_SEMIBOLD.into()), semi);
+        None => {
+            fonts
+                .font_data
+                .insert("inter".into(), FontData::from_static(INTER_REGULAR));
+            fonts.font_data.insert(
+                "inter-semibold".into(),
+                FontData::from_static(INTER_SEMIBOLD),
+            );
+            order(FontFamily::Proportional, vec!["inter".into()]);
+            order(FontFamily::Monospace, vec!["Hack".into(), "inter".into()]);
+            order(
+                named(FAMILY_SEMIBOLD),
+                vec!["inter-semibold".into(), "inter".into()],
+            );
+            // Inter's digits are tabular already
+            order(named(FAMILY_NUM), vec!["inter".into()]);
+            order(named(FAMILY_NUM), vec!["inter".into()]);
+        }
+    }
 
     ctx.set_fonts(fonts);
 }
@@ -555,12 +674,10 @@ mod tests {
     }
 
     #[test]
-    fn theme_mode_parsing_and_cycling() {
+    fn theme_mode_parsing() {
         assert_eq!(ThemeMode::parse("Dark"), Some(ThemeMode::Dark));
         assert_eq!(ThemeMode::parse(" auto "), Some(ThemeMode::System));
         assert_eq!(ThemeMode::parse("nope"), None);
-        assert_eq!(ThemeMode::System.cycle(), ThemeMode::Dark);
-        assert_eq!(ThemeMode::Light.cycle(), ThemeMode::System);
     }
 
     #[test]
@@ -575,6 +692,34 @@ mod tests {
                 assert!(
                     (luma(text) - luma(fill)).abs() > 90.0,
                     "{k:?} on dark={dark}: text {text:?} vs fill {fill:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn labels_read_on_the_surfaces_they_sit_on() {
+        let luma = |c: Color32| 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
+        // a (premultiplied) colour composited over a surface
+        let over = |fg: Color32, bg: Color32| -> Color32 {
+            let rest = 1.0 - fg.a() as f32 / 255.0;
+            let mix = |i: usize| (fg[i] as f32 + bg[i] as f32 * rest).min(255.0) as u8;
+            Color32::from_rgb(mix(0), mix(1), mix(2))
+        };
+        for dark in [true, false] {
+            let p = palette_for(dark);
+            for (name, fg, bg) in [
+                ("label on panel", p.text, p.panel),
+                ("label on sidebar", p.text, p.sidebar),
+                ("secondary on panel", p.text_weak, p.panel),
+                ("secondary on sidebar", p.text_weak, p.sidebar),
+                ("on accent", p.on_accent, p.accent),
+                ("danger on panel", p.danger, p.panel),
+            ] {
+                let l = luma(over(fg, bg));
+                assert!(
+                    (l - luma(bg)).abs() > 80.0,
+                    "{name} (dark={dark}): {fg:?} on {bg:?}"
                 );
             }
         }

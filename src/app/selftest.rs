@@ -28,6 +28,8 @@ pub struct Selftest {
     mark: Instant,
     phase: u32,
     frames: u32,
+    /// the run shows a window, and takes screenshots as it goes
+    windowed: bool,
     checks: Vec<(&'static str, bool, String)>,
     nav_from: Option<u32>,
     entered: Option<u32>,
@@ -74,7 +76,7 @@ const OFFSCREEN_H: f32 = 860.0;
 pub fn offscreen(opts: &super::Options) -> ! {
     let ctx = egui::Context::default();
     let mut app = App::new(&ctx, opts);
-    let mut test = Selftest::new();
+    let mut test = Selftest::new(false);
     let start = Instant::now();
     println!("[selftest] offscreen pass: the interface is driven by input events");
     loop {
@@ -264,13 +266,14 @@ fn take_back(
 }
 
 impl Selftest {
-    pub fn new() -> Self {
+    pub fn new(windowed: bool) -> Self {
         let now = Instant::now();
         Self {
             start: now,
             mark: now,
             phase: 0,
             frames: 0,
+            windowed,
             checks: Vec::new(),
             nav_from: None,
             entered: None,
@@ -333,8 +336,9 @@ impl Selftest {
             .is_some_and(|t| t.elapsed() >= Duration::from_millis(600));
 
         match self.phase {
-            // 0: wait for the scan, report, and leave the overview up for a screenshot
-            0 if settled => {
+            // 0: wait for the scan and the open window, report, and leave the
+            // overview up for a screenshot
+            0 if settled && app.shown => {
                 self.report(app);
                 println!("[selftest] SHOT root");
                 self.bump();
@@ -545,7 +549,7 @@ impl Selftest {
             11 if self.wait(1.0) => {
                 if let Some(k) = self.list_row {
                     let kn = &app.arena.nodes[k as usize];
-                    let expected = if kn.is_dir { Some(k) } else { kn.parent };
+                    let expected = if kn.is_dir { Some(k) } else { kn.parent.get() };
                     self.check(
                         "list row click enters it in the map",
                         app.current == expected,
@@ -564,6 +568,31 @@ impl Selftest {
                     );
                 }
                 app.list_view = None;
+                if self.windowed {
+                    // on to the views that only a window can show
+                    self.mark = Instant::now();
+                    self.phase = 90;
+                } else {
+                    self.finish(ctx);
+                }
+            }
+            // 90–92 (in a window only): the options menu, and the window
+            // without its sidebar — where the toolbar starts past the
+            // traffic lights
+            90 if self.wait(0.5) => {
+                let screen = ctx.screen_rect();
+                app.view_menu = Some(egui::pos2(screen.right() - 12.0 - 38.0 - 272.0, 58.0));
+                println!("[selftest] SHOT options");
+                self.bump();
+            }
+            91 if self.wait(2.5) => {
+                app.view_menu = None;
+                app.sidebar_hidden = true;
+                println!("[selftest] SHOT nosidebar");
+                self.bump();
+            }
+            92 if self.wait(2.5) => {
+                app.sidebar_hidden = false;
                 self.finish(ctx);
             }
             _ => {}
@@ -603,7 +632,7 @@ impl Selftest {
                 },
                 human_size(n.size),
                 human_count(n.files),
-                human_count(n.dirs),
+                human_count(u64::from(n.dirs)),
                 shorten(&r.path.display().to_string(), 60)
             );
         }
@@ -1227,10 +1256,9 @@ impl Selftest {
                         .is_some_and(|n| app.list_view.as_ref().is_some_and(|l| l.node == n)),
                     format!("{:?}", app.list_view.as_ref().map(|l| l.node)),
                 );
-                let mut cache = std::collections::HashMap::new();
                 let kids = self
                     .list_node
-                    .map(|n| super::layout::sorted_children(&app.arena, n, &mut cache))
+                    .map(|n| app.rows_by_size(n))
                     .unwrap_or_default();
                 let row = kids
                     .iter()
@@ -1266,7 +1294,7 @@ impl Selftest {
             19 if self.wait(0.8) => {
                 if let Some(k) = self.list_row {
                     let kn = &app.arena.nodes[k as usize];
-                    let expected = if kn.is_dir { Some(k) } else { kn.parent };
+                    let expected = if kn.is_dir { Some(k) } else { kn.parent.get() };
                     self.check(
                         "list row click enters it in the map",
                         app.current == expected,

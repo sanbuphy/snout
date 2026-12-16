@@ -24,6 +24,7 @@ use jwalk::WalkDir;
 use rustc_hash::FxHashMap;
 
 use crate::fmtutil::{human_count, human_size};
+use crate::kind::Kind;
 use crate::util::{dlog, env_u64};
 
 pub const BATCH: usize = 4096;
@@ -32,28 +33,71 @@ pub const SEND_EVERY_MS: u64 = 80;
 // ---------------------------------------------------------------------------
 // Arena tree
 
-#[derive(Clone, Debug)]
+/// A link from one node to another: its parent, its first or last child,
+/// its next sibling — or `Link::NONE`, where there is none. Four bytes where
+/// an `Option<u32>` would take eight, which is part of what lets a node fit
+/// in one cache line. Read one with `get`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Link(Option<std::num::NonZeroU32>);
+
+impl Link {
+    pub const NONE: Link = Link(None);
+
+    pub fn new(node: u32) -> Link {
+        // stored one past: zero is a node like any other (the first root)
+        Link(Some(
+            std::num::NonZeroU32::new(node.checked_add(1).expect("node index too large"))
+                .expect("non-zero by construction"),
+        ))
+    }
+
+    /// The node this points to, if any.
+    pub fn get(self) -> Option<u32> {
+        self.0.map(|n| n.get() - 1)
+    }
+
+    pub fn is_some(self) -> bool {
+        self.0.is_some()
+    }
+
+    pub fn is_none(self) -> bool {
+        self.0.is_none()
+    }
+}
+
+/// A file or folder in the tree. A node is one cache line: 64 bytes, aligned
+/// to 64, with what a step from one sibling to the next reads — its size,
+/// whether it is a folder, the next sibling — right at the top. Walking a
+/// tree of millions of them is a memory-latency matter more than anything,
+/// and this halves what the walk has to fetch.
+#[derive(Clone, Debug, Default)]
+#[repr(align(64))]
 pub struct Node {
     pub name: String,
     /// Aggregate on-disk size in bytes (own + descendants). Grows while scanning.
     pub size: u64,
-    /// Number of files under this node (recursive).
-    pub files: u64,
-    /// Number of directories under this node (recursive, excluding self).
-    pub dirs: u64,
+    pub next_sibling: Link,
     pub is_dir: bool,
     pub is_root: bool,
     /// Set when the node left the live tree (its file was deleted). Arena
     /// slots are never reused, so this is how stale indices are recognised.
     pub dead: bool,
-    pub parent: Option<u32>,
-    pub first_child: Option<u32>,
-    pub last_child: Option<u32>,
-    pub next_sibling: Option<u32>,
+    pub first_child: Link,
+    pub last_child: Link,
+    pub parent: Link,
+    /// Number of directories under this node (recursive, excluding self).
+    /// Four billion is enough for any folder, and four bytes is what the node
+    /// has left.
+    pub dirs: u32,
+    /// what the name says it is: the file's extension, or the kind of package
+    /// a folder is. Decided once, here, as the node is made.
+    pub kind: Kind,
+    /// Number of files under this node (recursive).
+    pub files: u64,
 }
 
 pub struct Arena {
-    pub nodes: Vec<Node>,
+    pub nodes: Nodes,
 }
 
 impl Default for Arena {
@@ -62,7 +106,71 @@ impl Default for Arena {
     }
 }
 
+/// Nodes per chunk of `Nodes`: 65,536 of one cache line each, 4 MB.
+const CHUNK: usize = 65_536;
+
+/// The tree's nodes in the order they were added, kept in chunks of a fixed
+/// size. A plain `Vec` has to be moved whole each time it outgrows its
+/// space; for a disk with millions of entries that is hundreds of megabytes
+/// copied in one go, on the interface thread, in the middle of a scan. A
+/// chunk is never moved: growing is adding one.
+#[derive(Clone, Debug, Default)]
+pub struct Nodes {
+    chunks: Vec<Box<[Node]>>,
+    len: usize,
+}
+
+impl Nodes {
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn push(&mut self, node: Node) {
+        self.reserve(1);
+        let i = self.len;
+        self.chunks[i / CHUNK][i % CHUNK] = node;
+        self.len = i + 1;
+    }
+
+    /// Make room for `n` more nodes, so that adding them does not grow.
+    pub fn reserve(&mut self, n: usize) {
+        while self.len + n > self.chunks.len() * CHUNK {
+            self.chunks
+                .push(vec![Node::default(); CHUNK].into_boxed_slice());
+        }
+    }
+}
+
+impl std::ops::Index<usize> for Nodes {
+    type Output = Node;
+
+    fn index(&self, i: usize) -> &Node {
+        assert!(
+            i < self.len,
+            "node {i} does not exist: there are {}",
+            self.len
+        );
+        &self.chunks[i / CHUNK][i % CHUNK]
+    }
+}
+
+impl std::ops::IndexMut<usize> for Nodes {
+    fn index_mut(&mut self, i: usize) -> &mut Node {
+        assert!(
+            i < self.len,
+            "node {i} does not exist: there are {}",
+            self.len
+        );
+        &mut self.chunks[i / CHUNK][i % CHUNK]
+    }
+}
+
 fn new_node(name: String, size: u64, is_dir: bool, is_root: bool, parent: Option<u32>) -> Node {
+    let kind = if is_dir {
+        crate::kind::package_kind(&name).unwrap_or(Kind::Other)
+    } else {
+        crate::kind::kind_of(&name)
+    };
     Node {
         name,
         size,
@@ -73,17 +181,18 @@ fn new_node(name: String, size: u64, is_dir: bool, is_root: bool, parent: Option
         is_dir,
         is_root,
         dead: false,
-        parent,
-        first_child: None,
-        last_child: None,
-        next_sibling: None,
+        kind,
+        parent: parent.map_or(Link::NONE, Link::new),
+        first_child: Link::NONE,
+        last_child: Link::NONE,
+        next_sibling: Link::NONE,
     }
 }
 
 impl Arena {
     pub fn new() -> Self {
         Arena {
-            nodes: Vec::with_capacity(1024),
+            nodes: Nodes::default(),
         }
     }
 
@@ -96,40 +205,88 @@ impl Arena {
 
     /// Insert a child under `parent` with its own on-disk size, and propagate
     /// aggregates up the ancestor chain. Returns the new node index.
+    #[cfg(test)]
     pub fn insert(&mut self, parent: u32, name: String, size: u64, is_dir: bool) -> u32 {
+        let idx = self.push_child(parent, name, size, is_dir);
+        self.bump(
+            parent,
+            size,
+            u64::from(!is_dir),
+            u32::from(is_dir),
+            &mut Vec::new(),
+        );
+        idx
+    }
+
+    /// The node itself, linked in as `parent`'s last child; the ancestors'
+    /// totals are left to `bump`.
+    fn push_child(&mut self, parent: u32, name: String, size: u64, is_dir: bool) -> u32 {
         let idx = self.nodes.len() as u32;
         self.nodes
             .push(new_node(name, size, is_dir, false, Some(parent)));
         {
             let p = &mut self.nodes[parent as usize];
-            let tail = p.last_child;
+            let tail = p.last_child.get();
             if tail.is_none() {
-                p.first_child = Some(idx);
+                p.first_child = Link::new(idx);
             }
-            p.last_child = Some(idx);
+            p.last_child = Link::new(idx);
             if let Some(t) = tail {
-                self.nodes[t as usize].next_sibling = Some(idx);
+                self.nodes[t as usize].next_sibling = Link::new(idx);
             }
         }
+        idx
+    }
+
+    /// Add a batch of children to `parent` in one go — the entries a folder
+    /// was read in, most of the time. The nodes go in side by side, and the
+    /// ancestors' totals move once for the whole batch: walking up the tree
+    /// is a cache miss per level, which is most of what inserting an entry
+    /// costs, so a folder of a thousand entries costs one walk, not a
+    /// thousand. The folders the walk goes through are appended to `grown`:
+    /// each is one whose size just changed. Returns the index of the first
+    /// new node.
+    pub fn insert_batch(
+        &mut self,
+        parent: u32,
+        entries: impl ExactSizeIterator<Item = DirRec>,
+        grown: &mut Vec<u32>,
+    ) -> u32 {
+        let first = self.nodes.len() as u32;
+        self.nodes.reserve(entries.len());
+        let (mut size, mut files, mut dirs) = (0u64, 0u64, 0u32);
+        for r in entries {
+            self.push_child(parent, r.name, r.size, r.is_dir);
+            size += r.size;
+            if r.is_dir {
+                dirs += 1;
+            } else {
+                files += 1;
+            }
+        }
+        self.bump(parent, size, files, dirs, grown);
+        first
+    }
+
+    /// Move the totals of everything under `parent` (itself included) by
+    /// what was added below it.
+    fn bump(&mut self, parent: u32, size: u64, files: u64, dirs: u32, grown: &mut Vec<u32>) {
         let mut cur = Some(parent);
         while let Some(c) = cur {
             let n = &mut self.nodes[c as usize];
             n.size += size;
-            if is_dir {
-                n.dirs += 1;
-            } else {
-                n.files += 1;
-            }
-            cur = n.parent;
+            n.files += files;
+            n.dirs += dirs;
+            grown.push(c);
+            cur = n.parent.get();
         }
-        idx
     }
 
     /// Children of a node as a Vec (insertion order).
     pub fn child_list(&self, idx: u32) -> Vec<u32> {
         let mut v = Vec::new();
         let mut c = self.nodes[idx as usize].first_child;
-        while let Some(i) = c {
+        while let Some(i) = c.get() {
             v.push(i);
             c = self.nodes[i as usize].next_sibling;
         }
@@ -140,7 +297,7 @@ impl Arena {
     pub fn child_count(&self, idx: u32) -> usize {
         let mut n = 0;
         let mut c = self.nodes[idx as usize].first_child;
-        while let Some(i) = c {
+        while let Some(i) = c.get() {
             n += 1;
             c = self.nodes[i as usize].next_sibling;
         }
@@ -151,7 +308,7 @@ impl Arena {
     /// live tree: ancestors lose its size/counts and every node in it is
     /// marked dead. `child` must be a direct child of `parent`.
     pub fn remove_subtree(&mut self, parent: u32, child: u32) {
-        if self.nodes[child as usize].parent != Some(parent) {
+        if self.nodes[child as usize].parent.get() != Some(parent) {
             return;
         }
         let taken = {
@@ -161,19 +318,19 @@ impl Arena {
         // unlink from the sibling list (`child` is the tail iff no next)
         let next = self.nodes[child as usize].next_sibling;
         let parent_node = parent as usize;
-        if self.nodes[parent_node].first_child == Some(child) {
+        if self.nodes[parent_node].first_child.get() == Some(child) {
             self.nodes[parent_node].first_child = next;
             if next.is_none() {
-                self.nodes[parent_node].last_child = None;
+                self.nodes[parent_node].last_child = Link::NONE;
             }
         } else {
             let mut cur = self.nodes[parent_node].first_child;
-            while let Some(c) = cur {
+            while let Some(c) = cur.get() {
                 let c_next = self.nodes[c as usize].next_sibling;
-                if c_next == Some(child) {
+                if c_next.get() == Some(child) {
                     self.nodes[c as usize].next_sibling = next;
                     if next.is_none() {
-                        self.nodes[parent_node].last_child = Some(c);
+                        self.nodes[parent_node].last_child = Link::new(c);
                     }
                     break;
                 }
@@ -187,7 +344,7 @@ impl Arena {
             n.size = n.size.saturating_sub(taken.0);
             n.files = n.files.saturating_sub(taken.1);
             n.dirs = n.dirs.saturating_sub(taken.2 + 1);
-            cur = n.parent;
+            cur = n.parent.get();
         }
         // mark the subtree dead (parent links are kept: they still answer
         // "is this index inside the removed folder", which prunes history)
@@ -196,7 +353,7 @@ impl Arena {
             let n = &mut self.nodes[i as usize];
             n.dead = true;
             let mut c = n.first_child;
-            while let Some(x) = c {
+            while let Some(x) = c.get() {
                 stack.push(x);
                 c = self.nodes[x as usize].next_sibling;
             }
@@ -248,35 +405,174 @@ pub enum Msg {
     },
 }
 
-/// Apply a (possibly out-of-order) directory batch to the tree. Batches whose
-/// parent directory has not been inserted yet are buffered in `pending` and
-/// flushed in a cascade once the parent shows up.
-pub fn apply_dir_batch(
-    arena: &mut Arena,
-    dir_index: &mut FxHashMap<PathBuf, u32>,
-    pending: &mut HashMap<PathBuf, Vec<DirRec>>,
-    dir: PathBuf,
-    entries: Vec<DirRec>,
-) {
-    let mut stack: Vec<(PathBuf, Vec<DirRec>)> = vec![(dir, entries)];
-    while let Some((d, recs)) = stack.pop() {
-        let Some(&parent_idx) = dir_index.get(&d) else {
-            pending.insert(d, recs);
-            continue;
-        };
-        if arena.nodes[parent_idx as usize].dead {
-            continue;
+/// Entries a batch is cut into while it is applied: few enough to keep a
+/// frame short when the time runs out, many enough that looking at the clock
+/// costs nothing.
+const SLICE: usize = 256;
+
+/// Works the scanners' messages into the tree. The fast engine sends one
+/// batch per folder, and they arrive in any order: a batch whose folder has
+/// not been inserted yet is held back until that folder's own batch shows up,
+/// then everything follows in a cascade.
+#[derive(Default)]
+pub struct Feed {
+    /// folder batches to apply, the next one last
+    queue: Vec<(PathBuf, VecDeque<DirRec>)>,
+    /// batches waiting for their folder to turn up
+    waiting: HashMap<PathBuf, VecDeque<DirRec>>,
+    /// entries of the per-entry engine that share a folder, to go in together
+    run: Option<(PathBuf, u32, VecDeque<DirRec>)>,
+    /// every folder whose size changed while applying, for whoever keeps
+    /// track of sizes (the same one can be in more than once)
+    grown: Vec<u32>,
+    dropped: u64,
+}
+
+impl Feed {
+    /// A folder's entries as the fast engine read them.
+    pub fn push(&mut self, dir: PathBuf, entries: Vec<DirRec>) {
+        self.queue.push((dir, entries.into()));
+    }
+
+    /// One entry of the per-entry engine. Entries come in runs that share a
+    /// folder, and a run goes in as one batch — the way the fast engine's
+    /// folders do — so the walk up the tree happens once per run, not once
+    /// per entry.
+    pub fn entry(
+        &mut self,
+        arena: &mut Arena,
+        dir_index: &mut FxHashMap<PathBuf, u32>,
+        e: NewEntry,
+    ) {
+        // its folder may be sitting in the run that is still open
+        let mut par = dir_index.get(&e.parent).copied();
+        if par.is_none() {
+            self.end_batch(arena, dir_index);
+            par = dir_index.get(&e.parent).copied();
         }
-        for r in recs {
-            let child = d.join(&r.name);
-            let i = arena.insert(parent_idx, r.name, r.size, r.is_dir);
+        let Some(par) = par else {
+            self.dropped += 1;
+            return;
+        };
+        let rec = DirRec {
+            name: e.name,
+            size: e.size,
+            is_dir: e.is_dir,
+        };
+        let open = self
+            .run
+            .as_ref()
+            .is_some_and(|(path, node, _)| *node == par && *path == e.parent);
+        if !open {
+            self.end_batch(arena, dir_index);
+            self.run = Some((e.parent, par, VecDeque::new()));
+        }
+        let (_, _, recs) = self.run.as_mut().expect("just opened");
+        recs.push_back(rec);
+        if recs.len() >= BATCH {
+            self.end_batch(arena, dir_index);
+        }
+    }
+
+    /// The per-entry engine's batch is over: nothing more joins the open run.
+    pub fn end_batch(&mut self, arena: &mut Arena, dir_index: &mut FxHashMap<PathBuf, u32>) {
+        if let Some((path, par, mut recs)) = self.run.take() {
+            let n = recs.len();
+            if n > 0 && !arena.nodes[par as usize].dead {
+                self.place(arena, dir_index, &path, par, &mut recs, n);
+            }
+        }
+    }
+
+    /// Apply what is waiting. With a deadline, the work stops there and the
+    /// rest is left for the next call — which is what keeps a frame short
+    /// while the scanner runs ahead. Returns false when something is left.
+    pub fn apply(
+        &mut self,
+        arena: &mut Arena,
+        dir_index: &mut FxHashMap<PathBuf, u32>,
+        deadline: Option<Instant>,
+    ) -> bool {
+        while let Some((dir, mut recs)) = self.queue.pop() {
+            let Some(&par) = dir_index.get(&dir) else {
+                // its folder has not been read yet: keep it until it is
+                self.waiting.insert(dir, recs);
+                continue;
+            };
+            while !recs.is_empty() && !arena.nodes[par as usize].dead {
+                let take = SLICE.min(recs.len());
+                self.place(arena, dir_index, &dir, par, &mut recs, take);
+                if deadline.is_some_and(|d| Instant::now() >= d) {
+                    break;
+                }
+            }
+            if !recs.is_empty() {
+                self.queue.push((dir, recs));
+                return false;
+            }
+            // a batch of one entry takes no time, but thousands of them do
+            if deadline.is_some_and(|d| Instant::now() >= d) && !self.queue.is_empty() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Nothing left to apply. Batches held back for a folder that has not
+    /// been read yet do not count: they only apply once it is.
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
+    /// Forget what was buffered under `prefix`: its scan was cancelled or
+    /// restarted, and the batches belong to the tree that is being replaced.
+    pub fn forget_under(&mut self, prefix: &Path) {
+        self.queue.retain(|(p, _)| !p.strip_prefix(prefix).is_ok());
+        self.waiting.retain(|p, _| !p.strip_prefix(prefix).is_ok());
+        if self
+            .run
+            .as_ref()
+            .is_some_and(|(p, _, _)| p.strip_prefix(prefix).is_ok())
+        {
+            self.run = None;
+        }
+    }
+
+    /// Entries whose folder vanished before they were read.
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    /// The folders whose sizes changed while applying, and forget them: the
+    /// caller's buffer is handed back empty in their place.
+    pub fn grown_into(&mut self, out: &mut Vec<u32>) {
+        out.clear();
+        std::mem::swap(out, &mut self.grown);
+    }
+
+    /// Put the first `n` entries of a folder under `par`, and remember its
+    /// folders by path so their own batches can find them.
+    fn place(
+        &mut self,
+        arena: &mut Arena,
+        dir_index: &mut FxHashMap<PathBuf, u32>,
+        dir: &Path,
+        par: u32,
+        recs: &mut VecDeque<DirRec>,
+        n: usize,
+    ) {
+        let first = arena.nodes.len() as u32;
+        for (j, r) in recs.iter().take(n).enumerate() {
             if r.is_dir {
-                dir_index.insert(child.clone(), i);
-                if let Some(grand) = pending.remove(&child) {
-                    stack.push((child, grand));
+                let child = dir.join(&r.name);
+                dir_index.insert(child.clone(), first + j as u32);
+                // this folder's own batch came in before it did: apply it now
+                if let Some(own) = self.waiting.remove(&child) {
+                    self.queue.push((child, own));
                 }
             }
         }
+        arena.insert_batch(par, recs.drain(..n), &mut self.grown);
     }
 }
 
@@ -524,10 +820,14 @@ mod fast {
         let workers = env_u64("SNOUT_WORKERS")
             .map(|n| (n as usize).clamp(1, 256))
             .unwrap_or_else(|| {
-                // directory walking blocks on syscalls more than CPU:
-                // oversubscribe ~1.5x to hide that latency (measured best)
+                // one walker per core. Walking blocks on syscalls more than
+                // on CPU, so more walkers than cores look tempting — but
+                // measured on a 10-core Mac they did not read any faster, and
+                // each one beyond the cores cost the interface thread: at 15
+                // walkers its average frame took two and a half times what it
+                // takes at 4, and the slow ones six.
                 std::thread::available_parallelism()
-                    .map(|n| (n.get() * 3 / 2).clamp(4, 24))
+                    .map(|n| n.get().clamp(4, 16))
                     .unwrap_or(8)
             });
         let shared = Arc::new(Shared {
@@ -838,8 +1138,7 @@ pub fn run_headless(paths: &[PathBuf], max_depth: usize, progress: bool) -> bool
         let root = arena.add_root(&p);
         let mut dir_index: FxHashMap<PathBuf, u32> = FxHashMap::default();
         dir_index.insert(p.clone(), root);
-        let mut pending: HashMap<PathBuf, Vec<DirRec>> = HashMap::new();
-        let mut dropped = 0u64;
+        let mut feed = Feed::default();
         let mut entries_seen = 0u64;
         let live_progress = progress && std::io::IsTerminal::is_terminal(&std::io::stderr());
 
@@ -852,20 +1151,14 @@ pub fn run_headless(paths: &[PathBuf], max_depth: usize, progress: bool) -> bool
                 Ok(Msg::Entries { batch, .. }) => {
                     entries_seen += batch.len() as u64;
                     for e in batch {
-                        if let Some(&par) = dir_index.get(&e.parent) {
-                            let child = e.parent.join(&e.name);
-                            let i = arena.insert(par, e.name, e.size, e.is_dir);
-                            if e.is_dir {
-                                dir_index.insert(child, i);
-                            }
-                        } else {
-                            dropped += 1;
-                        }
+                        feed.entry(&mut arena, &mut dir_index, e);
                     }
+                    feed.end_batch(&mut arena, &mut dir_index);
                 }
                 Ok(Msg::Dir { dir, entries, .. }) => {
                     entries_seen += entries.len() as u64;
-                    apply_dir_batch(&mut arena, &mut dir_index, &mut pending, dir, entries);
+                    feed.push(dir, entries);
+                    feed.apply(&mut arena, &mut dir_index, None);
                 }
                 Ok(Msg::Done {
                     files,
@@ -919,7 +1212,7 @@ pub fn run_headless(paths: &[PathBuf], max_depth: usize, progress: bool) -> bool
             "  {} unreadable, {} duplicate mounts skipped, {} dropped",
             human_count(errors),
             human_count(skipped),
-            human_count(dropped)
+            human_count(feed.dropped())
         );
         println!(
             "  finished in {:.2}s  ({} entries/s)",
@@ -974,62 +1267,124 @@ fn print_level(arena: &Arena, idx: u32, depth: usize, max_depth: usize, total: u
 mod tests {
     use super::*;
 
+    fn rec(name: &str, size: u64, is_dir: bool) -> DirRec {
+        DirRec {
+            name: name.into(),
+            size,
+            is_dir,
+        }
+    }
+
     #[test]
     fn out_of_order_dir_batches_build_correct_tree() {
         let mut arena = Arena::new();
         let mut idx: FxHashMap<PathBuf, u32> = FxHashMap::default();
-        let mut pending = HashMap::new();
+        let mut feed = Feed::default();
         let root_path = PathBuf::from("/t");
         let r = arena.add_root(&root_path);
         idx.insert(root_path.clone(), r);
 
         // child batch arrives BEFORE its parent directory batch
         let late_parent = root_path.join("sub");
-        apply_dir_batch(
-            &mut arena,
-            &mut idx,
-            &mut pending,
+        feed.push(
             late_parent.clone(),
-            vec![
-                DirRec {
-                    name: "f".into(),
-                    size: 10,
-                    is_dir: false,
-                },
-                DirRec {
-                    name: "g".into(),
-                    size: 5,
-                    is_dir: false,
-                },
-            ],
+            vec![rec("f", 10, false), rec("g", 5, false)],
         );
-        assert!(pending.contains_key(&late_parent));
+        assert!(feed.apply(&mut arena, &mut idx, None));
         assert_eq!(arena.nodes[r as usize].size, 0);
 
         // now the parent batch arrives and the cascade flushes
-        apply_dir_batch(
-            &mut arena,
-            &mut idx,
-            &mut pending,
+        feed.push(
             root_path.clone(),
-            vec![
-                DirRec {
-                    name: "sub".into(),
-                    size: 64,
-                    is_dir: true,
-                },
-                DirRec {
-                    name: "top".into(),
-                    size: 100,
-                    is_dir: false,
-                },
-            ],
+            vec![rec("sub", 64, true), rec("top", 100, false)],
         );
-        assert!(pending.is_empty());
+        assert!(feed.apply(&mut arena, &mut idx, None));
+        let sub = &arena.nodes[r as usize + 1];
+        assert_eq!((sub.size, sub.files, sub.dirs), (79, 2, 0));
+        assert_eq!(arena.child_list(r + 1).len(), 2);
         let root = &arena.nodes[r as usize];
         assert_eq!(root.size, 64 + 10 + 5 + 100);
         assert_eq!(root.files, 3);
         assert_eq!(root.dirs, 1);
+        assert!(feed.is_empty());
+    }
+
+    #[test]
+    fn a_batch_cut_short_picks_up_where_it_stopped() {
+        let mut arena = Arena::new();
+        let mut idx: FxHashMap<PathBuf, u32> = FxHashMap::default();
+        let mut feed = Feed::default();
+        let root = arena.add_root(Path::new("/t"));
+        idx.insert(PathBuf::from("/t"), root);
+        let entries: Vec<DirRec> = (0..1000)
+            .map(|i| rec(&format!("f{i:04}"), 1, i % 10 == 0))
+            .collect();
+        feed.push(PathBuf::from("/t"), entries);
+        // a deadline that has already passed: one slice per call, in order
+        let past = Some(Instant::now());
+        assert!(!feed.apply(&mut arena, &mut idx, past));
+        assert_eq!(arena.nodes.len(), 1 + SLICE);
+        assert!(!feed.apply(&mut arena, &mut idx, past));
+        assert_eq!(arena.nodes.len(), 1 + 2 * SLICE);
+        // and then the rest in one go
+        assert!(feed.apply(&mut arena, &mut idx, None));
+        assert_eq!(arena.nodes.len(), 1001);
+        let names: Vec<&str> = arena.child_list(root)[..5]
+            .iter()
+            .map(|&i| arena.nodes[i as usize].name.as_str())
+            .collect();
+        assert_eq!(names, ["f0000", "f0001", "f0002", "f0003", "f0004"]);
+        let n = &arena.nodes[root as usize];
+        assert_eq!((n.size, n.files, n.dirs), (1000, 900, 100));
+        assert_eq!(idx.len(), 101); // the root and its 100 folders
+    }
+
+    #[test]
+    fn per_entry_runs_go_in_as_batches_in_order() {
+        let mut arena = Arena::new();
+        let mut idx: FxHashMap<PathBuf, u32> = FxHashMap::default();
+        let mut feed = Feed::default();
+        let root = arena.add_root(Path::new("/t"));
+        idx.insert(PathBuf::from("/t"), root);
+        let entry = |parent: &str, name: &str, is_dir: bool| NewEntry {
+            parent: PathBuf::from(parent),
+            name: name.into(),
+            size: 2,
+            is_dir,
+        };
+        feed.entry(&mut arena, &mut idx, entry("/t", "a", true));
+        feed.entry(&mut arena, &mut idx, entry("/t/a", "inside", false));
+        feed.entry(&mut arena, &mut idx, entry("/gone", "orphan", false));
+        feed.entry(&mut arena, &mut idx, entry("/t", "b", false));
+        feed.end_batch(&mut arena, &mut idx);
+        assert_eq!(feed.dropped(), 1);
+        let names: Vec<&str> = arena
+            .child_list(root)
+            .iter()
+            .map(|&i| arena.nodes[i as usize].name.as_str())
+            .collect();
+        assert_eq!(names, ["a", "b"]);
+        let n = &arena.nodes[root as usize];
+        assert_eq!((n.size, n.files, n.dirs), (6, 2, 1));
+        assert_eq!(idx.get(&PathBuf::from("/t/a")), Some(&(root + 1)));
+    }
+
+    #[test]
+    fn a_node_is_one_cache_line() {
+        assert_eq!(std::mem::size_of::<Node>(), 64);
+        assert_eq!(std::mem::align_of::<Node>(), 64);
+        // and what a step along the siblings reads is in it
+        for field in [
+            std::mem::offset_of!(Node, size),
+            std::mem::offset_of!(Node, next_sibling),
+            std::mem::offset_of!(Node, is_dir),
+        ] {
+            assert!(field < 64, "{field}");
+        }
+        assert_eq!(Link::new(0).get(), Some(0));
+        assert_eq!(Link::new(7).get(), Some(7));
+        assert_eq!(Link::NONE.get(), None);
+        assert!(Link::new(1).is_some() && Link::NONE.is_none());
     }
 
     #[test]
@@ -1082,7 +1437,7 @@ mod tests {
         a.remove_subtree(r, tail);
         assert_eq!(a.nodes[r as usize].size, 50);
         assert_eq!(a.child_list(r), vec![keep]);
-        assert_eq!(a.nodes[r as usize].last_child, Some(keep));
+        assert_eq!(a.nodes[r as usize].last_child.get(), Some(keep));
 
         // only direct children may be removed this way
         a.remove_subtree(keep, r);

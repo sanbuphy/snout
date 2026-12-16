@@ -14,6 +14,9 @@ hang, show wrong data, or delete more than the one item you confirmed.
 
 - It only reads file metadata. The only writes it makes are the ones you
   confirm: moving an item to the Trash, opening a file with its default app.
+- Besides the folders you scan, what it opens by itself are the system's
+  own fonts — to set its interface in them — and it asks macOS for its
+  colours and symbols. Nothing of that is written down or sent on.
 - Symlinks are never followed; they are counted as their own (tiny) size.
 - Deleting always goes through the Trash and always asks first.
 - It writes no log, history or settings files, and makes no network

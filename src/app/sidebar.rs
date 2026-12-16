@@ -1,28 +1,39 @@
-//! Left panel: scan controls, location cards and the largest files; also
-//! the file-type legend that runs along under the map.
+//! The sidebar, laid out as a source list: where to scan, the places people
+//! clean up, the locations being shown and the largest files among them. The
+//! legend of file kinds that runs along the bottom of the map lives here too.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use eframe::egui;
-use egui::{Pos2, RichText, Sense, Stroke, Vec2};
+use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::fmtutil::{human_count, human_size};
-use crate::gfx::{self, Icon};
+use crate::gfx::{self, Button, Icon};
 use crate::kind::Kind;
-use crate::theme::{palette_for, semibold, Palette};
+use crate::theme::{self, metrics, num, palette_for, Palette};
 
 use super::{App, MenuState, Root, RootStatus, VERSION};
 
+/// A row with one line of text.
+const ROW: f32 = 28.0;
+/// A row with two lines.
+const ROW2: f32 = 46.0;
+
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let pal = *palette_for(ui.visuals().dark_mode);
+    // the traffic lights sit in the top of the sidebar, in the strip a window
+    // with a toolbar has across it
+    ui.add_space(metrics::TITLE_BAR);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add_space(12.0);
-            scan_controls(ui, app, &pal);
-            notices(ui, app, &pal);
-            ui.add_space(16.0);
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+            scan_row(ui, app, &pal);
+            notice(ui, app, &pal);
+            favorites(ui, app, &pal);
             locations(ui, app, &pal);
             if !app.top_files.is_empty() {
-                ui.add_space(16.0);
                 largest_files(ui, app, &pal);
             }
             footer(ui, &pal);
@@ -30,68 +41,83 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         });
 }
 
-fn small(text: impl Into<String>, color: egui::Color32) -> RichText {
-    RichText::new(text.into()).size(11.5).color(color)
+/// A line of text in the size and colour macOS gives it.
+fn text(ui: &egui::Ui, at: Pos2, s: &str, size: f32, digits: bool, color: Color32) {
+    let font = FontId::new(
+        size,
+        if digits {
+            num()
+        } else {
+            egui::FontFamily::Proportional
+        },
+    );
+    let g = gfx::text_galley(ui.ctx(), s, &font, color);
+    ui.painter().galley(at, g, color);
+}
+
+/// A line cut with an ellipsis to fit `max_w`, right-aligned to `right`.
+fn text_right(ui: &egui::Ui, right: f32, y: f32, s: &str, size: f32, color: Color32) {
+    let font = FontId::new(size, num());
+    let g = gfx::text_galley(ui.ctx(), s, &font, color);
+    ui.painter()
+        .galley(Pos2::new(right - g.size().x, y), g, color);
 }
 
 // ---------------------------------------------------------------------------
-// Scan controls
+// Where to scan
 
-fn scan_controls(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
-    gfx::section_header(ui, "Scan a folder");
-    ui.add_space(8.0);
-    let resp = ui.add(
-        egui::TextEdit::singleline(&mut app.path_input)
-            .desired_width(f32::INFINITY)
-            .hint_text("~/path/to/folder")
-            .margin(Vec2::new(10.0, 7.0))
-            .font(egui::TextStyle::Body),
-    );
-    let enter_in_field =
-        ui.input(|i| i.key_pressed(egui::Key::Enter)) && (resp.has_focus() || resp.lost_focus());
-    let mut scan = enter_in_field;
+fn scan_row(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
+    ui.add_space(6.0);
+    let mut scan = false;
     let mut browse = false;
     ui.horizontal(|ui| {
-        if gfx::primary_button(ui, "Scan").clicked() {
-            scan = true;
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+        let id = ui.id().with("path");
+        let width = (ui.available_width() - 58.0).max(60.0);
+        let field = gfx::field_frame(
+            ui,
+            id,
+            Vec2::new(width, metrics::CONTROL),
+            gfx::Lead::Icon(Icon::Folder),
+        );
+        // the text keeps clear of the button that opens a folder dialog
+        let mut inner = field.inner;
+        inner.max.x -= 18.0;
+        let resp = gfx::text_edit(ui, inner, id, &mut app.path_input, "~/path/to/folder");
+        let browse_at = Pos2::new(field.rect.right() - 12.0, field.rect.center().y);
+        let pick = ui.interact(
+            Rect::from_center_size(browse_at, Vec2::splat(18.0)),
+            id.with("browse"),
+            Sense::click(),
+        );
+        if ui.is_rect_visible(field.rect) {
+            gfx::icon(
+                &ui.painter_at(field.rect),
+                Icon::More,
+                browse_at,
+                14.0,
+                if pick.hovered() {
+                    pal.text_weak
+                } else {
+                    pal.text_faint
+                },
+            );
         }
-        if ui.button("Browse…").clicked() {
+        if pick
+            .on_hover_text("Choose a Folder…")
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
             browse = true;
+        }
+        let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if enter || gfx::push_button(ui, "Scan", Button::Accent).clicked() {
+            scan = true;
         }
     });
     ui.add_space(4.0);
-    // shortcuts to the places people actually clean up
-    let home = std::env::var("HOME").unwrap_or_default();
-    let quick: [(&str, String); 5] = [
-        ("Home", home.clone()),
-        ("Downloads", format!("{home}/Downloads")),
-        ("Documents", format!("{home}/Documents")),
-        ("Applications", "/Applications".into()),
-        ("Entire disk", "/".into()),
-    ];
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
-        for (label, path) in &quick {
-            if !std::path::Path::new(path).is_dir() {
-                continue;
-            }
-            let pill = egui::Button::new(RichText::new(*label).size(11.5).color(
-                if *label == "Entire disk" {
-                    pal.warning
-                } else {
-                    pal.text_weak
-                },
-            ))
-            .fill(pal.card)
-            .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(20.0);
-            if ui.add(pill).on_hover_text(path.clone()).clicked() {
-                app.add_root(std::path::PathBuf::from(path));
-            }
-        }
-    });
     if scan && !app.path_input.trim().is_empty() {
-        app.add_root(std::path::PathBuf::from(app.path_input.trim()));
+        app.add_root(PathBuf::from(app.path_input.trim()));
     }
     if browse {
         app.browse_folder();
@@ -101,21 +127,28 @@ fn scan_controls(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
 // ---------------------------------------------------------------------------
 // Notices
 
-fn notices(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
+fn notice(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
     let Some((msg, _)) = app.error.clone() else {
         return;
     };
-    ui.add_space(10.0);
+    ui.add_space(8.0);
     let mut dismiss = false;
     egui::Frame::none()
         .fill(pal.danger.linear_multiply(0.14))
         .stroke(Stroke::new(1.0_f32, pal.danger.linear_multiply(0.5)))
-        .rounding(8.0)
+        .rounding(metrics::CORNER)
         .inner_margin(egui::Margin::symmetric(10.0, 8.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.add(egui::Label::new(RichText::new(msg).size(12.0).color(pal.danger)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(msg)
+                            .size(theme::size::CALL_OUT)
+                            .color(pal.danger),
+                    )
+                    .wrap(),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                     if gfx::icon_button(ui, Icon::Close, true, "Dismiss").clicked() {
                         dismiss = true;
@@ -129,6 +162,119 @@ fn notices(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
 }
 
 // ---------------------------------------------------------------------------
+// Favorites
+
+struct Place {
+    label: &'static str,
+    path: PathBuf,
+    icon: Icon,
+    /// the whole disk takes long: its icon says so
+    whole_disk: bool,
+}
+
+/// The places people clean up, found once: the ones that exist on this Mac.
+fn places() -> &'static [Place] {
+    static PLACES: OnceLock<Vec<Place>> = OnceLock::new();
+    PLACES.get_or_init(|| {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let all = [
+            ("Home", home.clone(), Icon::Home, false),
+            (
+                "Downloads",
+                format!("{home}/Downloads"),
+                Icon::Downloads,
+                false,
+            ),
+            (
+                "Documents",
+                format!("{home}/Documents"),
+                Icon::Documents,
+                false,
+            ),
+            (
+                "Applications",
+                "/Applications".to_owned(),
+                Icon::Applications,
+                false,
+            ),
+            ("Entire Disk", "/".to_owned(), Icon::Disk, true),
+        ];
+        all.into_iter()
+            .filter(|(_, path, _, _)| Path::new(path).is_dir())
+            .map(|(label, path, icon, whole_disk)| Place {
+                label,
+                path: PathBuf::from(path),
+                icon,
+                whole_disk,
+            })
+            .collect()
+    })
+}
+
+fn favorites(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
+    section(ui, "Favorites");
+    let mut open: Vec<PathBuf> = Vec::new();
+    for place in places() {
+        let tint = if place.whole_disk {
+            pal.warning
+        } else {
+            pal.link
+        };
+        let path = place.path.display().to_string();
+        let resp = place_row(ui, place.label, place.icon, tint, pal);
+        let resp = resp
+            .on_hover_text(if place.whole_disk {
+                format!("{path} — every volume; a scan of it takes a while")
+            } else {
+                path
+            })
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if resp.clicked() {
+            open.push(place.path.clone());
+        }
+    }
+    for path in open {
+        app.add_root(path);
+    }
+}
+
+/// One line with a symbol at the left, as a source list's rows are.
+fn place_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    icon: Icon,
+    tint: Color32,
+    pal: &Palette,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter_at(rect);
+        if resp.hovered() {
+            p.rect_filled(rect, metrics::CORNER, gfx::quiet_fill(pal));
+        }
+        gfx::icon(
+            &p,
+            icon,
+            Pos2::new(rect.left() + 16.0, rect.center().y),
+            17.0,
+            tint,
+        );
+        let g = gfx::text_galley(
+            ui.ctx(),
+            label,
+            &FontId::new(theme::size::BODY, egui::FontFamily::Proportional),
+            pal.text,
+        );
+        p.galley(
+            Pos2::new(rect.left() + 30.0, rect.center().y - g.size().y / 2.0),
+            g,
+            pal.text,
+        );
+    }
+    resp
+}
+
+// ---------------------------------------------------------------------------
 // Locations
 
 enum LocAction {
@@ -138,13 +284,14 @@ enum LocAction {
 }
 
 fn locations(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
-    gfx::section_header(ui, "Locations");
-    ui.add_space(8.0);
+    if app.roots.is_empty() {
+        return;
+    }
+    section(ui, "Locations");
     let rids: Vec<u64> = app.roots.iter().map(|r| r.rid).collect();
     let mut actions: Vec<LocAction> = Vec::new();
     for rid in rids {
-        loc_card(ui, app, rid, pal, &mut actions);
-        ui.add_space(6.0);
+        location_row(ui, app, rid, pal, &mut actions);
     }
     for a in actions {
         match a {
@@ -169,7 +316,50 @@ fn status_text(r: &Root, files: u64) -> String {
     }
 }
 
-fn loc_card(ui: &mut egui::Ui, app: &App, rid: u64, pal: &Palette, actions: &mut Vec<LocAction>) {
+/// A small square target with a symbol in it, inside a row: shown only while
+/// the row is under the pointer.
+fn row_button(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    at: Pos2,
+    icon: Icon,
+    tip: &str,
+    pal: &Palette,
+) -> bool {
+    let resp = ui.interact(
+        Rect::from_center_size(at, Vec2::splat(20.0)),
+        id,
+        Sense::click(),
+    );
+    if ui.is_rect_visible(resp.rect) {
+        let p = ui.painter_at(resp.rect);
+        if resp.hovered() {
+            p.rect_filled(resp.rect, 5.0, gfx::hover_fill(pal));
+        }
+        gfx::icon(
+            &p,
+            icon,
+            at,
+            12.0,
+            if resp.hovered() {
+                pal.text
+            } else {
+                pal.text_weak
+            },
+        );
+    }
+    resp.on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+fn location_row(
+    ui: &mut egui::Ui,
+    app: &App,
+    rid: u64,
+    pal: &Palette,
+    actions: &mut Vec<LocAction>,
+) {
     let Some(r) = app.roots.iter().find(|r| r.rid == rid) else {
         return;
     };
@@ -177,152 +367,170 @@ fn loc_card(ui: &mut egui::Ui, app: &App, rid: u64, pal: &Palette, actions: &mut
     let name = r.display_name();
     let size = n.size;
     let files = n.files;
-    let dirs = n.dirs;
+    let dirs = u64::from(n.dirs);
     let status = status_text(r, files);
     let scanning = matches!(r.status, RootStatus::Scanning);
-    let volume = r.volume;
-    let full_path = r.path.display().to_string();
     let is_disk = r.volume_root;
     let node = r.node;
     let selected = app.current == Some(node) || app.is_in_subtree(app.current, node);
+    let path = r.path.display().to_string();
+    // (used, total, free)
+    let volume = r
+        .volume
+        .map(|v| (v.total.saturating_sub(v.free), v.total, v.free));
 
-    let fill = if selected { pal.accent_soft } else { pal.card };
-    let stroke = Stroke::new(
-        1.0_f32,
-        if selected {
-            pal.border_strong
+    let height = if volume.is_some() { 62.0 } else { ROW2 };
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    // on the grey of a selected row the quieter greys would not read
+    let (weak, faint) = if selected {
+        (pal.text, pal.text_weak)
+    } else {
+        (pal.text_weak, pal.text_faint)
+    };
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter_at(rect);
+        let hovered = resp.hovered();
+        gfx::row_background(ui, rect, selected, hovered);
+        // line 1: the place, and how big it is (its two actions while hovered)
+        let y1 = rect.top() + 16.0;
+        let icon = if is_disk { Icon::Disk } else { Icon::Folder };
+        gfx::icon(
+            &p,
+            icon,
+            Pos2::new(rect.left() + 16.0, y1),
+            17.0,
+            if is_disk { weak } else { pal.link },
+        );
+        let name_font = FontId::new(theme::size::BODY, egui::FontFamily::Proportional);
+        let num_font = FontId::new(theme::size::BODY, num());
+        let size_s = human_size(size);
+        let size_w = gfx::text_galley(ui.ctx(), &size_s, &num_font, weak)
+            .size()
+            .x;
+        // the two actions need 60 pt where the size is otherwise
+        let trailing = if hovered { 60.0 } else { size_w + 8.0 };
+        let name_w = rect.width() - 30.0 - trailing - 8.0;
+        if let Some(g) = gfx::fit_text(ui.ctx(), &name, name_font, pal.text, name_w.max(24.0)) {
+            p.galley(
+                Pos2::new(rect.left() + 30.0, y1 - g.size().y / 2.0),
+                g,
+                pal.text,
+            );
+        }
+        if !hovered {
+            text_right(
+                ui,
+                rect.right() - 8.0,
+                y1 - 8.0,
+                &size_s,
+                theme::size::BODY,
+                weak,
+            );
+        }
+        // line 2: what is known about it, and what is inside it as far as there is room
+        let y2 = rect.top() + 28.0;
+        let small_num = FontId::new(theme::size::SMALL, num());
+        text(
+            ui,
+            Pos2::new(rect.left() + 30.0, y2),
+            &status,
+            theme::size::SMALL,
+            true,
+            if scanning { pal.link } else { weak },
+        );
+        let status_w = gfx::text_galley(ui.ctx(), &status, &small_num, weak)
+            .size()
+            .x;
+        let room = rect.right() - 12.0 - (rect.left() + 30.0 + status_w) - 10.0;
+        let counts = format!("{} files", human_count(files));
+        let counts = if dirs > 0 {
+            format!("{counts} · {} folders", human_count(dirs))
         } else {
-            pal.border
-        },
-    );
-    let resp = gfx::card(ui).fill(fill).stroke(stroke).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            let (irect, _) = ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::hover());
-            gfx::icon(
-                ui.painter(),
-                if is_disk { Icon::Disk } else { Icon::Folder },
-                irect.center(),
-                15.0,
-                if selected { pal.link } else { pal.text_weak },
-            );
-            let w = ui.available_width();
-            let size_g = gfx::text_galley(
-                ui.ctx(),
-                &human_size(size),
-                &egui::FontId::new(13.5, semibold()),
-                pal.text,
-            );
-            let name_w = w - size_g.size().x - 12.0;
-            let cy = irect.center().y;
-            if let Some(g) = gfx::fit_text(
-                ui.ctx(),
-                &name,
-                egui::FontId::new(13.5, semibold()),
-                pal.text,
-                name_w.max(40.0),
-            ) {
-                ui.painter().galley(
-                    Pos2::new(ui.cursor().left(), cy - g.size().y / 2.0),
-                    g,
-                    pal.text,
-                );
+            counts
+        };
+        let files_only = format!("{} files", human_count(files));
+        // whole, or only the file count, or nothing: never cut in the middle
+        for text in [&counts, &files_only] {
+            let g = gfx::text_galley(ui.ctx(), text, &small_num, faint);
+            if g.size().x <= room {
+                let w = g.size().x;
+                p.galley(Pos2::new(rect.right() - 8.0 - w, y2), g, faint);
+                break;
             }
-            ui.add_space(w.max(0.0));
-            ui.painter().galley(
-                Pos2::new(
-                    ui.max_rect().right() - size_g.size().x,
-                    cy - size_g.size().y / 2.0,
-                ),
-                size_g,
-                pal.text,
-            );
-        });
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            if scanning {
-                ui.add(egui::Spinner::new().size(11.0));
-            }
-            let color = if scanning { pal.link } else { pal.text_weak };
-            ui.label(small(status, color));
-            let mut counts = format!("{} files", human_count(files));
-            if dirs > 0 {
-                counts.push_str(&format!(" · {} folders", human_count(dirs)));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(small(counts, pal.text_faint));
-            });
-        });
-        if let Some(v) = volume {
-            let used = v.total.saturating_sub(v.free);
-            let frac = if v.total > 0 {
-                used as f64 / v.total as f64
+        }
+        // the volume it is on: how full
+        if let Some((used, total, _)) = volume {
+            let frac = if total > 0 {
+                used as f64 / total as f64
             } else {
                 0.0
             };
-            ui.horizontal(|ui| {
-                gfx::usage_bar(ui, frac as f32, 92.0);
-                ui.label(small(
-                    format!(
-                        "{} used of {} · {:.0}%",
-                        human_size(used),
-                        human_size(v.total),
-                        frac * 100.0
-                    ),
-                    pal.text_weak,
-                ));
-            })
-            .response
-            .on_hover_text(format!("{} free on this volume", human_size(v.free)));
-        }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let w = ui.available_width() - 56.0;
-            let g = gfx::fit_text(
-                ui.ctx(),
-                &full_path,
-                egui::FontId::new(10.5, egui::FontFamily::Monospace),
-                pal.text_faint,
-                w.max(20.0),
+            let bar = Rect::from_min_max(
+                Pos2::new(rect.left() + 10.0, rect.top() + 43.0),
+                Pos2::new(rect.right() - 10.0, rect.top() + 46.0),
             );
-            if let Some(g) = g {
-                ui.painter().galley(
-                    Pos2::new(ui.cursor().left(), ui.cursor().top() + 3.0),
-                    g,
-                    pal.text_faint,
-                );
-            }
-            ui.add_space(w.max(0.0));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if gfx::icon_button(ui, Icon::Close, true, "Remove this location").clicked() {
-                    actions.push(LocAction::Remove(rid));
-                }
-                if gfx::icon_button(ui, Icon::Refresh, true, "Rescan this location").clicked() {
-                    actions.push(LocAction::Rescan(rid));
-                }
-            });
-        });
-    });
-    let rect = resp.response.rect;
-    let p = ui.painter_at(rect);
-    // selection marker on the left edge
-    if selected {
-        let bar = egui::Rect::from_min_size(
-            Pos2::new(rect.left() + 1.0, rect.top() + 10.0),
-            Vec2::new(3.0, rect.height() - 20.0),
-        );
-        p.rect_filled(bar, 1.5, pal.link);
+            gfx::paint_usage_bar(&p, bar, frac as f32);
+            text(
+                ui,
+                Pos2::new(rect.left() + 10.0, rect.top() + 48.0),
+                &format!(
+                    "{} used of {} · {:.0}%",
+                    human_size(used),
+                    human_size(total),
+                    frac * 100.0
+                ),
+                theme::size::CAPTION,
+                true,
+                faint,
+            );
+        }
     }
-    let click = ui.interact(
-        rect,
-        ui.make_persistent_id(("location", rid)),
-        Sense::click(),
-    );
-    if click.hovered() && !selected {
-        p.rect_stroke(rect, 8.0, Stroke::new(1.0_f32, pal.border_strong));
+    // what the row knows, and the two things that can be done to it
+    let mut tip = path.clone();
+    tip.push_str(&format!(
+        "\n{} · {} files · {} folders",
+        human_size(size),
+        human_count(files),
+        human_count(dirs)
+    ));
+    if let Some((_, total, free)) = volume {
+        tip.push_str(&format!(
+            "\n{} used of {} · {} free",
+            human_size(total.saturating_sub(free)),
+            human_size(total),
+            human_size(free)
+        ));
     }
-    if click.clicked() {
+    let resp = resp
+        .on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.clicked() {
         actions.push(LocAction::View(node));
+    }
+    if resp.hovered() {
+        let id = ui.id().with(("location", rid));
+        let y = rect.top() + 16.0;
+        if row_button(
+            ui,
+            id.with("rescan"),
+            Pos2::new(rect.right() - 32.0, y),
+            Icon::Refresh,
+            "Rescan this location  ⌘R",
+            pal,
+        ) {
+            actions.push(LocAction::Rescan(rid));
+        }
+        if row_button(
+            ui,
+            id.with("remove"),
+            Pos2::new(rect.right() - 12.0, y),
+            Icon::Close,
+            "Remove this location from the window",
+            pal,
+        ) {
+            actions.push(LocAction::Remove(rid));
+        }
     }
 }
 
@@ -330,8 +538,7 @@ fn loc_card(ui: &mut egui::Ui, app: &App, rid: u64, pal: &Palette, actions: &mut
 // Largest files
 
 fn largest_files(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
-    gfx::section_header(ui, "Largest files");
-    ui.add_space(6.0);
+    section(ui, "Largest Files");
     let w = ui.available_width();
     let rows: Vec<(u32, String, String, u64, Kind)> = app
         .top_files
@@ -340,60 +547,73 @@ fn largest_files(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
         .collect();
     let mut jump: Vec<u32> = Vec::new();
     let mut menu: Option<MenuState> = None;
-    let size_font = egui::FontId::new(12.0, semibold());
-    let name_font = egui::FontId::new(12.0, egui::FontFamily::Proportional);
-    let dim_font = egui::FontId::new(10.5, egui::FontFamily::Proportional);
     for (i, (node, name, path, size, kind)) in rows.iter().enumerate() {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click());
-        let p = ui.painter_at(rect);
-        if ui.rect_contains_pointer(rect) {
-            p.rect_filled(rect, 6.0, pal.card_hover);
-        }
-        let rank = ui.painter().layout_no_wrap(
-            format!("{:>2}", i + 1),
-            egui::FontId::monospace(10.5),
-            pal.text_faint,
-        );
-        p.galley(
-            Pos2::new(rect.left() + 2.0, rect.top() + 4.0),
-            rank,
-            pal.text_faint,
-        );
-        p.circle_filled(
-            Pos2::new(rect.left() + 24.0, rect.top() + 10.0),
-            3.5,
-            pal.kind_color(*kind),
-        );
-        let size_g = gfx::text_galley(ui.ctx(), &human_size(*size), &size_font, pal.text);
-        let name_w = rect.width() - 38.0 - size_g.size().x - 20.0;
-        if let Some(g) = gfx::fit_text(
-            ui.ctx(),
-            name,
-            name_font.clone(),
-            pal.text,
-            name_w.max(30.0),
-        ) {
-            p.galley(Pos2::new(rect.left() + 34.0, rect.top() + 2.0), g, pal.text);
-        }
-        p.galley(
-            Pos2::new(rect.right() - 4.0 - size_g.size().x, rect.top() + 2.0),
-            size_g,
-            pal.text,
-        );
-        if let Some(g) = gfx::fit_text(
-            ui.ctx(),
-            path,
-            dim_font.clone(),
-            pal.text_faint,
-            rect.width() - 40.0,
-        ) {
-            p.galley(
-                Pos2::new(rect.left() + 34.0, rect.top() + 19.0),
-                g,
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click());
+        if ui.is_rect_visible(rect) {
+            let p = ui.painter_at(rect);
+            let lit = app.focus_node == Some(*node) || resp.hovered();
+            if lit {
+                p.rect_filled(rect, metrics::CORNER, gfx::quiet_fill(pal));
+            }
+            let y1 = rect.top() + 15.0;
+            text(
+                ui,
+                Pos2::new(rect.left() + 6.0, y1 - 7.0),
+                &format!("{}", i + 1),
+                theme::size::SMALL,
+                true,
                 pal.text_faint,
             );
+            p.circle_filled(
+                Pos2::new(rect.left() + 24.0, y1),
+                3.5,
+                pal.kind_color(*kind),
+            );
+            let size_s = human_size(*size);
+            let size_w = {
+                let font = FontId::new(theme::size::BODY, num());
+                gfx::text_galley(ui.ctx(), &size_s, &font, pal.text_weak)
+                    .size()
+                    .x
+            };
+            if let Some(g) = gfx::fit_text(
+                ui.ctx(),
+                name,
+                FontId::new(theme::size::BODY, egui::FontFamily::Proportional),
+                pal.text,
+                rect.width() - 40.0 - size_w - 12.0,
+            ) {
+                p.galley(
+                    Pos2::new(rect.left() + 34.0, y1 - g.size().y / 2.0),
+                    g,
+                    pal.text,
+                );
+            }
+            text_right(
+                ui,
+                rect.right() - 6.0,
+                y1 - 8.0,
+                &size_s,
+                theme::size::BODY,
+                pal.text_weak,
+            );
+            if let Some(g) = gfx::fit_text(
+                ui.ctx(),
+                path,
+                FontId::new(theme::size::SMALL, egui::FontFamily::Proportional),
+                pal.text_faint,
+                rect.width() - 40.0,
+            ) {
+                p.galley(
+                    Pos2::new(rect.left() + 34.0, rect.top() + 23.0),
+                    g,
+                    pal.text_faint,
+                );
+            }
         }
-        let resp = resp.on_hover_text(format!("{name}\n{path}"));
+        let resp = resp
+            .on_hover_text(format!("{name}\n{path}"))
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.clicked() {
             jump.push(*node);
         }
@@ -411,7 +631,7 @@ fn largest_files(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
 }
 
 // ---------------------------------------------------------------------------
-// File types
+// File kinds
 
 /// The legend under the map: one chip per file kind, click to highlight every
 /// file of that kind. It sits under the map rather than in the sidebar so it
@@ -425,95 +645,125 @@ pub fn kind_legend(ui: &mut egui::Ui, app: &mut App) {
         .collect();
     kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
     let total: u64 = kinds.iter().map(|k| k.1).sum();
-    let font = egui::FontId::new(11.5, egui::FontFamily::Proportional);
     let mut toggle: Option<Option<Kind>> = None;
+    ui.add_space(5.0);
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+        ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
         for (k, bytes) in kinds {
             let active = app.highlight_kind == Some(k);
-            let g = gfx::text_galley(
+            let label_font = FontId::new(theme::size::SMALL, egui::FontFamily::Proportional);
+            let num_font = FontId::new(theme::size::SMALL, num());
+            let label_color = if active { pal.text } else { pal.text_weak };
+            let name_g = gfx::text_galley(ui.ctx(), k.label(), &label_font, label_color);
+            let size_g = gfx::text_galley(
                 ui.ctx(),
-                &format!("{}  {}", k.label(), human_size(bytes)),
-                &font,
-                if active { pal.text } else { pal.text_weak },
+                &human_size(bytes),
+                &num_font,
+                if active {
+                    pal.text_weak
+                } else {
+                    pal.text_faint
+                },
             );
-            let (rect, resp) =
-                ui.allocate_exact_size(Vec2::new(34.0 + g.size().x, 22.0), Sense::click());
-            let p = ui.painter_at(rect);
-            if active {
-                p.rect_filled(rect, 6.0, pal.accent_soft);
-                p.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, pal.accent));
-            } else if ui.rect_contains_pointer(rect) {
-                p.rect_filled(rect, 6.0, pal.card_hover);
+            let size = Vec2::new(22.0 + name_g.size().x + 5.0 + size_g.size().x, 22.0);
+            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+            if ui.is_rect_visible(rect) {
+                let p = ui.painter_at(rect);
+                if active {
+                    p.rect(
+                        rect,
+                        11.0,
+                        pal.accent_soft,
+                        Stroke::new(1.0_f32, pal.accent),
+                    );
+                } else if ui.rect_contains_pointer(rect) {
+                    p.rect_filled(rect, 11.0, gfx::quiet_fill(&pal));
+                }
+                p.circle_filled(
+                    Pos2::new(rect.left() + 11.0, rect.center().y),
+                    3.5,
+                    pal.kind_color(k),
+                );
+                let size_x = rect.left() + 22.0 + name_g.size().x + 5.0;
+                p.galley(
+                    Pos2::new(rect.left() + 20.0, rect.center().y - name_g.size().y / 2.0),
+                    name_g,
+                    label_color,
+                );
+                p.galley(
+                    Pos2::new(size_x, rect.center().y - size_g.size().y / 2.0),
+                    size_g,
+                    if active {
+                        pal.text_weak
+                    } else {
+                        pal.text_faint
+                    },
+                );
             }
-            p.rect_filled(
-                egui::Rect::from_center_size(
-                    Pos2::new(rect.left() + 13.0, rect.center().y),
-                    Vec2::splat(8.0),
-                ),
-                2.0,
-                pal.kind_color(k),
-            );
-            p.galley(
-                Pos2::new(rect.left() + 25.0, rect.center().y - g.size().y / 2.0),
-                g,
-                pal.text,
-            );
             let pct = if total > 0 {
                 bytes as f64 / total as f64 * 100.0
             } else {
                 0.0
             };
-            let resp = resp.on_hover_text(format!(
-                "{} · {} · {:.0}% of all files\ne.g. {}\n{}",
-                k.label(),
-                human_size(bytes),
-                pct,
-                k.examples(),
-                if active {
-                    "Click to stop highlighting"
-                } else {
-                    "Click to highlight every such file on the map"
-                }
-            ));
+            let resp = resp
+                .on_hover_text(format!(
+                    "{} · {} · {:.0}% of all files\ne.g. {}\n{}",
+                    k.label(),
+                    human_size(bytes),
+                    pct,
+                    k.examples(),
+                    if active {
+                        "Click to stop highlighting"
+                    } else {
+                        "Click to highlight every such file on the map"
+                    }
+                ))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.clicked() {
                 toggle = Some(if active { None } else { Some(k) });
             }
         }
     });
-    if let Some(t) = toggle {
-        app.highlight_kind = t;
-        app.dirty = true;
-    }
+    ui.add_space(4.0);
 }
 
 // ---------------------------------------------------------------------------
 // Footer
 
 fn footer(ui: &mut egui::Ui, pal: &Palette) {
-    ui.add_space(18.0);
-    ui.separator();
+    ui.add_space(16.0);
+    gfx::separator(ui);
     ui.add_space(8.0);
-    ui.label(
-        RichText::new("No logs · no history · leaves no files behind")
-            .size(11.0)
-            .color(pal.text_faint),
-    );
-    ui.add_space(4.0);
     ui.add(
         egui::Label::new(
-            RichText::new(
-                "Click a folder to zoom in · double-click a file to open it · right-click anything for Finder, Copy path and Trash.",
+            egui::RichText::new("No logs · no history · nothing is written to disk")
+                .size(theme::size::SMALL)
+                .color(pal.text_faint),
+        )
+        .wrap(),
+    );
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(
+                "Click a folder to zoom in · double-click a file to open it · right-click anything for more.",
             )
-            .size(11.0)
+            .size(theme::size::SMALL)
             .color(pal.text_faint),
         )
         .wrap(),
     );
-    ui.add_space(4.0);
-    ui.label(
-        RichText::new(format!("snout {VERSION}"))
-            .size(10.5)
+    ui.add_space(2.0);
+    ui.add(egui::Label::new(
+        egui::RichText::new(format!("snout {VERSION}"))
+            .size(theme::size::CAPTION)
             .color(pal.text_faint),
-    );
+    ));
+}
+
+// ---------------------------------------------------------------------------
+
+/// The title of a group of rows ("Favorites"), with air above it.
+fn section(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(10.0);
+    gfx::section_header(ui, title);
 }

@@ -20,3 +20,6 @@
 # logs and local environment: snout writes none of these itself
 *.log
 .env
+
+# Python bytecode from the scripts
+__pycache__/

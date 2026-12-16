@@ -9,9 +9,12 @@ mod app;
 #[allow(dead_code, unused_imports)]
 mod bulk;
 mod fmtutil;
+mod fonts;
 mod gfx;
 mod icon;
 mod kind;
+#[cfg(target_os = "macos")]
+mod platform;
 mod scan;
 mod theme;
 mod treemap;
@@ -40,6 +43,8 @@ OPTIONS:
         --headless          Report on the terminal instead of opening the window
         --depth <N>         Report depth for --headless, 1..=8 (default 1)
         --no-progress       Hide the progress line of --headless
+        --bench             Measure what a frame costs: off screen with
+                            --headless, in a real window without it
 
 IN THE WINDOW:
     Click a folder to zoom in · Esc or ⌘↑ to go up · ⌘[ / ⌘] back / forward
@@ -57,6 +62,7 @@ struct Args {
     headless: bool,
     progress: bool,
     selftest: bool,
+    bench: bool,
     depth: usize,
     theme: Option<ThemeMode>,
     window: Option<[f32; 4]>,
@@ -88,6 +94,7 @@ fn parse(args: Vec<String>) -> Result<Args, String> {
             "--headless" => a.headless = true,
             "--no-progress" => a.progress = false,
             "--selftest" => a.selftest = true,
+            "--bench" => a.bench = true,
             "--depth" => {
                 let v = value("--depth")?;
                 a.depth = v
@@ -131,6 +138,7 @@ fn parse(args: Vec<String>) -> Result<Args, String> {
 }
 
 fn main() {
+    app::launch();
     let args = match parse(std::env::args().skip(1).collect()) {
         Ok(a) => a,
         Err(e) => {
@@ -148,6 +156,27 @@ fn main() {
                 std::process::exit(1);
             }
         }
+    }
+
+    if args.bench {
+        if args.paths.is_empty() {
+            eprintln!("error: --bench needs a folder to scan\n");
+            std::process::exit(2);
+        }
+        let opts = app::Options {
+            initial: args.paths,
+            theme: args.theme.unwrap_or(ThemeMode::Dark),
+            window: if args.headless { None } else { args.window },
+            selftest: false,
+        };
+        if args.headless {
+            app::bench::offscreen(&opts);
+        }
+        if let Err(e) = app::bench::windowed(&opts) {
+            eprintln!("Could not open the window: {e}");
+            std::process::exit(1);
+        }
+        return;
     }
 
     if args.headless {

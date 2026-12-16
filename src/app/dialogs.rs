@@ -1,16 +1,15 @@
 //! Overlays: the trash / open confirmation dialogs, the right-click menu, and
-//! the "Contents" list browser.
+//! the "Contents" list browser — each in the shape the system gives it.
 
 use eframe::egui;
-use egui::{Color32, Pos2, RichText, Sense, Stroke, Vec2};
+use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::fmtutil::{human_count, human_size};
-use crate::gfx::{self, Icon};
+use crate::gfx::{self, Button, Icon};
 use crate::kind::Kind;
-use crate::theme::{palette_for, semibold, Palette};
+use crate::theme::{self, metrics, num, palette_for, semibold, Palette};
 use crate::util::shorten;
 
-use super::layout;
 use super::{App, ListSort, ListState, Matcher, MenuState};
 
 pub fn show(ctx: &egui::Context, app: &mut App) {
@@ -35,7 +34,8 @@ pub fn dismiss_shield(ctx: &egui::Context, id: &'static str) -> bool {
         .inner
 }
 
-/// Centered dialog card over a dimmed, click-proof screen.
+/// A dialog over a dimmed, click-proof window, laid out as an alert is: what
+/// it is about at the top, the buttons at the bottom right.
 fn modal(ctx: &egui::Context, id: &'static str, pal: &Palette, body: impl FnOnce(&mut egui::Ui)) {
     let screen = ctx.screen_rect();
     egui::Area::new(egui::Id::new("modal-shield"))
@@ -43,25 +43,24 @@ fn modal(ctx: &egui::Context, id: &'static str, pal: &Palette, body: impl FnOnce
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             ui.allocate_rect(screen, Sense::click());
-            ui.painter().rect_filled(
-                screen,
-                0.0,
-                Color32::from_black_alpha(if pal.dark { 110 } else { 60 }),
-            );
+            ui.painter()
+                .rect_filled(screen, 0.0, theme::black(if pal.dark { 96 } else { 44 }));
         });
     egui::Area::new(egui::Id::new(id))
         .order(egui::Order::Middle)
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
         .show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
             egui::Frame::popup(ui.style())
                 .fill(pal.panel)
                 .stroke(Stroke::new(1.0_f32, pal.border_strong))
-                .rounding(12.0)
+                .rounding(16.0)
                 .shadow(egui::epaint::Shadow {
-                    offset: Vec2::new(0.0, 18.0),
-                    blur: 40.0,
+                    offset: Vec2::new(0.0, 16.0),
+                    blur: 44.0,
                     spread: 0.0,
-                    color: Color32::from_black_alpha(120),
+                    color: theme::black(if pal.dark { 150 } else { 70 }),
                 })
                 .inner_margin(egui::Margin::same(20.0))
                 .show(ui, body);
@@ -76,51 +75,60 @@ fn kind_of(n: &crate::scan::Node) -> Kind {
     }
 }
 
-fn headline(
-    ui: &mut egui::Ui,
-    pal: &Palette,
-    icon: Icon,
-    tint: Color32,
-    title: String,
-    blurb: String,
-) {
+/// The symbol of the dialog on a tinted disc, its title and what it has to say.
+fn headline(ui: &mut egui::Ui, pal: &Palette, icon: Icon, tint: Color32, title: &str, blurb: &str) {
     ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-        ui.painter()
-            .circle_filled(r.center(), 18.0, tint.linear_multiply(0.16));
-        gfx::icon(ui.painter(), icon, r.center(), 18.0, tint);
-        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing = Vec2::new(12.0, 0.0);
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+        let p = ui.painter_at(r);
+        p.circle_filled(r.center(), 22.0, tint.linear_multiply(0.18));
+        gfx::icon(&p, icon, r.center(), 22.0, tint);
         ui.vertical(|ui| {
-            ui.add(egui::Label::new(
-                RichText::new(title)
-                    .family(semibold())
-                    .size(15.0)
-                    .color(pal.text),
-            ));
-            ui.add(egui::Label::new(RichText::new(blurb).size(11.5).color(pal.text_weak)).wrap());
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(title)
+                        .family(semibold())
+                        .size(theme::size::TITLE3)
+                        .color(pal.text),
+                )
+                .wrap(),
+            );
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(blurb)
+                        .size(theme::size::BODY)
+                        .color(pal.text_weak),
+                )
+                .wrap(),
+            );
         });
     });
 }
 
+/// What a dialog is about: the name, where it is, what is in it.
 fn subject(ui: &mut egui::Ui, pal: &Palette, n: &crate::scan::Node, path: &str) {
     egui::Frame::none()
         .fill(pal.field)
         .stroke(Stroke::new(1.0_f32, pal.border))
-        .rounding(8.0)
+        .rounding(metrics::CORNER)
         .inner_margin(egui::Margin::symmetric(10.0, 8.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(
-                RichText::new(&n.name)
-                    .family(semibold())
-                    .size(13.0)
-                    .color(pal.text),
-            ));
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
             ui.add(
                 egui::Label::new(
-                    RichText::new(shorten(path, 96))
-                        .monospace()
-                        .size(10.5)
+                    egui::RichText::new(&n.name)
+                        .family(semibold())
+                        .size(theme::size::BODY)
+                        .color(pal.text),
+                )
+                .truncate(),
+            );
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(shorten(path, 96))
+                        .size(theme::size::SMALL)
                         .color(pal.text_faint),
                 )
                 .truncate(),
@@ -131,15 +139,48 @@ fn subject(ui: &mut egui::Ui, pal: &Palette, n: &crate::scan::Node, path: &str) 
                     "{} · {} files, {} folders inside",
                     human_size(n.size),
                     human_count(n.files),
-                    human_count(n.dirs)
+                    human_count(u64::from(n.dirs))
                 )
             } else {
                 format!("{} · {}", human_size(n.size), kind_of(n).label())
             };
             ui.add(egui::Label::new(
-                RichText::new(detail).size(11.5).color(pal.text_weak),
+                egui::RichText::new(detail)
+                    .size(theme::size::SMALL)
+                    .family(num())
+                    .color(pal.text_weak),
             ));
         });
+}
+
+/// The two buttons of a dialog, at the bottom right, as wide as the wider one.
+/// Returns (the way forward, Cancel).
+fn buttons(
+    ui: &mut egui::Ui,
+    yes: &str,
+    no: &str,
+    kind: Button,
+) -> (egui::Response, egui::Response) {
+    let font = FontId::new(theme::size::BODY, egui::FontFamily::Proportional);
+    let width = [yes, no]
+        .iter()
+        .map(|t| {
+            ui.painter()
+                .layout_no_wrap((*t).to_owned(), font.clone(), Color32::PLACEHOLDER)
+                .size()
+                .x
+                + 20.0
+        })
+        .fold(0.0_f32, f32::max)
+        .max(80.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+        (
+            gfx::push_button_min(ui, yes, kind, width),
+            gfx::push_button_min(ui, no, Button::Regular, width),
+        )
+    })
+    .inner
 }
 
 // ---------------------------------------------------------------------------
@@ -157,36 +198,30 @@ fn trash_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     let path = app.node_path(node);
     let mut answer: Option<bool> = None;
     modal(ctx, "modal-trash", pal, |ui| {
-        ui.set_width(410.0);
         headline(
             ui,
             pal,
             Icon::Trash,
             pal.danger,
             if n.is_dir {
-                "Move this folder to the Trash?".into()
+                "Move this folder to the Trash?"
             } else {
-                "Move this file to the Trash?".into()
+                "Move this file to the Trash?"
             },
-            "You can put it back from the Trash. The space is freed once the Trash is emptied."
-                .into(),
+            "You can put it back from the Trash. The space is freed once the Trash is emptied.",
         );
-        ui.add_space(14.0);
+        ui.add_space(16.0);
         subject(ui, pal, &n, &path);
-        ui.add_space(18.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let yes = gfx::danger_button(ui, "Move to Trash");
-            super::hit("trash-confirm", yes.rect);
-            if yes.clicked() {
-                answer = Some(true);
-            }
-            ui.add_space(4.0);
-            let no = ui.button("Cancel");
-            super::hit("trash-cancel", no.rect);
-            if no.clicked() {
-                answer = Some(false);
-            }
-        });
+        ui.add_space(20.0);
+        let (yes, no) = buttons(ui, "Move to Trash", "Cancel", Button::Destructive);
+        super::hit("trash-confirm", yes.rect);
+        super::hit("trash-cancel", no.rect);
+        if yes.clicked() {
+            answer = Some(true);
+        }
+        if no.clicked() {
+            answer = Some(false);
+        }
     });
     if let Some(yes) = answer {
         app.confirm_trash = None;
@@ -212,31 +247,19 @@ fn open_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         None => "It opens in the app that handles this kind of file.".into(),
     };
     modal(ctx, "modal-open", pal, |ui| {
-        ui.set_width(410.0);
-        headline(
-            ui,
-            pal,
-            Icon::Eye,
-            pal.link,
-            "Open this file?".into(),
-            blurb,
-        );
-        ui.add_space(14.0);
+        headline(ui, pal, Icon::Eye, pal.link, "Open this file?", &blurb);
+        ui.add_space(16.0);
         subject(ui, pal, &n, &path);
-        ui.add_space(18.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let yes = gfx::primary_button(ui, "Open");
-            super::hit("open-confirm", yes.rect);
-            if yes.clicked() {
-                answer = Some(true);
-            }
-            ui.add_space(4.0);
-            let no = ui.button("Cancel");
-            super::hit("open-cancel", no.rect);
-            if no.clicked() {
-                answer = Some(false);
-            }
-        });
+        ui.add_space(20.0);
+        let (yes, no) = buttons(ui, "Open", "Cancel", Button::Accent);
+        super::hit("open-confirm", yes.rect);
+        super::hit("open-cancel", no.rect);
+        if yes.clicked() {
+            answer = Some(true);
+        }
+        if no.clicked() {
+            answer = Some(false);
+        }
     });
     if let Some(yes) = answer {
         app.confirm_open = None;
@@ -260,6 +283,8 @@ enum Pick {
     Trash,
 }
 
+/// One item of a menu: a symbol and its title — in the accent colour, on the
+/// accent colour, while it is the one under the pointer.
 fn menu_item(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -267,39 +292,54 @@ fn menu_item(
     danger: bool,
     pal: &Palette,
 ) -> bool {
-    let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), metrics::ROW),
+        Sense::click(),
+    );
     super::hit(label, rect);
-    let hovered = ui.rect_contains_pointer(rect);
-    if hovered {
-        let bg = if danger {
-            pal.danger.linear_multiply(0.18)
+    let hovered = resp.hovered();
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter_at(rect);
+        let fg = if hovered {
+            p.rect_filled(rect, 6.0, pal.accent);
+            pal.on_accent
+        } else if danger {
+            pal.danger
         } else {
-            pal.card_hover
+            pal.text
         };
-        ui.painter().rect_filled(rect, 6.0, bg);
+        gfx::icon(
+            &p,
+            icon,
+            Pos2::new(rect.left() + 16.0, rect.center().y),
+            15.0,
+            fg,
+        );
+        let g = gfx::text_galley(
+            ui.ctx(),
+            label,
+            &FontId::new(theme::size::BODY, egui::FontFamily::Proportional),
+            fg,
+        );
+        p.galley(
+            Pos2::new(rect.left() + 38.0, rect.center().y - g.size().y / 2.0),
+            g,
+            fg,
+        );
     }
-    let color = if danger { pal.danger } else { pal.text };
-    let cy = rect.center().y;
-    gfx::icon(
-        ui.painter(),
-        icon,
-        Pos2::new(rect.left() + 14.0, cy),
-        15.0,
-        color,
-    );
-    let g = gfx::text_galley(
-        ui.ctx(),
-        label,
-        &egui::FontId::new(12.5, egui::FontFamily::Proportional),
-        color,
-    );
-    ui.painter().galley(
-        Pos2::new(rect.left() + 32.0, cy - g.size().y / 2.0),
-        g,
-        color,
-    );
-    resp.clicked()
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/// The hairline between two groups of menu items.
+fn menu_separator(ui: &mut egui::Ui) {
+    let pal = *palette_for(ui.visuals().dark_mode);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 11.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let y = (rect.top() + 5.5).round();
+        ui.painter()
+            .hline(rect.x_range(), y, Stroke::new(1.0_f32, pal.border));
+    }
 }
 
 fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
@@ -323,79 +363,75 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         .fixed_pos(menu.pos)
         .constrain(true)
         .show(ctx, |ui| {
-            egui::Frame::popup(ui.style())
-                .fill(pal.panel)
-                .stroke(Stroke::new(1.0_f32, pal.border_strong))
-                .rounding(9.0)
-                .shadow(egui::epaint::Shadow {
-                    offset: Vec2::new(0.0, 8.0),
-                    blur: 20.0,
-                    spread: 0.0,
-                    color: Color32::from_black_alpha(130),
-                })
-                .inner_margin(egui::Margin::symmetric(6.0, 6.0))
-                .show(ui, |ui| {
-                    ui.set_min_width(238.0);
-                    ui.add_space(4.0);
-                    ui.add(egui::Label::new(
-                        RichText::new(shorten(&n.name, 44))
+            gfx::popup_frame(ui, 5.0).show(ui, |ui| {
+                ui.set_min_width(248.0);
+                ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+                ui.add_space(5.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(shorten(&n.name, 44))
                             .family(semibold())
-                            .size(12.5)
+                            .size(theme::size::BODY)
                             .color(pal.text),
-                    ));
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(shorten(&path, 72))
-                                .monospace()
-                                .size(10.5)
-                                .color(pal.text_faint),
-                        )
-                        .truncate(),
                     )
-                    .on_hover_text(&path);
-                    let sub = if n.is_dir {
-                        format!(
-                            "{} · {} files, {} folders",
-                            human_size(n.size),
-                            human_count(n.files),
-                            human_count(n.dirs)
-                        )
-                    } else {
-                        format!("{} · {}", human_size(n.size), kind_of(&n).label())
-                    };
-                    ui.add(egui::Label::new(
-                        RichText::new(sub).size(11.0).color(pal.text_weak),
-                    ));
-                    ui.add_space(4.0);
-                    ui.separator();
-                    if n.is_dir && n.first_child.is_some() {
-                        if menu_item(ui, Icon::Folder, "Zoom in", false, pal) {
-                            pick = Some(Pick::Zoom);
-                        }
-                        if menu_item(ui, Icon::List, "List contents…", false, pal) {
-                            pick = Some(Pick::List);
-                        }
+                    .truncate(),
+                );
+                ui.add_space(1.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(shorten(&path, 72))
+                            .size(theme::size::SMALL)
+                            .color(pal.text_faint),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&path);
+                let sub = if n.is_dir {
+                    format!(
+                        "{} · {} files, {} folders",
+                        human_size(n.size),
+                        human_count(n.files),
+                        human_count(u64::from(n.dirs))
+                    )
+                } else {
+                    format!("{} · {}", human_size(n.size), kind_of(&n).label())
+                };
+                ui.add(egui::Label::new(
+                    egui::RichText::new(sub)
+                        .size(theme::size::SMALL)
+                        .family(num())
+                        .color(pal.text_weak),
+                ));
+                ui.add_space(1.0);
+                menu_separator(ui);
+                if n.is_dir && n.first_child.is_some() {
+                    if menu_item(ui, Icon::Folder, "Zoom in", false, pal) {
+                        pick = Some(Pick::Zoom);
                     }
-                    if !n.is_dir && menu_item(ui, Icon::Eye, "Open", false, pal) {
-                        pick = Some(Pick::Open);
+                    if menu_item(ui, Icon::List, "List contents…", false, pal) {
+                        pick = Some(Pick::List);
                     }
-                    let reveal = if cfg!(target_os = "macos") {
-                        "Reveal in Finder"
-                    } else {
-                        "Show in file manager"
-                    };
-                    if menu_item(ui, Icon::Locate, reveal, false, pal) {
-                        pick = Some(Pick::Reveal);
-                    }
-                    if menu_item(ui, Icon::Copy, "Copy path", false, pal) {
-                        pick = Some(Pick::Copy);
-                    }
-                    ui.separator();
-                    if menu_item(ui, Icon::Trash, "Move to Trash…", true, pal) {
-                        pick = Some(Pick::Trash);
-                    }
-                    ui.add_space(2.0);
-                });
+                }
+                if !n.is_dir && menu_item(ui, Icon::Eye, "Open", false, pal) {
+                    pick = Some(Pick::Open);
+                }
+                let reveal = if cfg!(target_os = "macos") {
+                    "Reveal in Finder"
+                } else {
+                    "Show in file manager"
+                };
+                if menu_item(ui, Icon::Locate, reveal, false, pal) {
+                    pick = Some(Pick::Reveal);
+                }
+                if menu_item(ui, Icon::Copy, "Copy path", false, pal) {
+                    pick = Some(Pick::Copy);
+                }
+                menu_separator(ui);
+                if menu_item(ui, Icon::Trash, "Move to Trash…", true, pal) {
+                    pick = Some(Pick::Trash);
+                }
+                ui.add_space(3.0);
+            });
         });
     let Some(p) = pick else {
         return;
@@ -427,38 +463,106 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
 // ---------------------------------------------------------------------------
 // "Contents" list browser
 
-/// A clickable column header. Returns true when it was clicked.
-fn list_header(
-    ui: &mut egui::Ui,
-    row: egui::Rect,
-    x: f32,
-    label: &str,
-    active: bool,
-    pal: &Palette,
-) -> bool {
-    let color = if active { pal.text } else { pal.text_faint };
-    let g = gfx::text_galley(
-        ui.ctx(),
-        label,
-        &egui::FontId::new(11.0, egui::FontFamily::Proportional),
-        color,
+/// The strip at the top of the Contents window: a close control where a
+/// window's traffic lights are, and the title in the middle of it.
+fn title_strip(ui: &mut egui::Ui, title: &str, pal: &Palette) -> bool {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
+    let button = Rect::from_center_size(
+        Pos2::new(rect.left() + 8.0, rect.center().y),
+        Vec2::splat(13.0),
     );
-    let r = egui::Rect::from_min_size(
-        Pos2::new(x - 8.0, row.min.y),
-        Vec2::new(g.size().x + 16.0, row.height()),
-    );
-    if ui.rect_contains_pointer(r) {
-        ui.painter().rect_filled(r, 4.0, pal.card_hover);
+    let resp = ui.interact(button, ui.id().with("close"), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter_at(rect);
+        p.circle_filled(button.center(), 6.5, Color32::from_rgb(0xFF, 0x5F, 0x57));
+        if resp.hovered() {
+            gfx::icon(&p, Icon::Close, button.center(), 8.0, theme::black(150));
+        }
+        let g = gfx::text_galley(
+            ui.ctx(),
+            title,
+            &FontId::new(theme::size::BODY, semibold()),
+            pal.text,
+        );
+        p.galley(
+            Pos2::new(
+                rect.center().x - g.size().x / 2.0,
+                rect.center().y - g.size().y / 2.0,
+            ),
+            g,
+            pal.text,
+        );
     }
-    ui.painter()
-        .galley(Pos2::new(x, row.center().y - g.size().y / 2.0), g, color);
-    ui.interact(r, egui::Id::new(("list-sort", label)), Sense::click())
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Close  (Esc)")
         .clicked()
 }
 
-const ROW_H: f32 = 24.0;
-const COL_SIZE: f32 = 92.0;
-const COL_PCT: f32 = 54.0;
+/// A column header: its title, and the arrow of the column the table is
+/// sorted by (`order`: Some(true) ascending). `x` is where the title starts,
+/// or where it ends when `right` is set. Returns true when it was clicked.
+fn list_header(
+    ui: &mut egui::Ui,
+    row: Rect,
+    x: f32,
+    right: bool,
+    label: &'static str,
+    order: Option<bool>,
+    pal: &Palette,
+) -> bool {
+    let color = if order.is_some() {
+        pal.text
+    } else {
+        pal.text_weak
+    };
+    let g = gfx::text_galley(
+        ui.ctx(),
+        label,
+        &FontId::new(theme::size::SMALL, semibold()),
+        color,
+    );
+    let arrow = order.map(|ascending| {
+        if ascending {
+            Icon::SortUp
+        } else {
+            Icon::SortDown
+        }
+    });
+    let arrow_w = if arrow.is_some() { 13.0 } else { 0.0 };
+    let w = g.size().x + arrow_w;
+    let left = if right { x - w - 7.0 } else { x - 7.0 };
+    let r = Rect::from_min_size(
+        Pos2::new(left, row.top()),
+        Vec2::new(w + 14.0, row.height()),
+    );
+    let resp = ui.interact(r, ui.id().with(("list-sort", label)), Sense::click());
+    if ui.is_rect_visible(r) {
+        let p = ui.painter_at(r);
+        if resp.hovered() {
+            p.rect_filled(r, 5.0, gfx::quiet_fill(pal));
+        }
+        p.galley(
+            Pos2::new(r.left() + 7.0, r.center().y - g.size().y / 2.0),
+            g,
+            color,
+        );
+        if let Some(arrow) = arrow {
+            gfx::icon(
+                &p,
+                arrow,
+                Pos2::new(r.right() - 7.5, r.center().y),
+                8.5,
+                pal.text,
+            );
+        }
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/// The width kept for the Size and the % columns, from the right edge in.
+const COL_SIZE: f32 = 96.0;
+const COL_PCT: f32 = 56.0;
 
 fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     let Some(node) = app.list_view.as_ref().map(|l| l.node) else {
@@ -474,20 +578,17 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         let l = app.list_view.as_ref().expect("checked above");
         (l.filter.clone(), l.sort, l.nav.len())
     };
-    let kids = layout::sorted_children(&app.arena, node, &mut app.cache);
+    let mut rows: Vec<u32> = app.rows_by_size(node);
     let matcher = if filter.trim().is_empty() {
         None
     } else {
         Some(Matcher::new(&filter))
     };
-    let mut rows: Vec<u32> = kids
-        .into_iter()
-        .filter(|&k| {
-            matcher
-                .as_ref()
-                .is_none_or(|m| m.is_match(&app.arena.nodes[k as usize].name))
-        })
-        .collect();
+    rows.retain(|&k| {
+        matcher
+            .as_ref()
+            .is_none_or(|m| m.is_match(&app.arena.nodes[k as usize].name))
+    });
     match sort {
         ListSort::SizeDesc => {} // already largest first
         ListSort::SizeAsc => rows.reverse(),
@@ -503,216 +604,259 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     }
 
     let mut open = true;
-    let mut go: Option<u32> = None;
+    let mut close = false;
     let mut back = false;
+    let mut go: Option<u32> = None;
     let mut locate = false;
     let mut clicked: Option<u32> = None;
     let mut menu: Option<MenuState> = None;
     let total = n.size.max(1);
-    let name_font = egui::FontId::new(12.0, egui::FontFamily::Proportional);
-    let bold_font = egui::FontId::new(12.0, semibold());
-    let mono_font = egui::FontId::new(11.5, egui::FontFamily::Monospace);
+    let title = format!("Contents of {}", shorten(&n.name, 36));
+    let summary = format!(
+        "{} · {} items",
+        human_size(n.size),
+        human_count(n.files + u64::from(n.dirs))
+    );
+    let name_font = FontId::new(theme::size::BODY, egui::FontFamily::Proportional);
+    let dir_font = FontId::new(theme::size::BODY, semibold());
+    let num_font = FontId::new(theme::size::CALL_OUT, num());
 
-    egui::Window::new(
-        RichText::new(format!("Contents of {}", shorten(&n.name, 36)))
-            .family(semibold())
-            .size(13.5),
-    )
-    .id(egui::Id::new("contents-window"))
-    .open(&mut open)
-    .default_size([760.0, 560.0])
-    .anchor(egui::Align2::RIGHT_CENTER, [-14.0, 0.0])
-    .frame(
-        egui::Frame::window(&ctx.style())
-            .fill(pal.panel)
-            .stroke(Stroke::new(1.0_f32, pal.border_strong))
-            .rounding(10.0)
-            .inner_margin(egui::Margin::same(12.0)),
-    )
-    .show(ctx, |ui| {
-        ui.add(
-            egui::Label::new(
-                RichText::new(shorten(&path, 110))
-                    .size(11.0)
-                    .color(pal.text_faint),
-            )
-            .truncate(),
+    egui::Window::new("Contents")
+        .id(egui::Id::new("contents-window"))
+        .title_bar(false)
+        .open(&mut open)
+        .default_size([780.0, 580.0])
+        .anchor(egui::Align2::RIGHT_CENTER, [-14.0, 0.0])
+        .frame(
+            egui::Frame::window(&ctx.style())
+                .fill(pal.panel)
+                .stroke(Stroke::new(1.0_f32, pal.border_strong))
+                .rounding(metrics::CORNER_PANEL + 2.0)
+                .shadow(egui::epaint::Shadow {
+                    offset: Vec2::new(0.0, 12.0),
+                    blur: 36.0,
+                    spread: 0.0,
+                    color: theme::black(if pal.dark { 150 } else { 60 }),
+                })
+                .inner_margin(egui::Margin::same(12.0)),
         )
-        .on_hover_text(&path);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(human_size(n.size))
-                    .family(semibold())
-                    .size(13.0)
-                    .color(pal.text),
-            );
-            ui.label(
-                RichText::new(format!("· {} items", human_count(n.files + n.dirs)))
-                    .size(12.0)
-                    .color(pal.text_weak),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut filter)
-                        .hint_text("Filter by name")
-                        .desired_width(170.0)
-                        .margin(Vec2::new(8.0, 4.0)),
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+            if title_strip(ui, &title, pal) {
+                close = true;
+            }
+            ui.add_space(6.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(shorten(&path, 110))
+                        .size(theme::size::SMALL)
+                        .color(pal.text_faint),
+                )
+                .truncate(),
+            )
+            .on_hover_text(&path);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+                let g = gfx::text_galley(ui.ctx(), &summary, &num_font, pal.text_weak);
+                let (r, _) =
+                    ui.allocate_exact_size(Vec2::new(g.size().x, metrics::CONTROL), Sense::hover());
+                ui.painter().galley(
+                    Pos2::new(r.left(), r.center().y - g.size().y / 2.0),
+                    g,
+                    pal.text_weak,
                 );
-                ui.add_space(6.0);
-                if ui.button("Locate in map").clicked() {
-                    locate = true;
-                }
-                if ui
-                    .add_enabled(nav_len > 0, egui::Button::new("Back"))
-                    .clicked()
-                {
-                    back = true;
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+                    let id = ui.id().with("filter");
+                    let field = gfx::field_frame(
+                        ui,
+                        id,
+                        Vec2::new(160.0, metrics::CONTROL),
+                        gfx::Lead::Search,
+                    );
+                    gfx::text_edit(ui, field.inner, id, &mut filter, "Filter");
+                    if gfx::push_button_if(ui, "Locate in Map", Button::Regular, true, 0.0)
+                        .clicked()
+                    {
+                        locate = true;
+                    }
+                    if gfx::push_button_if(ui, "Back", Button::Regular, nav_len > 0, 0.0).clicked()
+                    {
+                        back = true;
+                    }
+                });
             });
-        });
-        ui.add_space(4.0);
-        ui.separator();
+            ui.add_space(10.0);
+            gfx::separator(ui);
 
-        // column headers (click to sort)
-        let w = ui.available_width();
-        let (hrect, _) = ui.allocate_exact_size(Vec2::new(w, 22.0), Sense::hover());
-        let arrow = match sort {
-            ListSort::SizeDesc => " ▾",
-            ListSort::SizeAsc => " ▴",
-            ListSort::Name => "",
-        };
-        let name_lbl = if sort == ListSort::Name {
-            "Name ▾".to_owned()
-        } else {
-            "Name".to_owned()
-        };
-        let size_lbl = format!("Size{arrow}");
-        let by_name = list_header(
-            ui,
-            hrect,
-            hrect.left() + 34.0,
-            &name_lbl,
-            sort == ListSort::Name,
-            pal,
-        );
-        let by_size = list_header(
-            ui,
-            hrect,
-            hrect.right() - COL_PCT - COL_SIZE + 4.0,
-            &size_lbl,
-            sort != ListSort::Name,
-            pal,
-        );
-        list_header(ui, hrect, hrect.right() - COL_PCT + 8.0, "%", false, pal);
-        if by_name {
-            sort = ListSort::Name;
-        } else if by_size {
-            sort = if sort == ListSort::SizeDesc {
-                ListSort::SizeAsc
+            // column headers (click to sort): Name, then Size and % from the right edge in
+            let w = ui.available_width();
+            let (hrect, _) = ui.allocate_exact_size(Vec2::new(w, metrics::ROW), Sense::hover());
+            let by_size = sort != ListSort::Name;
+            let by_name = list_header(
+                ui,
+                hrect,
+                hrect.left() + 24.0,
+                false,
+                "Name",
+                (sort == ListSort::Name).then_some(true),
+                pal,
+            );
+            let size_clicked = list_header(
+                ui,
+                hrect,
+                hrect.right() - COL_PCT - 12.0,
+                true,
+                "Size",
+                Some(by_size && sort == ListSort::SizeAsc),
+                pal,
+            );
+            list_header(ui, hrect, hrect.right() - 12.0, true, "%", None, pal);
+            if by_name && sort != ListSort::Name {
+                sort = ListSort::Name;
+            } else if size_clicked && by_size {
+                sort = if sort == ListSort::SizeDesc {
+                    ListSort::SizeAsc
+                } else {
+                    ListSort::SizeDesc
+                };
+            }
+            gfx::separator(ui);
+
+            let alt = if pal.dark {
+                theme::white(6)
             } else {
-                ListSort::SizeDesc
+                theme::black(11)
             };
-        }
-        ui.separator();
-
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show_rows(ui, ROW_H, rows.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for &k in &rows[range] {
-                    let kn = &app.arena.nodes[k as usize];
-                    let (k_size, k_is_dir) = (kn.size, kn.is_dir);
-                    let kind = kind_of(kn);
-                    let (rect, resp) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), ROW_H),
-                        Sense::click(),
-                    );
-                    super::hit("list-row", rect);
-                    if ui.rect_contains_pointer(rect) {
-                        ui.painter().rect_filled(rect, 5.0, pal.card_hover);
-                    }
-                    let cy = rect.center().y;
-                    ui.painter().circle_filled(
-                        Pos2::new(rect.left() + 12.0, cy),
-                        3.5,
-                        pal.kind_color(kind),
-                    );
-                    let size_g =
-                        gfx::text_galley(ui.ctx(), &human_size(k_size), &mono_font, pal.text);
-                    let name_w = rect.width() - 40.0 - COL_SIZE - COL_PCT;
-                    let label = if k_is_dir {
-                        format!("{}/", kn.name)
-                    } else {
-                        kn.name.clone()
-                    };
-                    if let Some(g) = gfx::fit_text(
-                        ui.ctx(),
-                        &label,
-                        if k_is_dir {
-                            bold_font.clone()
+            // the table stops short of the window's bottom edge
+            let table_h = (ui.available_height() - 12.0).max(60.0);
+            egui::ScrollArea::vertical()
+                .max_height(table_h)
+                .auto_shrink([false, false])
+                .show_rows(ui, metrics::ROW, rows.len(), |ui, range| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (i, &k) in rows[range].iter().enumerate() {
+                        let kn = &app.arena.nodes[k as usize];
+                        let (k_size, k_is_dir) = (kn.size, kn.is_dir);
+                        let kind = kind_of(kn);
+                        let (rect, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), metrics::ROW),
+                            Sense::click(),
+                        );
+                        super::hit("list-row", rect);
+                        let selected = app.focus_node == Some(k);
+                        if ui.is_rect_visible(rect) {
+                            let p = ui.painter_at(rect);
+                            let hovered = resp.hovered();
+                            if selected {
+                                p.rect_filled(rect, 5.0, pal.selected);
+                            } else if hovered {
+                                p.rect_filled(rect, 5.0, gfx::hover_fill(pal));
+                            } else if i % 2 == 1 {
+                                p.rect_filled(rect, 0.0, alt);
+                            }
+                            let fg = if selected { pal.on_accent } else { pal.text };
+                            let dim = if selected {
+                                pal.on_accent
+                            } else {
+                                pal.text_weak
+                            };
+                            let cy = rect.center().y;
+                            p.circle_filled(
+                                Pos2::new(rect.left() + 12.0, cy),
+                                3.5,
+                                if selected {
+                                    pal.on_accent
+                                } else {
+                                    pal.kind_color(kind)
+                                },
+                            );
+                            let size_g =
+                                gfx::text_galley(ui.ctx(), &human_size(k_size), &num_font, dim);
+                            let name_w = rect.width() - 38.0 - COL_SIZE - COL_PCT;
+                            let label = if k_is_dir {
+                                format!("{}/", kn.name)
+                            } else {
+                                kn.name.clone()
+                            };
+                            if let Some(g) = gfx::fit_text(
+                                ui.ctx(),
+                                &label,
+                                if k_is_dir {
+                                    dir_font.clone()
+                                } else {
+                                    name_font.clone()
+                                },
+                                fg,
+                                name_w,
+                            ) {
+                                p.galley(
+                                    Pos2::new(rect.left() + 24.0, cy - g.size().y / 2.0),
+                                    g,
+                                    fg,
+                                );
+                            }
+                            p.galley(
+                                Pos2::new(
+                                    rect.right() - COL_PCT - 12.0 - size_g.size().x,
+                                    cy - size_g.size().y / 2.0,
+                                ),
+                                size_g,
+                                dim,
+                            );
+                            let pct_g = gfx::text_galley(
+                                ui.ctx(),
+                                &format!("{:.1}%", k_size as f64 / total as f64 * 100.0),
+                                &num_font,
+                                dim,
+                            );
+                            p.galley(
+                                Pos2::new(
+                                    rect.right() - 12.0 - pct_g.size().x,
+                                    cy - pct_g.size().y / 2.0,
+                                ),
+                                pct_g,
+                                dim,
+                            );
+                            // share of the folder, as a thin bar under the row
+                            let bar_w =
+                                (rect.width() - 16.0) * (k_size as f64 / total as f64) as f32;
+                            if bar_w > 1.0 {
+                                let bar = Rect::from_min_size(
+                                    Pos2::new(rect.left() + 8.0, rect.bottom() - 2.0),
+                                    Vec2::new(bar_w.min(rect.width() - 16.0), 1.5),
+                                );
+                                p.rect_filled(
+                                    bar,
+                                    0.0,
+                                    if selected {
+                                        theme::white(140)
+                                    } else {
+                                        pal.kind_color(kind).linear_multiply(0.5)
+                                    },
+                                );
+                            }
+                        }
+                        let resp = if resp.hovered() {
+                            resp.on_hover_text(app.node_path(k))
                         } else {
-                            name_font.clone()
-                        },
-                        pal.text,
-                        name_w,
-                    ) {
-                        ui.painter().galley(
-                            Pos2::new(rect.left() + 24.0, cy - g.size().y / 2.0),
-                            g,
-                            pal.text,
-                        );
+                            resp
+                        };
+                        if resp.clicked() {
+                            clicked = Some(k);
+                        }
+                        if resp.secondary_clicked() {
+                            menu = Some(MenuState {
+                                node: k,
+                                pos: resp.hover_pos().unwrap_or(rect.center()),
+                            });
+                        }
                     }
-                    ui.painter().galley(
-                        Pos2::new(
-                            rect.right() - COL_PCT - 10.0 - size_g.size().x,
-                            cy - size_g.size().y / 2.0,
-                        ),
-                        size_g,
-                        pal.text,
-                    );
-                    let pct_g = gfx::text_galley(
-                        ui.ctx(),
-                        &format!("{:.1}%", k_size as f64 / total as f64 * 100.0),
-                        &mono_font,
-                        pal.text_faint,
-                    );
-                    ui.painter().galley(
-                        Pos2::new(
-                            rect.right() - 8.0 - pct_g.size().x,
-                            cy - pct_g.size().y / 2.0,
-                        ),
-                        pct_g,
-                        pal.text_faint,
-                    );
-                    // share of the folder, as a thin bar under the row
-                    let bar_w = (rect.width() - 16.0) * (k_size as f64 / total as f64) as f32;
-                    if bar_w > 1.0 {
-                        let bar = egui::Rect::from_min_size(
-                            Pos2::new(rect.left() + 8.0, rect.bottom() - 2.0),
-                            Vec2::new(bar_w.min(rect.width() - 16.0), 1.5),
-                        );
-                        ui.painter().rect_filled(
-                            bar,
-                            0.0,
-                            pal.kind_color(kind).linear_multiply(0.5),
-                        );
-                    }
-                    let full = app.node_path(k);
-                    let resp = resp.on_hover_text(full);
-                    if resp.clicked() {
-                        clicked = Some(k);
-                    }
-                    if resp.secondary_clicked() {
-                        menu = Some(MenuState {
-                            node: k,
-                            pos: resp.hover_pos().unwrap_or(rect.center()),
-                        });
-                    }
-                }
-            });
-    });
+                });
+        });
 
-    if !open {
+    if close || !open {
         app.list_view = None;
         return;
     }
@@ -744,7 +888,7 @@ impl App {
     /// (or the file's folder) and the list drills into it.
     pub fn list_row_clicked(&mut self, k: u32) {
         let kn = &self.arena.nodes[k as usize];
-        let (is_dir, parent, has_children) = (kn.is_dir, kn.parent, kn.first_child.is_some());
+        let (is_dir, parent, has_children) = (kn.is_dir, kn.parent.get(), kn.first_child.is_some());
         self.navigate_to(if is_dir { Some(k) } else { parent });
         self.focus_node = Some(k);
         self.focus_at = std::time::Instant::now();
