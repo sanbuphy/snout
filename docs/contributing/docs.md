@@ -44,6 +44,11 @@ The site is published at <https://sanbuphy.github.io/snout/> by the Docs
 workflow, from every push to `main`. On a pull request it only builds, to check
 the links.
 
+VitePress 1.6 asks for Vite 5, and Vite 5 carries security advisories its line
+will not see fixed. `package.json` puts Vite 6 in its place (`overrides`): the
+site it builds is the same, and `npm audit` is clean. When VitePress asks for a
+current Vite of its own, the override goes.
+
 ## Writing
 
 - Short sentences. Say what happens, then why.

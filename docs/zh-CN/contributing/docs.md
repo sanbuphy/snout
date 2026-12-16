@@ -40,6 +40,10 @@ docs/
 站点由 Docs 工作流发布在 <https://sanbuphy.github.io/snout/>，每次推送到 `main`
 都会重新构建。在 pull request 上它只构建不发布，用来检查链接。
 
+VitePress 1.6 要的是 Vite 5，而 Vite 5 带着几条安全公告，这一支不会再修。
+`package.json` 用 `overrides` 换成了 Vite 6：构建出来的站点一模一样，`npm audit`
+是干净的。等 VitePress 自己要上新的 Vite，这个覆盖就去掉。
+
 ## 怎么写
 
 - 短句子。先说发生了什么，再说为什么。

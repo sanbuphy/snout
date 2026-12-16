@@ -90,6 +90,13 @@ All notable changes to snout are documented here. The format follows
 - **"Open" in the right-click menu asks first**, as a double-click and
   `Enter` do. It opened the file at once.
 
+### Security
+
+- **The documentation site is built with Vite 6.4.6.** VitePress 1.6 asks for
+  Vite 5, which carries ten advisories that its line will not see fixed — one
+  of them a remote-code-execution hole in the development server. Vite 6 is
+  put in its place, and the site it builds is the same.
+
 ## [0.2.3] — 2026-12-16
 
 Releases are made by the repository's own workflow now, for both kinds of
