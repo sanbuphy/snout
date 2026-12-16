@@ -87,6 +87,14 @@ const words = {
     appearance: 'Appearance',
     light: 'Switch to light appearance',
     dark: 'Switch to dark appearance',
+    notFound: {
+      title: 'Not on this disk',
+      quote:
+        'The page at this address is not here. It may have moved, or the link may be wrong. ' +
+        'The search box above finds the one you were after.',
+      linkLabel: 'Back home',
+      linkText: 'Back home',
+    },
     footer:
       'Released under the <a href="' +
       repo +
@@ -109,6 +117,12 @@ const words = {
     appearance: '外观',
     light: '切换为浅色外观',
     dark: '切换为深色外观',
+    notFound: {
+      title: '这块盘上没有',
+      quote: '这个地址没有页面。它可能搬走了，也可能是链接写错了。用上方的搜索框，能找到你要的那一页。',
+      linkLabel: '回首页',
+      linkText: '回首页',
+    },
     footer:
       '基于 <a href="' +
       repo +
@@ -144,6 +158,8 @@ function theme(lang: Lang): DefaultTheme.Config {
     sidebarMenuLabel: t.menu,
     returnToTopLabel: t.backToTop,
     langMenuLabel: t.lang,
+    // what a missing page says, in the language of the path it was missing from
+    notFound: t.notFound,
   }
 }
 
@@ -160,6 +176,37 @@ export default defineConfig({
   markdown: { image: { lazyLoading: true } },
   // a favicon in `head` is not given the base by itself
   head: [['link', { rel: 'icon', type: 'image/png', href: '/snout/icon.png' }]],
+  // what a link to the site turns into when it is pasted somewhere: a card
+  // with the name, a line about it, and a picture of the map — one made on
+  // the demo disk, like every picture here
+  async transformHead({ pageData }) {
+    const file = pageData.relativePath
+    const zh = file.startsWith('zh-CN/')
+    const home = file === (zh ? 'zh-CN/index.md' : 'index.md')
+    // the home page says what snout is; a page says which page it is
+    const title = home
+      ? zh
+        ? 'snout —— 嗅出是谁吃掉了你的磁盘'
+        : 'snout — Sniff out what’s eating your disk'
+      : `${pageData.title}${zh ? ' —— ' : ' — '}snout`
+    const text = zh
+      ? 'macOS 上的树图磁盘空间分析器——轻量、快速、高性能：用 GPU 渲染，默认无痕。'
+      : 'A lightweight, high-performance treemap disk-usage analyzer for macOS.'
+    return [
+      ['meta', { property: 'og:type', content: 'website' }],
+      ['meta', { property: 'og:site_name', content: 'snout' }],
+      ['meta', { property: 'og:title', content: title }],
+      ['meta', { property: 'og:description', content: home ? pageData.description || text : text }],
+      ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+      [
+        'meta',
+        {
+          property: 'og:image',
+          content: repo + '/raw/HEAD/docs/screenshots/light-overview.png',
+        },
+      ],
+    ]
+  },
   themeConfig: {
     siteTitle: 'snout',
     logo: '/icon.png',

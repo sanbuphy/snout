@@ -1,5 +1,7 @@
 ---
 layout: home
+title: snout —— 嗅出是谁吃掉了你的磁盘
+titleTemplate: false
 description: 嗅出是谁吃掉了你的磁盘。macOS 上的树图磁盘空间分析器——轻量、快速、高性能：用 GPU 渲染，默认无痕。
 
 hero:

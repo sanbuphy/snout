@@ -1,5 +1,7 @@
 ---
 layout: home
+title: snout — Sniff out what’s eating your disk
+titleTemplate: false
 description: Sniff out what’s eating your disk. A lightweight, high-performance treemap disk-usage analyzer for macOS — fast, GPU-rendered, private by default.
 
 hero:
