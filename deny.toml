@@ -1,0 +1,55 @@
+# What cargo deny reads in the lock file. `cargo deny check` runs it here
+# (cargo install cargo-deny); CI runs it on every change.
+
+[graph]
+# the two Macs a release is built for — what the binary links, and nothing
+# that only another system would
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+all-features = true
+
+[advisories]
+version = 2
+# An advisory in the RustSec database, a version its author has yanked, a
+# crate no one maintains: each fails the check. The way past one is to name
+# it here, with the reason and the issue that sees to it.
+ignore = [
+    # ttf-parser's author has stopped maintaining it. snout reads one font
+    # with it — the system's own — and so do oxifont-subset and egui's
+    # ab_glyph, which have no other parser to turn to yet.
+    { id = "RUSTSEC-2026-0192", reason = "the only parser oxifont-subset and ab_glyph have; #6 follows the move" },
+]
+
+[licenses]
+version = 2
+# Permissive licences only — what the binary links may carry — and nothing
+# copyleft. Anything else fails the check, and goes on this list only with a
+# paragraph in THIRD_PARTY_NOTICES.md.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "OFL-1.1",
+    "LicenseRef-UFL-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[bans]
+# Two versions of one crate in the lock file would be worth knowing; the ones
+# there are come with egui's and wgpu's trees, which move by hand (#2), and a
+# warning on every run would say the same thing every time.
+multiple-versions = "allow"
+# no `crate = "*"` in Cargo.toml
+wildcards = "deny"
+
+[sources]
+# crates.io, and nothing else: no git repository, no registry of someone's own
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

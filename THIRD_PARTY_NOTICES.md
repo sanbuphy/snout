@@ -39,14 +39,17 @@ The binary links a number of crates from [crates.io](https://crates.io) — amon
 them [egui](https://github.com/emilk/egui) (MIT OR Apache-2.0),
 [wgpu](https://github.com/gfx-rs/wgpu) (MIT OR Apache-2.0),
 [objc2](https://github.com/madsmtm/objc2) (MIT),
-[jwalk](https://github.com/Byron/jwalk) (MIT), [trash](https://github.com/Byron/trash-rs)
-(MIT OR Apache-2.0), [aho-corasick](https://github.com/BurntSushi/aho-corasick)
-(MIT OR Unlicense), [mimalloc](https://github.com/microsoft/mimalloc) (MIT),
+[jwalk](https://github.com/Byron/jwalk) (MIT),
+[trash](https://github.com/Byron/trash-rs) (MIT),
+[aho-corasick](https://github.com/BurntSushi/aho-corasick) (MIT OR Unlicense),
+[mimalloc](https://github.com/microsoft/mimalloc) (MIT),
 [ttf-parser](https://github.com/harfbuzz/ttf-parser) (MIT OR Apache-2.0),
 [oxifont-subset](https://github.com/cool-japan/oxifont) (Apache-2.0) and
 [rfd](https://github.com/PolyMeilex/rfd) (MIT). The exact versions are pinned
 in `Cargo.lock`; each crate carries its own license text in its source
-distribution.
+distribution. Every one of them is under a license from the list in
+[`deny.toml`](deny.toml) — permissive ones, and nothing else — which
+`cargo deny check` enforces on every change.
 
 ## Inspiration
 

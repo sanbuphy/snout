@@ -175,6 +175,7 @@ pub fn double_click_interval() -> Duration {
 pub enum KeyPress {
     A,
     C,
+    F,
     R,
     S,
     Down,
@@ -202,6 +203,7 @@ pub fn press_key(key: KeyPress, command: bool, option: bool, control: bool) -> b
     let (code, characters): (u16, &str) = match key {
         KeyPress::A => (0x00, "a"),
         KeyPress::C => (0x08, "c"),
+        KeyPress::F => (0x03, "f"),
         KeyPress::R => (0x0F, "r"),
         KeyPress::S => (0x01, "s"),
         KeyPress::Down => (0x7D, "\u{F701}"),

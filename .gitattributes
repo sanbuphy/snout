@@ -1,0 +1,13 @@
+# Every text file is stored and checked out with LF, whatever the machine.
+# The scripts are run by CI on macOS; nothing here is edited on Windows.
+* text=auto eol=lf
+
+# Pictures and fonts: whole files, which git does not diff or merge
+*.png binary
+*.gif binary
+*.ttf binary
+
+# Made from Cargo.toml and docs/package.json by cargo and npm: reviewed as a
+# whole, and not counted towards the repository's languages
+Cargo.lock linguist-generated=true
+docs/package-lock.json linguist-generated=true

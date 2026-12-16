@@ -67,6 +67,19 @@ All notable changes to snout are documented here. The format follows
   compares snout with DaisyDisk, GrandPerspective, OmniDiskSweeper, ncdu,
   the Windows tools and About This Mac; and the Chinese README is the
   English one again, section for section.
+- **An Accessibility page** in the documentation: what there is — *Reduce
+  Motion* followed, every colour also said in text, a theme without
+  colours — and what there is not, each with an issue: the arrow keys over
+  the map ([#4](https://github.com/sanbuphy/snout/issues/4)) and names for
+  VoiceOver ([#5](https://github.com/sanbuphy/snout/issues/5)).
+- **`rust-version` in `Cargo.toml`: 1.92**, the oldest Rust that builds
+  snout. CI builds the crate with exactly that version on every run, so a
+  dependency that needs a newer one fails there, with the update that
+  brought it.
+- **`cargo deny` reads the lock file on every change** (`deny.toml`): every
+  crate the binary links carries a permissive licence and comes from
+  crates.io; none has an open advisory or is a yanked version. CI builds
+  the API reference with warnings as errors as well.
 
 ### Performance
 
@@ -98,6 +111,9 @@ All notable changes to snout are documented here. The format follows
   language is.
 - **"Open" in the right-click menu asks first**, as a double-click and
   `Enter` do. It opened the file at once.
+- **The third-party notices said `trash` was under MIT or Apache-2.0**; the
+  crate declares MIT alone. The notices say so now, and name the list every
+  crate's license has to be on (`deny.toml`).
 
 ### Security
 
@@ -105,6 +121,15 @@ All notable changes to snout are documented here. The format follows
   Vite 5, which carries ten advisories that its line will not see fixed — one
   of them a remote-code-execution hole in the development server. Vite 6 is
   put in its place, and the site it builds is the same.
+- **`url` 2.5.9**, where a nested `blob:` URL overflowed the stack of
+  `Url::origin()`
+  ([RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592)).
+  It comes with egui. `cargo deny` found it — and three yanked versions,
+  moved on from since: `yoke-derive` 0.8.4, `owned_ttf_parser` 0.25.3 (with
+  `ab_glyph` 0.2.33, which is built for it) and `pin-project-lite` 0.2.19.
+  The one advisory left is named in
+  `deny.toml` with its reason: `ttf-parser`, which no one maintains
+  ([#6](https://github.com/sanbuphy/snout/issues/6)).
 
 ## [0.2.3] — 2026-12-16
 

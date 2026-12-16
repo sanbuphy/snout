@@ -2,7 +2,7 @@
 
 ## 需要什么
 
-macOS，带 Xcode 或命令行工具；稳定的 Rust 工具链（[rustup](https://rustup.rs)）。
+macOS，带 Xcode 或命令行工具；稳定的 Rust 工具链，1.92 或更高版本（[rustup](https://rustup.rs)）。
 脚本要 Python 3。出图要 Pillow。文档站要 Node——仓库里只有它要 Node。
 
 snout 是一个 macOS 应用：在别的系统上还编译不了。
@@ -76,6 +76,17 @@ API 的细节上，所以它靠手工升级——该升到哪一步，记在
 版本。当前版本内的补丁照常自己来。
 
 文档站立在 VitePress 1.6 上，底下换成了 Vite 6，原因写在[这些页面](./docs)里。
+
+`Cargo.toml` 写明了能编译它的最老的 Rust（`rust-version`：1.92）。CI 每次都用这个
+版本原样编译一遍，哪个依赖需要更新的版本，就在那里连同带来它的更新一起失败。这个
+数字只手工改动，发布时写进说明。
+
+CI 每次改动都用 `cargo deny check` 读一遍锁文件（本地运行：`cargo install cargo-deny`）：
+二进制链接到的每个 crate，许可证都在 `deny.toml` 的清单里——只收宽松的许可，不带任何
+copyleft 条款——并且来自 crates.io；没有一个在 [RustSec](https://rustsec.org) 的数据库里
+有未关闭的通告，也没有一个是作者已撤回的版本。唯一的例外连同原因写在那里，
+[#6](https://github.com/sanbuphy/snout/issues/6) 跟进它：`oxifont-subset` 和 egui
+用的字体解析器已无人维护。
 
 ## 项目的规矩
 

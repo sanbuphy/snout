@@ -1,0 +1,18 @@
+# What an editor does by default in this repository. rustfmt formats the
+# Rust; the Markdown is wrapped by hand.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{json,yml,yaml,toml,mts,mjs,css}]
+indent_size = 2
+
+[*.md]
+# two spaces at the end of a line are a line break in Markdown
+trim_trailing_whitespace = false

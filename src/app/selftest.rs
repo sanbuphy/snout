@@ -788,6 +788,11 @@ impl Selftest {
                     ),
                 );
                 app.go_back();
+                self.check(
+                    "⌘F is pressed on the keyboard",
+                    crate::platform::press_key(Key::F, true, false, false),
+                    "no window to send it to",
+                );
                 app.focus_search = true;
                 app.search_query = "e".into();
                 self.bump();
@@ -795,7 +800,7 @@ impl Selftest {
             // 99: Esc in the field
             99 if self.wait(0.6) && app.zoom.is_none() => {
                 self.check(
-                    "the search field has the focus",
+                    "⌘F gives the search field the focus",
                     search_focused(app, ctx),
                     "",
                 );
@@ -939,6 +944,11 @@ impl Selftest {
                 );
                 // the tree has read the restored file in again since
                 self.restored = false;
+                self.check(
+                    "⌘F is pressed on the keyboard",
+                    crate::platform::press_key(Key::F, true, false, false),
+                    "no window to send it to",
+                );
                 app.focus_search = true;
                 app.search_query = "abc".into();
                 self.bump();
@@ -947,7 +957,7 @@ impl Selftest {
             // carries its key; Select All first
             107 if self.wait(0.6) => {
                 self.check(
-                    "the search field has the focus",
+                    "⌘F gives the search field the focus",
                     search_focused(app, ctx),
                     "",
                 );
@@ -1985,6 +1995,7 @@ impl Selftest {
                     ),
                 );
                 app.go_back();
+                self.key_later(1, egui::Key::F, egui::Modifiers::COMMAND);
                 app.focus_search = true;
                 app.search_query = "e".into();
                 self.bump();
@@ -1992,7 +2003,7 @@ impl Selftest {
             // 37: Esc in the search field
             37 if self.wait(0.6) && app.zoom.is_none() => {
                 self.check(
-                    "the search field has the focus",
+                    "⌘F gives the search field the focus",
                     search_focused(app, ctx),
                     "",
                 );

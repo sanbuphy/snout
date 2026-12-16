@@ -22,6 +22,16 @@ its tag by the
 [Release workflow](https://github.com/sanbuphy/snout/actions/workflows/release.yml),
 and the next one supersedes it.
 
+## Dependencies
+
+The crates snout links are checked on every change: `cargo deny` fails a
+change in which one has an open advisory in the [RustSec](https://rustsec.org)
+database, is a version its author has yanked, or carries a license that is
+not on the list in [`deny.toml`](deny.toml); Dependabot's alerts are on as
+well. The one advisory that stands — `ttf-parser`, which no one maintains —
+is named there with its reason, and
+[#6](https://github.com/sanbuphy/snout/issues/6) follows it.
+
 ## What snout does on purpose
 
 - It only reads file metadata. The only writes it makes are the ones you

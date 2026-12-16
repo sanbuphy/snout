@@ -41,7 +41,8 @@ xattr -cr /Applications/snout.app
 
 ## Build it yourself
 
-Needs Xcode or the Command Line Tools, and [Rust](https://rustup.rs):
+Needs Xcode or the Command Line Tools, and [Rust](https://rustup.rs) 1.92 or
+later:
 
 ```sh
 git clone https://github.com/sanbuphy/snout

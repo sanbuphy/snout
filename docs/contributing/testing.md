@@ -80,6 +80,19 @@ A check writes what the window's toolkit would have reported, not what the
 keyboard sends: ⌘C arrives as a request to copy, never as a key, so it is
 `copy_later()` and not `key_later()` that tries it.
 
+## What else CI runs
+
+After the four commands, on every change:
+
+- `cargo doc --no-deps --document-private-items`, with a warning as an
+  error: the API reference builds clean, private items included.
+- The crate with the oldest Rust it says it builds with (`rust-version`, in
+  `Cargo.toml`), so that a dependency which needs a newer one fails there,
+  with the update that brought it.
+- `cargo deny check` over the lock file: the licenses, the advisories and
+  the sources. [Development setup](./setup) says what it allows, and how
+  the oldest Rust moves.
+
 ## The byte totals
 
 ```sh

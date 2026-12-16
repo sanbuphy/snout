@@ -78,7 +78,7 @@ snout 想做的是那个 **Apple Silicon 原生、开源、不留痕迹** 的选
 [Release 工作流](https://github.com/sanbuphy/snout/actions/workflows/release.yml)
 从标签构建，并附有 `SHA256SUMS`。
 
-**自己编译**：需要 Xcode 或命令行工具，以及 [Rust](https://rustup.rs)。
+**自己编译**：需要 Xcode 或命令行工具，以及 [Rust](https://rustup.rs)（1.92 或更高版本）。
 
 ```sh
 git clone https://github.com/sanbuphy/snout
@@ -298,6 +298,10 @@ Scanning DemoDisk ...
 - **设置在哪里？** 没有设置，这是有意的：什么都不留下。
 - **Intel Mac 呢？** 有 Intel 版，但还没有在真实的 Intel Mac 上确认过——欢迎反馈。
 - **怎么删掉它？** 把 `snout.app` 放进废纸篓。就这些。
+- **不用鼠标，或者用旁白（VoiceOver）？** 部分可以。按键都能用，但作用在单元格上的
+  那几个要指针指着；窗口是 snout 自己画的一幅图，VoiceOver 能拿到文本框，别的很少。
+  [无障碍](https://sanbuphy.github.io/snout/zh-CN/reference/accessibility)写清了有什么，
+  缺的记在上面。
 
 更多见[常见问题](https://sanbuphy.github.io/snout/zh-CN/reference/faq)；别的想问的，到
 [Discussions](https://github.com/sanbuphy/snout/discussions) 里问。

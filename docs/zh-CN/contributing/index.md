@@ -31,6 +31,7 @@
 | 让东西变快 | [让 snout 更快](./performance) |
 | 做系统层的事 | [Windows 与 Linux](./windows-and-linux)——移植是最想要的贡献 |
 | 把东西做得更像真的 | [演示盘](./pictures)：让它更像一台真的 Mac，带上测试 |
+| 让它对每个人都好用 | [无障碍](../reference/accessibility)：键盘、旁白 |
 
 ## 容易上手的问题
 

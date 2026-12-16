@@ -32,6 +32,7 @@ there is room for help on every side of it.
 | making things fast | [Making snout faster](./performance) |
 | systems work | [Windows and Linux](./windows-and-linux) — the port is the contribution most wanted |
 | making things look real | [the demo disk](./pictures): more of a Mac in it, with tests |
+| making it work for everyone | [Accessibility](../reference/accessibility): the keyboard, VoiceOver |
 
 ## Good first issues
 

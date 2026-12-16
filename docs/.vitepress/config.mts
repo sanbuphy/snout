@@ -42,6 +42,7 @@ const reference: Page[] = [
   { slug: 'privacy', en: 'Privacy', zh: '隐私' },
   { slug: 'faq', en: 'Questions and answers', zh: '常见问题' },
   { slug: 'troubleshooting', en: 'When something goes wrong', zh: '出问题时' },
+  { slug: 'accessibility', en: 'Accessibility', zh: '无障碍' },
 ]
 
 const contributing: Page[] = [

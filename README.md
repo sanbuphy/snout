@@ -87,7 +87,7 @@ the first time: right-click the app and choose **Open** once (or run
 from its own tag, and comes with `SHA256SUMS`.
 
 **Build it yourself** — needs Xcode or the Command Line Tools, and
-[Rust](https://rustup.rs):
+[Rust](https://rustup.rs) 1.92 or later:
 
 ```sh
 git clone https://github.com/sanbuphy/snout
@@ -359,6 +359,11 @@ drop a folder on it and it says so.
 - **Intel Macs?** There is a build. It has not been confirmed on an Intel Mac
   itself yet — reports are welcome.
 - **How do I remove it?** Put `snout.app` in the Trash. That is all of it.
+- **Without a mouse, or with VoiceOver?** Partly. The keys work, but the ones that act
+  on a cell need the pointer over it, and the window is an image snout draws, of which
+  VoiceOver gets the text fields and little else.
+  [Accessibility](https://sanbuphy.github.io/snout/reference/accessibility) says exactly
+  what there is, and tracks the rest.
 
 More in [Questions and answers](https://sanbuphy.github.io/snout/reference/faq);
 for anything else, ask in [Discussions](https://github.com/sanbuphy/snout/discussions).

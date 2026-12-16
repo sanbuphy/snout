@@ -3,8 +3,9 @@
 ## What you need
 
 macOS with Xcode or the Command Line Tools, and a stable Rust toolchain
-([rustup](https://rustup.rs)). Python 3 for the scripts. Pillow for the
-pictures. Node for the documentation site, and for nothing else.
+1.92 or later ([rustup](https://rustup.rs)). Python 3 for the scripts.
+Pillow for the pictures. Node for the documentation site, and for nothing
+else.
 
 snout is a macOS application: it does not build anywhere else.
 [Windows and Linux](./windows-and-linux) says why, and what a port takes.
@@ -82,6 +83,20 @@ inside the version in use still comes on its own.
 
 The documentation site stands on VitePress 1.6, with Vite 6 put under it
 for a reason [these pages](./docs) give.
+
+`Cargo.toml` names the oldest Rust that builds the crate (`rust-version`:
+1.92). CI builds the crate with exactly that version on every run, so a
+dependency that needs a newer one fails there, with the update that brought
+it. The number moves by hand, and a release notes it.
+
+`cargo deny check` reads the lock file on every change, on CI
+(`cargo install cargo-deny` runs it here): every crate the binary links
+carries a licence from the list in `deny.toml` — permissive ones, and
+nothing copyleft — and comes from crates.io; none has an open advisory in
+[RustSec](https://rustsec.org)'s database or is a version its author has
+yanked. The one exception is named there with its reason, and
+[#6](https://github.com/sanbuphy/snout/issues/6) follows it: the font
+parser that `oxifont-subset` and egui use is unmaintained.
 
 ## Rules of the project
 
