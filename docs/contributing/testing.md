@@ -32,7 +32,10 @@ app in dark and light mode, each twice:
   double-clicks and keystrokes through the GUI library's own input pipeline —
   no window, no screen-recording permission. This is the pass CI runs on every
   change, and the one a release goes through before it is published.
-- **In a window**, for a screenshot of every step in `target/selftest/`.
+- **In a window**, for a screenshot of every step in `target/selftest/` —
+  and, at the end, with the keys pressed as the keyboard would press them:
+  the events go through the system's own dispatch, the menu bar and the
+  toolkit included, and so through everything a real key goes through.
 
 Both go through scanning, zooming, searching, the context menu, both
 confirmation dialogs, a real move-to-Trash, the contents browser, a rescan, the
@@ -69,6 +72,10 @@ self.check("what should be so", ok, "what it saw instead");
 which prints one `[selftest] CHECK …` line — and fails the run when `ok` is
 false. To show that a bug is fixed: add the step that would have caught it,
 and see it fail before the fix and pass after.
+
+A check writes what the window's toolkit would have reported, not what the
+keyboard sends: ⌘C arrives as a request to copy, never as a key, so it is
+`copy_later()` and not `key_later()` that tries it.
 
 ## The byte totals
 

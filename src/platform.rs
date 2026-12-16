@@ -19,9 +19,10 @@ use objc2::{define_class, msg_send, MainThreadOnly, Message};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceName, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
     NSBitmapImageRep, NSColor, NSColorSpace, NSCompositingOperation, NSDeviceRGBColorSpace,
-    NSEvent, NSGraphicsContext, NSImage, NSImageSymbolConfiguration, NSImageSymbolScale,
-    NSPasteboard, NSPasteboardWriting, NSToolbar, NSToolbarDelegate, NSToolbarDisplayMode,
-    NSToolbarItemIdentifier, NSWindowToolbarStyle, NSWorkspace,
+    NSEvent, NSEventModifierFlags, NSEventType, NSGraphicsContext, NSImage,
+    NSImageSymbolConfiguration, NSImageSymbolScale, NSPasteboard, NSPasteboardWriting, NSToolbar,
+    NSToolbarDelegate, NSToolbarDisplayMode, NSToolbarItemIdentifier, NSWindowToolbarStyle,
+    NSWorkspace,
 };
 use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSString, NSURL};
 use objc2_quick_look_ui::{QLPreviewPanel, QLPreviewPanelDataSource};
@@ -167,6 +168,62 @@ pub fn reduce_motion() -> bool {
 /// own setting, which a toolkit's guess can be shorter than.
 pub fn double_click_interval() -> Duration {
     Duration::from_secs_f64(NSEvent::doubleClickInterval())
+}
+
+/// A key a check can press.
+#[derive(Clone, Copy)]
+pub enum KeyPress {
+    C,
+    Down,
+    Space,
+    Escape,
+}
+
+/// Hand the application a key the way the keyboard would — down, then up
+/// — through the system's own dispatch: the menu bar first, then the
+/// window, then the toolkit, and so through everything a real key goes
+/// through. For the self-test in a window. `false` while there is no
+/// window to send it to.
+pub fn press_key(key: KeyPress, command: bool, option: bool) -> bool {
+    let Some(main) = objc2::MainThreadMarker::new() else {
+        return false;
+    };
+    let app = NSApplication::sharedApplication(main);
+    let window = app
+        .keyWindow()
+        .or_else(|| app.windows().firstObject().map(|w| w.retain()));
+    let Some(window) = window else {
+        return false;
+    };
+    // what the keyboard sends: the key's code, and its character
+    let (code, characters): (u16, &str) = match key {
+        KeyPress::C => (0x08, "c"),
+        KeyPress::Down => (0x7D, "\u{F701}"),
+        KeyPress::Space => (0x31, " "),
+        KeyPress::Escape => (0x35, "\u{1B}"),
+    };
+    let mut flags = NSEventModifierFlags::empty();
+    flags.set(NSEventModifierFlags::Command, command);
+    flags.set(NSEventModifierFlags::Option, option);
+    let characters = NSString::from_str(characters);
+    for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+        let Some(event) = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            kind,
+            NSPoint::new(0.0, 0.0),
+            flags,
+            0.0,
+            window.windowNumber(),
+            None,
+            &characters,
+            &characters,
+            false,
+            code,
+        ) else {
+            return false;
+        };
+        app.sendEvent(&event);
+    }
+    true
 }
 
 /// Put a file on the pasteboard the way the Finder's *Copy* does, so that

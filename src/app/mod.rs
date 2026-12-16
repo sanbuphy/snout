@@ -2010,6 +2010,8 @@ impl App {
             }
             self.selftest = st;
         }
+        // a check keeps what a key copies for itself
+        selftest::keep_what_was_copied(ctx);
         if self.zoom.is_some() || self.focus_ring_animating() {
             ctx.request_repaint();
         }
@@ -2233,7 +2235,6 @@ impl App {
             up,
             down,
             copy,
-            copy_path,
             look,
             rescan,
             quit,
@@ -2256,9 +2257,10 @@ impl App {
                 cmd && i.key_pressed(Key::ArrowUp),
                 // ⌘↓ goes into the folder under the pointer, as ⌘↑ comes out of it
                 cmd && i.key_pressed(Key::ArrowDown),
-                // ⌘C copies the file, ⌥⌘C its path: the Finder's two shortcuts
-                cmd && !alt && i.key_pressed(Key::C),
-                cmd && alt && i.key_pressed(Key::C),
+                // ⌘C — and ⌥⌘C — never arrive as a key: the window's toolkit reports
+                // them as a request to copy, which the Option key of the frame tells
+                // apart
+                i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
                 // the space bar looks, as it does in the Finder
                 i.key_pressed(Key::Space) && !cmd && !alt,
                 cmd && i.key_pressed(Key::R),
@@ -2267,6 +2269,7 @@ impl App {
                 i.modifiers.ctrl && cmd && i.key_pressed(Key::S),
             )
         });
+        let alt = ctx.input(|i| i.modifiers.alt);
 
         if cmd_f {
             self.focus_search = true;
@@ -2378,9 +2381,11 @@ impl App {
                 self.enter_node(n);
             }
         }
-        if copy || copy_path {
+        if copy {
+            // over the map it copies what is under the pointer — ⌥⌘C its path.
+            // In a text field the request was left to the field above
             if let Some(n) = hovered {
-                self.copy_node(ctx, n, copy_path);
+                self.copy_node(ctx, n, alt);
             }
         }
         if look {

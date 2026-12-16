@@ -19,10 +19,18 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::fmtutil::{human_count, human_size};
+use crate::platform::KeyPress as Key;
 use crate::theme::Style;
 use crate::util::shorten;
 
 use super::{App, ListState, MenuState, RootStatus};
+
+/// One piece of input on its way into a frame, and the keys held while it
+/// comes.
+struct Input {
+    event: egui::Event,
+    held: Option<egui::Modifiers>,
+}
 
 pub struct Selftest {
     start: Instant,
@@ -49,8 +57,9 @@ pub struct Selftest {
     /// the visible file the menu and the dialogs are shown for
     file: Option<u32>,
     // offscreen pass
-    /// input still to inject: (frames to wait first, event)
-    queue: std::collections::VecDeque<(u32, egui::Event)>,
+    /// input still to inject: (frames to wait first, what, and the keys held
+    /// while it comes — a request to copy carries none of its own)
+    queue: std::collections::VecDeque<(u32, Input)>,
     /// the folders clicked on the way down to a file
     path: Vec<u32>,
     /// (view before the last click, folder clicked): the click must move the view
@@ -64,9 +73,6 @@ pub struct Selftest {
     settled_at: Option<Instant>,
     /// the colours of the map before a theme was picked in the options menu
     worn: Option<[egui::Color32; crate::kind::COUNT]>,
-    /// the last text a key asked to copy: kept here, and kept off the
-    /// clipboard of the Mac a check runs on
-    copied: Option<String>,
     /// the file and the folder the keys are tried on
     file_for_keys: Option<u32>,
     folder_for_keys: Option<u32>,
@@ -83,6 +89,36 @@ static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 
 pub(crate) fn running() -> bool {
     RUNNING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+thread_local! {
+    /// the last text a key asked to copy: kept here, and kept off the
+    /// clipboard of the Mac a check runs on
+    static COPIED: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Called at the end of a frame while a check runs: what a key asked to
+/// copy is taken out of the frame's output — before a window system can
+/// hand it to the clipboard — and kept for the check.
+pub(crate) fn keep_what_was_copied(ctx: &egui::Context) {
+    if !running() {
+        return;
+    }
+    let text = ctx.output_mut(|o| std::mem::take(&mut o.copied_text));
+    if !text.is_empty() {
+        COPIED.with(|c| *c.borrow_mut() = Some(text));
+    }
+}
+
+/// What the last key asked to copy.
+pub(crate) fn copied() -> Option<String> {
+    COPIED.with(|c| c.borrow().clone())
+}
+
+/// Forget it, so that the next copy is seen to be one.
+pub(crate) fn forget_copied() {
+    COPIED.with(|c| *c.borrow_mut() = None);
 }
 
 /// Where to click `node` to hit its own cell: its name band when it has one
@@ -124,13 +160,7 @@ pub fn offscreen(opts: &super::Options) -> ! {
             system_theme: Some(egui::Theme::Dark),
             ..Default::default()
         };
-        // what a key copies is taken from the frame's output, which ends here:
-        // off screen there is no window system to hand it to, so it never
-        // reaches the clipboard of the Mac the check runs on
-        let out = ctx.run(raw, |ctx| app.ui(ctx));
-        if !out.platform_output.copied_text.is_empty() {
-            test.copied = Some(out.platform_output.copied_text);
-        }
+        let _ = ctx.run(raw, |ctx| app.ui(ctx));
         // let the scanner threads and the clock-based animations move on
         std::thread::sleep(Duration::from_millis(6));
     }
@@ -150,6 +180,13 @@ fn pointer_spot(app: &App, node: u32) -> Option<egui::Pos2> {
         .and_then(|h| app.cells.get(h))
         .and_then(|c| c.node);
     (over == Some(node)).then_some(p)
+}
+
+/// The cell that shows `node`, for the keys to read as the one under the
+/// pointer: a check in a window leaves the real pointer where its owner
+/// put it.
+fn hover_cell(app: &App, node: u32) -> Option<usize> {
+    app.cells.iter().position(|c| c.node == Some(node))
 }
 
 /// A file cell big enough to read and click.
@@ -346,7 +383,6 @@ impl Selftest {
             trash_facts: None,
             settled_at: None,
             worn: None,
-            copied: None,
             file_for_keys: None,
             folder_for_keys: None,
             root,
@@ -653,6 +689,161 @@ impl Selftest {
             }
             93 if self.wait(2.5) => {
                 app.sidebar_hidden = false;
+                self.mark = Instant::now();
+                self.phase = 94;
+            }
+            // 94–102 (in a window only): the keys, pressed on the keyboard.
+            // The events go through the system's own dispatch — the menu bar,
+            // the window, the toolkit — and so through everything a real key
+            // goes through. What the toolkit makes of them is not what a
+            // check writes off screen: here it is the real thing.
+            94 if self.wait(0.6) => {
+                // from the top of the location, where the way down to a file starts
+                if let Some(root) = app.roots.first().map(|r| r.node) {
+                    app.navigate_to(Some(root));
+                }
+                match folder_with_files(app) {
+                    Some(path) => {
+                        for &n in &path {
+                            app.enter_node(n);
+                        }
+                    }
+                    None => self.check(
+                        "the keys, pressed on the keyboard",
+                        false,
+                        "no folder with files found",
+                    ),
+                }
+                self.bump();
+            }
+            // 95: ⌥⌘C over a file
+            95 if self.wait(0.8) && app.zoom.is_none() => {
+                let file = visible_file(app);
+                self.file_for_keys = file;
+                forget_copied();
+                app.hovered = file.and_then(|f| hover_cell(app, f));
+                self.check(
+                    "⌥⌘C is pressed on the keyboard",
+                    crate::platform::press_key(Key::C, true, true),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            // 96: the path came to the check, and to nothing else; ⌘C next
+            96 if self.wait(0.6) => {
+                let want = self.file_for_keys.map(|f| app.node_path(f));
+                self.check(
+                    "⌥⌘C, pressed on the keyboard, copies the path of the file under the pointer",
+                    want.is_some() && copied() == want,
+                    format!("{:?}", copied().as_deref().map(|s| shorten(s, 60))),
+                );
+                forget_copied();
+                app.hovered = self.file_for_keys.and_then(|f| hover_cell(app, f));
+                self.check(
+                    "⌘C is pressed on the keyboard",
+                    crate::platform::press_key(Key::C, true, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            // 97: a check pastes nothing: it has the path where a file would
+            // go; ⌘↓ over a folder of its own
+            97 if self.wait(0.6) => {
+                let want = self.file_for_keys.map(|f| app.node_path(f));
+                self.check(
+                    "⌘C, pressed on the keyboard, gives a check the path",
+                    want.is_some() && copied() == want,
+                    format!("{:?}", copied().as_deref().map(|s| shorten(s, 60))),
+                );
+                let folder = (0..app.cells.len()).rev().find_map(|i| {
+                    let n = app.cells[i].node?;
+                    (
+                        // not the folder the view is in
+                        Some(n) != app.current
+                            && app.arena.nodes[n as usize].is_dir
+                            && app.arena.nodes[n as usize].first_child.is_some()
+                    )
+                    .then_some(i)
+                });
+                self.folder_for_keys = folder.and_then(|i| app.cells[i].node);
+                app.hovered = folder;
+                self.check(
+                    "⌘↓ is pressed on the keyboard",
+                    crate::platform::press_key(Key::Down, true, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            // 98: in it; back, and a search in the field, for Esc to clear
+            98 if self.wait(0.6) && app.zoom.is_none() => {
+                self.check(
+                    "⌘↓, pressed on the keyboard, goes into the folder under the pointer",
+                    self.folder_for_keys.is_some() && app.current == self.folder_for_keys,
+                    format!(
+                        "view is {:?}, expected {:?}",
+                        app.current, self.folder_for_keys
+                    ),
+                );
+                app.go_back();
+                app.focus_search = true;
+                app.search_query = "e".into();
+                self.bump();
+            }
+            // 99: Esc in the field
+            99 if self.wait(0.6) && app.zoom.is_none() => {
+                self.check(
+                    "the search field has the focus",
+                    search_focused(app, ctx),
+                    "",
+                );
+                self.check(
+                    "Esc is pressed on the keyboard",
+                    crate::platform::press_key(Key::Escape, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            // 100: the search is gone, the focus is kept; Esc once more
+            100 if self.wait(0.6) => {
+                self.check(
+                    "Esc, pressed on the keyboard, clears the search and keeps the focus",
+                    app.search_query.is_empty() && search_focused(app, ctx),
+                    format!(
+                        "query {:?}, focus {}",
+                        app.search_query,
+                        search_focused(app, ctx)
+                    ),
+                );
+                self.check(
+                    "Esc is pressed again",
+                    crate::platform::press_key(Key::Escape, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            // 101: out of the field; the space bar over the file
+            101 if self.wait(0.6) => {
+                self.check(
+                    "Esc again leaves the search field",
+                    !search_focused(app, ctx),
+                    "",
+                );
+                app.hovered = self.file_for_keys.and_then(|f| hover_cell(app, f));
+                self.check(
+                    "the space bar is pressed on the keyboard",
+                    crate::platform::press_key(Key::Space, false, false),
+                    "no window to send it to",
+                );
+                self.mark = Instant::now();
+                self.phase = 102;
+            }
+            // 102: asked for; on to the end of the run
+            102 if self.wait(0.6) => {
+                self.check(
+                    "the space bar, pressed on the keyboard, asks for Quick Look",
+                    app.status.as_ref().is_some_and(|(s, _)| s == "Quick Look"),
+                    format!("{:?}", app.status.as_ref().map(|(s, _)| s.as_str())),
+                );
                 self.mark = Instant::now();
                 self.phase = 80;
             }
@@ -1606,11 +1797,7 @@ impl Selftest {
                 match file.and_then(|f| pointer_spot(app, f)) {
                     Some(p) => {
                         self.after(0, egui::Event::PointerMoved(p));
-                        self.key_later(
-                            1,
-                            egui::Key::C,
-                            egui::Modifiers::COMMAND | egui::Modifiers::ALT,
-                        );
+                        self.copy_later(1, egui::Modifiers::COMMAND | egui::Modifiers::ALT);
                     }
                     None => self.check("⌥⌘C copies a path", false, "no file under the pointer"),
                 }
@@ -1622,8 +1809,8 @@ impl Selftest {
                 let want = self.file_for_keys.map(|f| app.node_path(f));
                 self.check(
                     "⌥⌘C copies the path of the file under the pointer",
-                    want.is_some() && self.copied == want,
-                    format!("{:?}", self.copied.as_deref().map(|s| shorten(s, 60))),
+                    want.is_some() && copied() == want,
+                    format!("{:?}", copied().as_deref().map(|s| shorten(s, 60))),
                 );
                 // the last of the folders the pointer can be over the cell
                 // of, and not the one the view is in
@@ -1763,7 +1950,7 @@ impl Selftest {
             // 43: the menu is up; its Copy. The path goes to the check, and
             // nothing to the pasteboard of the Mac it runs on
             43 if self.wait(0.8) && self.queue.is_empty() => {
-                self.copied = None;
+                forget_copied();
                 println!("[selftest] CLICK 'Copy'");
                 self.click_hotspot("Copy");
                 self.bump();
@@ -1773,27 +1960,28 @@ impl Selftest {
                 let want = self.file_for_keys.map(|f| app.node_path(f));
                 self.check(
                     "the menu's Copy gives a check the path, and the pasteboard nothing",
-                    app.menu.is_none() && self.copied == want,
-                    format!("{:?}", self.copied.as_deref().map(|s| shorten(s, 60))),
+                    app.menu.is_none() && copied() == want,
+                    format!("{:?}", copied().as_deref().map(|s| shorten(s, 60))),
                 );
                 self.conclude();
             }
             _ => {}
         }
 
-        let events = self.due();
+        let due = self.due();
         // key handling reads the frame's modifier state, not the event's
-        let modifiers = events
+        let modifiers = due
             .iter()
-            .find_map(|e| match e {
+            .find_map(|input| match &input.event {
                 egui::Event::Key {
                     modifiers,
                     pressed: true,
                     ..
                 } => Some(*modifiers),
-                _ => None,
+                _ => input.held,
             })
             .unwrap_or(none);
+        let events = due.into_iter().map(|input| input.event).collect();
         // what a window on this platform reports for ⌘: `Modifiers::COMMAND`
         // is only a shorthand, which the frame's state does not resolve —
         // `mac_cmd` must be in it for ⌘-shortcuts to see the key at all
@@ -1811,7 +1999,19 @@ impl Selftest {
 
     /// Input to inject after `frames` more frames.
     fn after(&mut self, frames: u32, event: egui::Event) {
-        self.queue.push_back((frames, event));
+        self.queue.push_back((frames, Input { event, held: None }));
+    }
+
+    /// What the window's toolkit reports for ⌘C — a request to copy, never
+    /// a key — after `frames` more frames, with `held` the keys of the frame.
+    fn copy_later(&mut self, frames: u32, held: egui::Modifiers) {
+        self.queue.push_back((
+            frames,
+            Input {
+                event: egui::Event::Copy,
+                held: Some(held),
+            },
+        ));
     }
 
     /// Move the pointer to `p` and press and release `button` `times` times,
@@ -1863,8 +2063,8 @@ impl Selftest {
         }
     }
 
-    /// The events whose wait is over.
-    fn due(&mut self) -> Vec<egui::Event> {
+    /// The input whose wait is over.
+    fn due(&mut self) -> Vec<Input> {
         let mut out = Vec::new();
         while let Some((wait, _)) = self.queue.front() {
             if *wait > 0 {
@@ -1873,8 +2073,8 @@ impl Selftest {
                 }
                 break;
             }
-            if let Some((_, event)) = self.queue.pop_front() {
-                out.push(event);
+            if let Some((_, input)) = self.queue.pop_front() {
+                out.push(input);
             }
         }
         out
