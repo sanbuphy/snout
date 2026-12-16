@@ -60,6 +60,25 @@ docs/
   gif/, screenshots/ the pictures, all made on the demo disk
 ```
 
+## Dependencies
+
+Few, and each for something the system does not give — the comments in
+`Cargo.toml` say what.
+[Dependabot](https://github.com/sanbuphy/snout/network/updates) checks once
+a week that the crates, the actions the workflows run and what the
+documentation site is built from are current, and opens one pull request
+for each; CI tests it like any other change.
+
+The one exception is egui, which the interface is made with (`eframe`).
+Every minor step of it changes its API, and the interface is built on
+details of that API, so it moves by hand —
+[#2](https://github.com/sanbuphy/snout/issues/2) tracks the step that is
+due — and Dependabot leaves its major steps alone until then. A patch
+inside the version in use still comes on its own.
+
+The documentation site stands on VitePress 1.6, with Vite 6 put under it
+for a reason [these pages](./docs) give.
+
 ## Rules of the project
 
 - **Privacy is the product.** No logs, no history, no settings files, no

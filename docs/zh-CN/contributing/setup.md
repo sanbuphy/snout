@@ -59,6 +59,20 @@ docs/
   gif/、screenshots/ 图片，全部在演示盘上制作
 ```
 
+## 依赖
+
+很少，每一个都是为了系统没有给的东西——各是为什么，`Cargo.toml` 里的注释说了。
+[Dependabot](https://github.com/sanbuphy/snout/network/updates) 每周检查一次 crate、
+工作流跑的 action、文档站的构建工具是不是最新，各开一个 pull request；CI 像测任何
+改动一样测它。
+
+唯一的例外是界面用的 egui（`eframe`）。它的每一个小版本都会改 API，而界面就建在这些
+API 的细节上，所以它靠手工升级——该升到哪一步，记在
+[#2](https://github.com/sanbuphy/snout/issues/2) 里——在那之前 Dependabot 不碰它的大
+版本。当前版本内的补丁照常自己来。
+
+文档站立在 VitePress 1.6 上，底下换成了 Vite 6，原因写在[这些页面](./docs)里。
+
 ## 项目的规矩
 
 - **隐私就是产品本身。** 没有日志、历史、设置文件、网络、遥测。连「匿名化的」
