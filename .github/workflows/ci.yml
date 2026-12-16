@@ -16,7 +16,7 @@ jobs:
     name: Format, lint, test, self-test, build
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -45,7 +45,7 @@ jobs:
             grep -v 'CHECK .* OK' "$log" || true
           done
       - run: cd target/dist && ditto -c -k --keepParent snout.app snout-macos-arm64.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: snout-macos-arm64
           path: target/dist/snout-macos-arm64.zip
