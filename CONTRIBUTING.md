@@ -33,6 +33,27 @@ file of that throwaway tree** to your Trash — that is the feature it is
 testing — and puts it back right after. Adding a check there is the best way
 to show that a bug is fixed.
 
+## Cutting a release
+
+A release is a tag; the
+[Release workflow](https://github.com/sanbuphy/snout/actions/workflows/release.yml)
+does the rest, on GitHub's machines — nothing that is published is built on
+a maintainer's Mac.
+
+1. Set the version in `Cargo.toml`, and let `Cargo.lock` follow
+   (`cargo update -p snout`).
+2. Write that version's section of `CHANGELOG.md`: the workflow copies it
+   into the release's notes.
+3. Run `./scripts/release-gate.sh v0.2.3`. It fails unless the tag,
+   `Cargo.toml` and the changelog say the same version.
+4. Push, wait for CI, then `git tag v0.2.3 && git push origin v0.2.3`.
+
+The workflow builds Apple Silicon and Intel on runners of each kind, runs
+the tests and the self-test on each, and publishes the release with both
+archives, `SHA256SUMS`, and a signed note of which commit made them. To
+rehearse without publishing, pick **Run workflow** on the Actions tab: the
+files end up as artifacts of the run.
+
 ## Good first issues
 
 - File-type table in `src/kind.rs`: add extensions you meet in the wild,

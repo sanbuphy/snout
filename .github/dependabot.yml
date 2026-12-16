@@ -1,0 +1,20 @@
+# What snout is built from — crates, and the actions its workflows run — is
+# checked once a week. Everything there is to update goes into one pull
+# request for each, which CI then tests like any other change.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      crates:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

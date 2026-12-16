@@ -46,9 +46,12 @@ snout 想做的是那个 **Apple Silicon 原生、开源、不留痕迹** 的选
 
 ## 安装
 
-**下载**：在 [Releases](https://github.com/sanbuphy/snout/releases) 取 `snout-macos-arm64.zip`，
-解压后把 `snout.app` 放进「应用程序」。应用没有经过公证，macOS 第一次会拦：
-在应用上点右键选「打开」一次即可（或执行 `xattr -cr /Applications/snout.app`）。
+**下载**：在 [Releases](https://github.com/sanbuphy/snout/releases) 取 `snout-macos-arm64.zip`
+（Apple Silicon）或 `snout-macos-x86_64.zip`（Intel），解压后把 `snout.app` 放进「应用程序」。
+应用没有经过公证，macOS 第一次会拦：在应用上点右键选「打开」一次即可
+（或执行 `xattr -cr /Applications/snout.app`）。每个版本都由仓库自己的
+[Release 工作流](https://github.com/sanbuphy/snout/actions/workflows/release.yml)
+从标签构建，并附有 `SHA256SUMS`。
 
 **自己编译**：需要 Xcode 或命令行工具，以及 [Rust](https://rustup.rs)。
 
@@ -60,8 +63,8 @@ cargo build --release
 scripts/make-app.sh               # 或者打包成 target/dist/snout.app
 ```
 
-已在 Apple Silicon、macOS 26 与 27 上测试。Intel 机器理论上可以用
-`cargo build --release --target x86_64-apple-darwin` 自行编译，但未测试。
+已在 Apple Silicon、macOS 26 与 27 上测试。Intel 版由发布工作流在 Intel 的 macOS
+运行器上构建并测试，但还没有在真实的 Intel Mac 上确认过——欢迎反馈。
 
 ## 功能
 

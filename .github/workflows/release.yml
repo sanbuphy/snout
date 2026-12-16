@@ -1,0 +1,99 @@
+name: Release
+
+# Pushing a tag — v0.2.3 — builds, tests and publishes the release from it,
+# the same way every time, on GitHub's machines rather than the maintainer's.
+# The tag, the version in Cargo.toml and the section of the changelog have to
+# agree before anything is built. Apple Silicon and Intel are each built on a
+# runner of their own kind and taken through the same tests; the files that
+# pass are published with their checksums and a note of which run made them.
+# "Run workflow" on the Actions tab does all of it but publishing, and leaves
+# the files as artifacts of the run.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# the builds only read; the job that publishes asks for more of its own
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test — ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      # a failure on one kind of Mac must not cancel the build for the other
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: rustup set profile minimal && rustup toolchain install stable --component rustfmt --component clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.arch }}
+      - name: The tag, Cargo.toml and the changelog say the same version
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: ./scripts/release-gate.sh "$TAG"
+      - name: Lint and test
+        run: |
+          cargo fmt --all --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test --release
+      - run: ./scripts/make-app.sh target/dist
+      - name: The self-test, on the binary that is about to be published
+        run: ./scripts/ci-selftest.sh target/dist/snout.app/Contents/MacOS/snout
+      - run: ./scripts/make-zip.sh target/dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: snout-macos-${{ matrix.arch }}
+          path: target/dist/snout-macos-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    # a run started by hand ends with the files as artifacts of the run
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: snout-macos-*
+          path: dist
+          merge-multiple: true
+      - name: The checksum of each archive
+        run: cd dist && sha256sum snout-macos-*.zip > SHA256SUMS && cat SHA256SUMS
+      - name: A signed note of which commit and run made the archives
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/snout-macos-*.zip
+      - name: The release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          python3 scripts/release-notes.py "$version" \
+            --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > dist/notes.md
+          # a run that is repeated finds the release there, and brings its files up to date
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/snout-macos-*.zip dist/SHA256SUMS --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "snout $version" --notes-file dist/notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" dist/snout-macos-*.zip dist/SHA256SUMS \
+              --title "snout $version" --notes-file dist/notes.md --verify-tag
+          fi

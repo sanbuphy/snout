@@ -51,11 +51,14 @@ settings, no network.
 
 ## Install
 
-**Download:** grab `snout-macos-arm64.zip` from the
+**Download:** grab `snout-macos-arm64.zip` (Apple Silicon) or
+`snout-macos-x86_64.zip` (Intel) from the
 [latest release](https://github.com/sanbuphy/snout/releases), unzip it, and put
 `snout.app` in `/Applications`. It is not notarized, so macOS holds it back
 the first time: right-click the app and choose **Open** once (or run
-`xattr -cr /Applications/snout.app`).
+`xattr -cr /Applications/snout.app`). Every release is built by the
+[Release workflow](https://github.com/sanbuphy/snout/actions/workflows/release.yml)
+from its own tag, and comes with `SHA256SUMS`.
 
 **Build it yourself** — needs Xcode or the Command Line Tools, and
 [Rust](https://rustup.rs):
@@ -68,9 +71,9 @@ open target/release/snout            # a single file, no dependencies
 scripts/make-app.sh                  # or wrap it as target/dist/snout.app
 ```
 
-Tested on macOS 26 and 27 with Apple Silicon. Intel Macs should build with
-`cargo build --release --target x86_64-apple-darwin` — not tested; reports
-are welcome.
+Tested on macOS 26 and 27 with Apple Silicon. The Intel build is built and
+tested on an Intel macOS runner by the release workflow; it has not been
+confirmed on an Intel Mac itself yet — reports are welcome.
 
 ## Features
 
@@ -307,10 +310,13 @@ src/
   theme.rs      colours, fonts, text styles
   gfx.rs        icons, buttons, text fitting
 scripts/
-  demo_tree.py  build a disposable demo disk from APFS clones
-  selftest.py   run the GUI self-test and keep the screenshots
-  make-app.sh   build and wrap snout.app
-  make-zip.sh   fold it into the release archive, and check what unzip gets out of it
+  demo_tree.py       build a disposable demo disk from APFS clones
+  selftest.py        run the GUI self-test and keep the screenshots
+  ci-selftest.sh     the self-test off screen, as CI and a release run it
+  make-app.sh        build and wrap snout.app
+  make-zip.sh        fold it into the release archive, and check what unzip gets out of it
+  release-gate.sh    the tag, Cargo.toml and the changelog have to say one version
+  release-notes.py   a release's notes, from the changelog
 ```
 
 ## Contributing

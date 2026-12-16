@@ -1,6 +1,6 @@
 [package]
 name = "snout"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
 description = "Sniff out what's eating your disk — a fast, GPU-accelerated treemap disk usage analyzer for macOS"
 license = "MIT"

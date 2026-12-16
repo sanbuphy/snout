@@ -4,6 +4,34 @@ All notable changes to snout are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [SemVer](https://semver.org/).
 
+## [0.2.3] — 2026-12-16
+
+Releases are made by the repository's own workflow now, for both kinds of
+Mac.
+
+### Added
+
+- **An Intel build.** A release holds `snout-macos-arm64.zip` and
+  `snout-macos-x86_64.zip`. Each is built on a runner of its own kind and
+  taken through the unit tests and the self-test before it is published.
+  The Intel one has not been confirmed on an Intel Mac itself yet —
+  reports are welcome.
+- **The Release workflow.** Pushing a tag builds, tests and publishes. The
+  tag, the version in `Cargo.toml` and the section of this file have to
+  agree first (`scripts/release-gate.sh`), and the notes of the release
+  are that section (`scripts/release-notes.py`). "Run workflow" on the
+  Actions tab rehearses it without publishing. The steps are in
+  `CONTRIBUTING.md`.
+- `SHA256SUMS` with every release, and a signed note of which commit and
+  run made the archives.
+- Dependabot checks the crates and the actions once a week.
+
+### Changed
+
+- CI runs with a read-only token and a time limit, takes the same
+  self-test a release does, and pins the one third-party action it runs to
+  a commit.
+
 ## [0.2.2] — 2026-12-16
 
 ### Performance
@@ -203,3 +231,10 @@ First public release.
 - `scripts/demo_tree.py` builds a disposable demo disk from APFS clones;
   `scripts/selftest.py` drives the real GUI through 21 checks and takes
   screenshots.
+
+[0.2.3]: https://github.com/sanbuphy/snout/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/sanbuphy/snout/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/sanbuphy/snout/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/sanbuphy/snout/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/sanbuphy/snout/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/sanbuphy/snout/releases/tag/v0.1.0
