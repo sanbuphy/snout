@@ -8,6 +8,8 @@ outline: [2, 2]
 import { data } from '../changelog.data.mjs'
 </script>
 
+# 更新日志
+
 更新日志只有英文版本，与发布说明是同一份。
 
 <div class="changelog" v-html="data"></div>

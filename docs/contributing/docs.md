@@ -13,11 +13,17 @@ cd docs
 npm install
 npm run docs:dev       # http://localhost:5173/snout/
 npm run docs:build     # into docs/.vitepress/dist — and it fails on a dead link
+npm run docs:check     # reads the pages that were built, and fails on a link that leads nowhere
 npm run docs:preview   # serves what was built
 ```
 
 `docs:build` checks every internal link, in both languages, and fails on one
-that leads nowhere.
+that leads nowhere. It reads the markdown. A link written as HTML inside a
+page — `<a href="…">` — is neither checked by it nor given the site's base,
+so write those relative, `./guide/zoom`, and let `docs:check` read the built
+pages: it fails on a link without the base, which works on a developer's
+machine and is a missing page once the site is published. The Docs workflow
+runs both.
 
 ## How they are made
 

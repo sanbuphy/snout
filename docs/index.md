@@ -47,7 +47,7 @@ features:
 
 ![A whole disk filling in while snout reads it](./gif/scan.gif)
 
-<p class="caption">The real interface, at its own speed, on a disk snout makes up in memory — <a href="/guide/demo-disk">the demo disk</a>.</p>
+<p class="caption">The real interface, at its own speed, on a disk snout makes up in memory — <a href="./guide/demo-disk">the demo disk</a>.</p>
 
 </div>
 
@@ -59,7 +59,7 @@ features:
 
 ![Clicking into a folder twice, then pressing ⌘↑ twice to come back out](./gif/zoom.gif)
 
-<figcaption><a href="/guide/zoom">Zoom, don’t navigate.</a> Click a folder to go in; <kbd>Esc</kbd> to come back out. The old map animates into the new one, so you never lose your bearings.</figcaption>
+<figcaption><a href="./guide/zoom">Zoom, don’t navigate.</a> Click a folder to go in; <kbd>Esc</kbd> to come back out. The old map animates into the new one, so you never lose your bearings.</figcaption>
 
 </figure>
 
@@ -67,7 +67,7 @@ features:
 
 ![Searching for vmdk: the matches listed largest first, outlined on the map](./gif/search.gif)
 
-<figcaption><a href="/guide/search">Search as you type.</a> <kbd>⌘F</kbd>, and the matches come largest first, each one outlined on the map. <kbd>Enter</kbd> jumps to the top one.</figcaption>
+<figcaption><a href="./guide/search">Search as you type.</a> <kbd>⌘F</kbd>, and the matches come largest first, each one outlined on the map. <kbd>Enter</kbd> jumps to the top one.</figcaption>
 
 </figure>
 
@@ -75,7 +75,7 @@ features:
 
 ![The right-click menu, the confirmation, and the map updating in place](./gif/trash.gif)
 
-<figcaption><a href="/guide/clean-up">To the Trash, after a yes.</a> Right-click, confirm, and the map updates in place. Nothing is deleted for good, and nothing happens without the confirmation.</figcaption>
+<figcaption><a href="./guide/clean-up">To the Trash, after a yes.</a> Right-click, confirm, and the map updates in place. Nothing is deleted for good, and nothing happens without the confirmation.</figcaption>
 
 </figure>
 

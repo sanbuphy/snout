@@ -47,7 +47,7 @@ features:
 
 ![整块磁盘边读边铺开](../gif/scan.gif)
 
-<p class="caption">真实的界面，按它本来的速度播放；盘是 snout 在内存里现编的——<a href="/zh-CN/guide/demo-disk">演示盘</a>。</p>
+<p class="caption">真实的界面，按它本来的速度播放；盘是 snout 在内存里现编的——<a href="./guide/demo-disk">演示盘</a>。</p>
 
 </div>
 
@@ -59,7 +59,7 @@ features:
 
 ![点进两级目录，再按两次 ⌘↑ 退出来](../gif/zoom.gif)
 
-<figcaption><a href="/zh-CN/guide/zoom">缩放而不是跳转。</a> 点目录钻进去，<kbd>Esc</kbd> 出来；旧地图动画过渡到新地图，不会迷路。</figcaption>
+<figcaption><a href="./guide/zoom">缩放而不是跳转。</a> 点目录钻进去，<kbd>Esc</kbd> 出来；旧地图动画过渡到新地图，不会迷路。</figcaption>
 
 </figure>
 
@@ -67,7 +67,7 @@ features:
 
 ![搜 vmdk：结果按大小排列，地图上的命中项描边](../gif/search.gif)
 
-<figcaption><a href="/zh-CN/guide/search">边打字边搜。</a> <kbd>⌘F</kbd>，结果按大小排在前面，地图上每一处命中都描了边；<kbd>Enter</kbd> 跳到最大的那个。</figcaption>
+<figcaption><a href="./guide/search">边打字边搜。</a> <kbd>⌘F</kbd>，结果按大小排在前面，地图上每一处命中都描了边；<kbd>Enter</kbd> 跳到最大的那个。</figcaption>
 
 </figure>
 
@@ -75,7 +75,7 @@ features:
 
 ![右键菜单、确认框，然后地图原地更新](../gif/trash.gif)
 
-<figcaption><a href="/zh-CN/guide/clean-up">点了确认，才进废纸篓。</a> 右键、确认，地图原地更新。没有永久删除，也没有哪一步不经过确认。</figcaption>
+<figcaption><a href="./guide/clean-up">点了确认，才进废纸篓。</a> 右键、确认，地图原地更新。没有永久删除，也没有哪一步不经过确认。</figcaption>
 
 </figure>
 

@@ -12,10 +12,15 @@ cd docs
 npm install
 npm run docs:dev       # http://localhost:5173/snout/
 npm run docs:build     # 构建到 docs/.vitepress/dist——遇到死链会失败
+npm run docs:check     # 读构建出来的页面，碰到指向不存在之处的链接就失败
 npm run docs:preview   # 预览构建好的站点
 ```
 
 `docs:build` 会检查两种语言里的每一个站内链接，碰到一个指向不存在之处的就失败。
+它读的是 markdown。直接以 HTML 写进页面的链接——`<a href="…">`——它既不检查，
+也不给加上站点的基础路径，所以这类链接要写成相对的，`./guide/zoom`，再让
+`docs:check` 去读构建出来的页面：缺了基础路径的链接在开发机上能用，站点一发布
+就是一页不存在的东西，它会因此失败。Docs 工作流两样都跑。
 
 ## 它是怎么搭的
 

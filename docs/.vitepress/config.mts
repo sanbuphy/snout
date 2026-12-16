@@ -5,10 +5,17 @@
 // read by both. Nothing here is part of the app: `npm ci && npm run docs:build`
 // in this folder makes the site into .vitepress/dist.
 
-import { defineConfig, type DefaultTheme } from 'vitepress'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { defineConfig, type DefaultTheme, type HeadConfig } from 'vitepress'
 
 const repo = 'https://github.com/sanbuphy/snout'
 const site = 'https://sanbuphy.github.io/snout/'
+
+/** The one address of a page: `guide/zoom.md` is `…/snout/guide/zoom`, `index.md` the site's own. */
+function address(file: string): string {
+  return site + file.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
+}
 
 /** One page of the site, in both languages. `slug: ''` is a section's own front page. */
 type Page = { slug: string; en: string; zh: string }
@@ -176,14 +183,17 @@ export default defineConfig({
   markdown: { image: { lazyLoading: true } },
   // a favicon in `head` is not given the base by itself
   head: [['link', { rel: 'icon', type: 'image/png', href: '/snout/icon.png' }]],
-  // what a link to the site turns into when it is pasted somewhere: a card
-  // with the name, a line about it, and a picture of the map — one made on
-  // the demo disk, like every picture here
-  async transformHead({ pageData }) {
+  // what a link to the site turns into when it is pasted somewhere — a card
+  // with the name, a line about it, and a picture of the map, one made on the
+  // demo disk like every picture here — and what a search engine is told:
+  // the one address of a page and where its twin in the other language is
+  async transformHead({ pageData, siteConfig }) {
     const file = pageData.relativePath
     const zh = file.startsWith('zh-CN/')
     const home = file === (zh ? 'zh-CN/index.md' : 'index.md')
-    // the home page says what snout is; a page says which page it is
+    const twin = zh ? file.slice('zh-CN/'.length) : `zh-CN/${file}`
+    const missing = file === '404.md'
+    // the page has a title of its own; a page says which page it is
     const title = home
       ? zh
         ? 'snout —— 嗅出是谁吃掉了你的磁盘'
@@ -192,11 +202,12 @@ export default defineConfig({
     const text = zh
       ? 'macOS 上的树图磁盘空间分析器——轻量、快速、高性能：用 GPU 渲染，默认无痕。'
       : 'A lightweight, high-performance treemap disk-usage analyzer for macOS.'
-    return [
+    const head: HeadConfig[] = [
       ['meta', { property: 'og:type', content: 'website' }],
       ['meta', { property: 'og:site_name', content: 'snout' }],
       ['meta', { property: 'og:title', content: title }],
       ['meta', { property: 'og:description', content: home ? pageData.description || text : text }],
+      ['meta', { property: 'og:locale', content: zh ? 'zh_CN' : 'en_US' }],
       ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
       [
         'meta',
@@ -206,6 +217,22 @@ export default defineConfig({
         },
       ],
     ]
+    if (missing) {
+      head.push(['meta', { name: 'robots', content: 'noindex' }])
+      return head
+    }
+    head.push(
+      ['link', { rel: 'canonical', href: address(file) }],
+      ['meta', { property: 'og:url', content: address(file) }],
+      ['link', { rel: 'alternate', hreflang: zh ? 'zh-CN' : 'en-US', href: address(file) }],
+    )
+    if (existsSync(resolve(siteConfig.srcDir, twin))) {
+      head.push(
+        ['link', { rel: 'alternate', hreflang: zh ? 'en-US' : 'zh-CN', href: address(twin) }],
+        ['meta', { property: 'og:locale:alternate', content: zh ? 'en_US' : 'zh_CN' }],
+      )
+    }
+    return head
   },
   themeConfig: {
     siteTitle: 'snout',
