@@ -28,9 +28,22 @@ after **Open** in the dialog does the file open, with its default app.
 Right-click and choose **Reveal in Finder** to see the file or the folder,
 selected, in a Finder window.
 
+## Look without opening
+
+Hover a file or folder and press `Space`, or right-click and choose **Quick
+Look**: macOS's own panel shows it, as the Finder does, and nothing is opened.
+`Esc` closes the panel.
+
+## Copy
+
+Hover a file or folder and press `⌘C`, or right-click and choose **Copy**. It
+goes on the clipboard the way the Finder's *Copy* puts it there, to be pasted
+into a Finder folder with *Paste*; nothing moves until you do.
+
 ## Copy path
 
-Puts the full path on the clipboard, and says so in the status line. A path is
+Hover it and press `⌥⌘C`, or right-click and choose **Copy path**. The full
+path goes on the clipboard as text, and the status line says so. A path is
 personal data — think before you paste it anywhere public.
 
 ## Before you throw anything away

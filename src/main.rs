@@ -60,7 +60,8 @@ OPTIONS:
 
 IN THE WINDOW:
     Click a folder to zoom in · Esc or ⌘↑ to go up · ⌘[ / ⌘] back / forward
-    ⌘F search · double-click a file to open it · right-click for actions
+    ⌘F search · double-click a file to open it · Space to look at it
+    ⌘C copy · ⌥⌘C copy its path · right-click for actions
     Drop a folder anywhere to scan it
 
 ENVIRONMENT:

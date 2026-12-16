@@ -63,3 +63,8 @@ themes, and keeps its name.
 
 The system font and SF Symbols come from macOS; there is nothing to set. So
 does the accent colour, in the themes that wear the system's.
+
+So is *Reduce Motion*, from System Settings → Accessibility → Display: with it
+on, the map goes from one view to the next without the zoom, and the ring
+around a located file is steady instead of pulsing. A double-click, in the
+same way, is two clicks within the time macOS itself gives them.

@@ -64,6 +64,25 @@ pub struct Selftest {
     settled_at: Option<Instant>,
     /// the colours of the map before a theme was picked in the options menu
     worn: Option<[egui::Color32; crate::kind::COUNT]>,
+    /// the last text a key asked to copy: kept here, and kept off the
+    /// clipboard of the Mac a check runs on
+    copied: Option<String>,
+    /// the file and the folder the keys are tried on
+    file_for_keys: Option<u32>,
+    folder_for_keys: Option<u32>,
+    /// the location the run starts with: read in again at the end, once the
+    /// checks have removed it, for the keys that act on what is under the
+    /// pointer
+    root: Option<PathBuf>,
+}
+
+/// Whether a check is running — off screen or in a window. Nothing a key
+/// does reaches past it: no panel is opened, nothing is put on the pasteboard
+/// of the Mac the check runs on.
+static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn running() -> bool {
+    RUNNING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Where to click `node` to hit its own cell: its name band when it has one
@@ -87,11 +106,11 @@ const OFFSCREEN_H: f32 = 860.0;
 pub fn offscreen(opts: &super::Options) -> ! {
     let ctx = egui::Context::default();
     let mut app = App::new(&ctx, opts);
-    let mut test = Selftest::new(false);
+    let mut test = Selftest::new(false, opts.initial.first().cloned());
     let start = Instant::now();
     println!("[selftest] offscreen pass: the interface is driven by input events");
     loop {
-        let (events, modifiers) = test.drive(&mut app);
+        let (events, modifiers) = test.drive(&ctx, &mut app);
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -105,10 +124,32 @@ pub fn offscreen(opts: &super::Options) -> ! {
             system_theme: Some(egui::Theme::Dark),
             ..Default::default()
         };
-        let _ = ctx.run(raw, |ctx| app.ui(ctx));
+        // what a key copies is taken from the frame's output, which ends here:
+        // off screen there is no window system to hand it to, so it never
+        // reaches the clipboard of the Mac the check runs on
+        let out = ctx.run(raw, |ctx| app.ui(ctx));
+        if !out.platform_output.copied_text.is_empty() {
+            test.copied = Some(out.platform_output.copied_text);
+        }
         // let the scanner threads and the clock-based animations move on
         std::thread::sleep(Duration::from_millis(6));
     }
+}
+
+/// Whether the search field is where the keyboard is.
+fn search_focused(app: &App, ctx: &egui::Context) -> bool {
+    app.search_box
+        .is_some_and(|id| ctx.memory(|m| m.focused() == Some(id)))
+}
+
+/// Where to put the pointer for it to be over `node`'s own cell — the
+/// cells inside a folder are not the folder — if that is where it lands.
+fn pointer_spot(app: &App, node: u32) -> Option<egui::Pos2> {
+    let p = cell_point(app, node)?;
+    let over = super::layout::hit_test(&app.cells, p)
+        .and_then(|h| app.cells.get(h))
+        .and_then(|c| c.node);
+    (over == Some(node)).then_some(p)
 }
 
 /// A file cell big enough to read and click.
@@ -277,7 +318,8 @@ pub(super) fn take_back(
 }
 
 impl Selftest {
-    pub fn new(windowed: bool) -> Self {
+    pub fn new(windowed: bool, root: Option<PathBuf>) -> Self {
+        RUNNING.store(true, std::sync::atomic::Ordering::Relaxed);
         let now = Instant::now();
         Self {
             start: now,
@@ -304,6 +346,10 @@ impl Selftest {
             trash_facts: None,
             settled_at: None,
             worn: None,
+            copied: None,
+            file_for_keys: None,
+            folder_for_keys: None,
+            root,
         }
     }
 
@@ -898,7 +944,11 @@ impl Selftest {
     // Called once per frame, before the frame runs: it checks what the
     // previous input did and returns the input for the frame about to run.
 
-    pub fn drive(&mut self, app: &mut App) -> (Vec<egui::Event>, egui::Modifiers) {
+    pub fn drive(
+        &mut self,
+        ctx: &egui::Context,
+        app: &mut App,
+    ) -> (Vec<egui::Event>, egui::Modifiers) {
         self.frames += 1;
         if self.start.elapsed() > Duration::from_secs(120) {
             self.check("timeout", false, "the run exceeded 120s");
@@ -1517,9 +1567,215 @@ impl Selftest {
                 self.key(egui::Key::Escape, none);
                 self.bump();
             }
-            // 32: gone
+            // 32: gone. The checks above took the location out: it is read in
+            // again, for the keys that act on whatever the pointer is over
             32 if self.wait(0.4) && self.queue.is_empty() => {
                 self.check("Esc closes the options menu", app.view_menu.is_none(), "");
+                match self.root.clone().filter(|_| app.roots.is_empty()) {
+                    Some(root) => {
+                        println!("[selftest] SCAN the location in again, for the keys");
+                        app.add_root(root);
+                    }
+                    None => self.check(
+                        "the keys over the map",
+                        false,
+                        "no location to read in again",
+                    ),
+                }
+                self.bump();
+            }
+            // 33: the tree is in again; down to a folder with files in it
+            33 if self.wait(1.5) && !app.any_scanning() && self.queue.is_empty() => {
+                match folder_with_files(app) {
+                    Some(path) => {
+                        for &n in &path {
+                            app.enter_node(n);
+                        }
+                    }
+                    None => {
+                        self.check("the keys over the map", false, "no folder with files found")
+                    }
+                }
+                self.bump();
+            }
+            // 34: the pointer on a file, then ⌥⌘C — the frame after, once the
+            // pointer is seen to be there
+            34 if self.wait(0.8) && app.zoom.is_none() => {
+                let file = visible_file(app);
+                self.file_for_keys = file;
+                match file.and_then(|f| pointer_spot(app, f)) {
+                    Some(p) => {
+                        self.after(0, egui::Event::PointerMoved(p));
+                        self.key_later(
+                            1,
+                            egui::Key::C,
+                            egui::Modifiers::COMMAND | egui::Modifiers::ALT,
+                        );
+                    }
+                    None => self.check("⌥⌘C copies a path", false, "no file under the pointer"),
+                }
+                self.bump();
+            }
+            // 35: its path was copied — to the check, not to the Mac; the
+            // pointer on a folder's own cell, then ⌘↓
+            35 if self.wait(0.6) && self.queue.is_empty() => {
+                let want = self.file_for_keys.map(|f| app.node_path(f));
+                self.check(
+                    "⌥⌘C copies the path of the file under the pointer",
+                    want.is_some() && self.copied == want,
+                    format!("{:?}", self.copied.as_deref().map(|s| shorten(s, 60))),
+                );
+                // the last of the folders the pointer can be over the cell
+                // of, and not the one the view is in
+                let folder = app.cells.iter().rev().filter_map(|c| c.node).find(|&n| {
+                    n != app.current.unwrap_or(u32::MAX)
+                        && app.arena.nodes[n as usize].is_dir
+                        && pointer_spot(app, n).is_some()
+                });
+                self.folder_for_keys = folder;
+                match folder.and_then(|f| pointer_spot(app, f)) {
+                    Some(p) => {
+                        self.after(0, egui::Event::PointerMoved(p));
+                        self.key_later(1, egui::Key::ArrowDown, egui::Modifiers::COMMAND);
+                    }
+                    None => self.check(
+                        "⌘↓ goes into a folder",
+                        false,
+                        "no folder under the pointer",
+                    ),
+                }
+                self.bump();
+            }
+            // 36: in it. Back, and a search in the field, for Esc to clear
+            36 if self.wait(0.6) && app.zoom.is_none() => {
+                self.check(
+                    "⌘↓ goes into the folder under the pointer",
+                    app.current == self.folder_for_keys,
+                    format!(
+                        "view is {:?}, expected {:?}",
+                        app.current, self.folder_for_keys
+                    ),
+                );
+                app.go_back();
+                app.focus_search = true;
+                app.search_query = "e".into();
+                self.bump();
+            }
+            // 37: Esc in the search field
+            37 if self.wait(0.6) && app.zoom.is_none() => {
+                self.check(
+                    "the search field has the focus",
+                    search_focused(app, ctx),
+                    "",
+                );
+                println!("[selftest] KEY Escape (in the search field)");
+                self.key(egui::Key::Escape, none);
+                self.bump();
+            }
+            // 38: the search is gone, the focus is kept; Esc once more
+            38 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "Esc in the search field clears the search, and keeps the focus",
+                    app.search_query.is_empty() && search_focused(app, ctx),
+                    format!(
+                        "query {:?}, focus {}",
+                        app.search_query,
+                        search_focused(app, ctx)
+                    ),
+                );
+                println!("[selftest] KEY Escape (once more)");
+                self.key(egui::Key::Escape, none);
+                self.bump();
+            }
+            // 39: out of the field; the pointer on the file again, where the
+            // view was gone back to; the space bar
+            39 if self.wait(0.5) && self.queue.is_empty() && app.zoom.is_none() => {
+                self.check(
+                    "Esc again leaves the search field",
+                    !search_focused(app, ctx),
+                    "",
+                );
+                match self.file_for_keys.and_then(|f| pointer_spot(app, f)) {
+                    Some(p) => {
+                        self.after(0, egui::Event::PointerMoved(p));
+                        self.key_later(1, egui::Key::Space, none);
+                    }
+                    None => self.check(
+                        "the space bar asks for Quick Look",
+                        false,
+                        "no file under the pointer",
+                    ),
+                }
+                self.bump();
+            }
+            // 40: asked for. A check opens no panel on whose screen it runs,
+            // so the asking is all that is seen. Then the menu, which offers
+            // the same: the file is right-clicked
+            40 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "the space bar asks for Quick Look",
+                    app.status.as_ref().is_some_and(|(s, _)| s == "Quick Look"),
+                    format!("{:?}", app.status.as_ref().map(|(s, _)| s.as_str())),
+                );
+                app.set_status("the menu is next");
+                match self.file_for_keys.and_then(|f| pointer_spot(app, f)) {
+                    Some(p) => {
+                        println!("[selftest] RIGHT-CLICK the file");
+                        self.click_at(p, egui::PointerButton::Secondary, 1);
+                    }
+                    None => self.check(
+                        "the menu offers Quick Look",
+                        false,
+                        "no file under the pointer",
+                    ),
+                }
+                self.bump();
+            }
+            // 41: the menu is up, with Quick Look in it
+            41 if self.wait(0.8) && self.queue.is_empty() => {
+                self.check(
+                    "right-click opens the menu",
+                    self.file_for_keys
+                        .is_some_and(|f| app.menu.as_ref().is_some_and(|m| m.node == f)),
+                    "",
+                );
+                println!("[selftest] CLICK 'Quick Look'");
+                self.click_hotspot("Quick Look");
+                self.bump();
+            }
+            // 42: asked for by the menu; the file is right-clicked once more
+            42 if self.wait(0.8) && self.queue.is_empty() => {
+                self.check(
+                    "the menu's Quick Look asks for it",
+                    app.menu.is_none()
+                        && app.status.as_ref().is_some_and(|(s, _)| s == "Quick Look"),
+                    format!("{:?}", app.status.as_ref().map(|(s, _)| s.as_str())),
+                );
+                match self.file_for_keys.and_then(|f| pointer_spot(app, f)) {
+                    Some(p) => {
+                        println!("[selftest] RIGHT-CLICK the file");
+                        self.click_at(p, egui::PointerButton::Secondary, 1);
+                    }
+                    None => self.check("the menu's Copy", false, "no file under the pointer"),
+                }
+                self.bump();
+            }
+            // 43: the menu is up; its Copy. The path goes to the check, and
+            // nothing to the pasteboard of the Mac it runs on
+            43 if self.wait(0.8) && self.queue.is_empty() => {
+                self.copied = None;
+                println!("[selftest] CLICK 'Copy'");
+                self.click_hotspot("Copy");
+                self.bump();
+            }
+            // 44: the check has the path
+            44 if self.wait(0.8) && self.queue.is_empty() => {
+                let want = self.file_for_keys.map(|f| app.node_path(f));
+                self.check(
+                    "the menu's Copy gives a check the path, and the pasteboard nothing",
+                    app.menu.is_none() && self.copied == want,
+                    format!("{:?}", self.copied.as_deref().map(|s| shorten(s, 60))),
+                );
                 self.conclude();
             }
             _ => {}
@@ -1588,9 +1844,14 @@ impl Selftest {
     }
 
     fn key(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+        self.key_later(0, key, modifiers);
+    }
+
+    /// The same, after `frames` more frames.
+    fn key_later(&mut self, frames: u32, key: egui::Key, modifiers: egui::Modifiers) {
         for pressed in [true, false] {
             self.after(
-                0,
+                frames,
                 egui::Event::Key {
                     key,
                     physical_key: None,

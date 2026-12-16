@@ -804,7 +804,7 @@ fn footer(ui: &mut egui::Ui, pal: &Palette) {
     ui.add(
         egui::Label::new(
             egui::RichText::new(
-                "Click a folder to zoom in · double-click a file to open it · right-click anything for more.",
+                "Click a folder to zoom in · double-click to open · Space to look · right-click for more.",
             )
             .size(theme::size::SMALL)
             .color(pal.text_faint),

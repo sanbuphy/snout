@@ -488,6 +488,10 @@ pub struct App {
     last_enter: Instant,
     /// a text field had focus on the previous frame
     was_typing: bool,
+    /// the time macOS gives two clicks to count as a double-click
+    pub double_click: Duration,
+    /// the system's *Reduce Motion*, read every frame
+    pub reduce_motion: bool,
 
     // layout cache
     pub cells: Vec<Cell>,
@@ -606,6 +610,8 @@ impl App {
             last_file_click: None,
             last_enter: Instant::now(),
             was_typing: false,
+            double_click: crate::platform::double_click_interval(),
+            reduce_motion: false,
             cells: Vec::new(),
             cache: layout::Memos::default(),
             dirty: true,
@@ -631,7 +637,10 @@ impl App {
             sys_fonts: None,
             sys_font_rx,
             selftest: if opts.selftest {
-                Some(selftest::Selftest::new(opts.window.is_some()))
+                Some(selftest::Selftest::new(
+                    opts.window.is_some(),
+                    opts.initial.first().cloned(),
+                ))
             } else {
                 None
             },
@@ -730,6 +739,10 @@ impl App {
                 start: Instant::now(),
             });
         } else {
+            self.zoom = None;
+        }
+        if self.reduce_motion {
+            // as macOS asks: the view changes, without the zoom
             self.zoom = None;
         }
         self.current = view;
@@ -910,6 +923,47 @@ impl App {
             self.search_index = self.reachable_nodes();
             self.search_index_version = self.tree_version;
         }
+    }
+
+    /// ⌘C puts a file on the pasteboard the way the Finder's *Copy* does, to
+    /// be pasted into another folder; with `path_only`, ⌥⌘C, it copies the
+    /// path as text, as *Copy as Pathname* does. A file of the demo disk is
+    /// no file to paste: ⌘C says so, where the menu's *Copy* is greyed out.
+    pub fn copy_node(&mut self, ctx: &egui::Context, node: u32, path_only: bool) {
+        let path = self.node_path(node);
+        if !path_only && self.is_demo(node) {
+            self.set_status("The demo disk has no files to copy");
+            return;
+        }
+        let copied = !path_only
+            // a check leaves the pasteboard of the Mac it runs on alone
+            && !selftest::running()
+            && crate::platform::copy_file(Path::new(&path));
+        if copied {
+            self.set_status("Copied — paste it in the Finder");
+        } else {
+            ctx.output_mut(|o| o.copied_text = path);
+            self.set_status("Path copied to the clipboard");
+        }
+    }
+
+    /// The space bar, as in the Finder: Quick Look shows the file — or the
+    /// folder — under the pointer, without opening it. There is nothing to
+    /// look at on the demo disk.
+    pub fn look_at(&mut self, node: u32) {
+        if self.is_demo(node) {
+            self.set_status("The demo disk has no files to look at");
+            return;
+        }
+        if selftest::running() {
+            // a check opens no panel on whose screen it runs
+            self.set_status("Quick Look");
+            return;
+        }
+        crate::platform::quick_look(
+            Path::new(&self.node_path(node)),
+            self.arena.nodes[node as usize].is_dir,
+        );
     }
 
     /// Jump so that `node` is on screen, and ring it.
@@ -1934,6 +1988,7 @@ impl App {
         }
         // the theme can follow the system, so it is re-applied every frame (cheap)
         theme::set_style(self.style);
+        self.reduce_motion = crate::platform::reduce_motion();
         theme::apply_style(ctx, theme::is_dark(ctx, self.theme));
         self.refresh_search(ctx);
         self.refresh_lists(false);
@@ -2154,7 +2209,9 @@ impl App {
 
     /// True for a moment after a jump, while the focus ring is pulsing.
     pub fn focus_ring_animating(&self) -> bool {
-        self.focus_node.is_some() && self.focus_at.elapsed() < Duration::from_millis(2400)
+        self.focus_node.is_some()
+            && !self.reduce_motion
+            && self.focus_at.elapsed() < Duration::from_millis(2400)
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
@@ -2166,30 +2223,50 @@ impl App {
         let typing = ctx.memory(|m| m.focused().is_some());
         self.was_typing = typing;
 
-        let (cmd_f, escape, backspace, enter, back, forward, up, rescan, quit, sidebar) = ctx
-            .input(|i| {
-                let cmd = if cfg!(target_os = "macos") {
-                    i.modifiers.mac_cmd
-                } else {
-                    i.modifiers.ctrl
-                };
-                let alt = i.modifiers.alt;
-                (
-                    cmd && i.key_pressed(Key::F),
-                    i.key_pressed(Key::Escape),
-                    i.key_pressed(Key::Backspace),
-                    i.key_pressed(Key::Enter),
-                    (alt && i.key_pressed(Key::ArrowLeft))
-                        || (cmd && i.key_pressed(Key::OpenBracket)),
-                    (alt && i.key_pressed(Key::ArrowRight))
-                        || (cmd && i.key_pressed(Key::CloseBracket)),
-                    cmd && i.key_pressed(Key::ArrowUp),
-                    cmd && i.key_pressed(Key::R),
-                    cmd && (i.key_pressed(Key::Q) || i.key_pressed(Key::W)),
-                    // the Finder's shortcut for the sidebar
-                    i.modifiers.ctrl && cmd && i.key_pressed(Key::S),
-                )
-            });
+        let (
+            cmd_f,
+            escape,
+            backspace,
+            enter,
+            back,
+            forward,
+            up,
+            down,
+            copy,
+            copy_path,
+            look,
+            rescan,
+            quit,
+            sidebar,
+        ) = ctx.input(|i| {
+            let cmd = if cfg!(target_os = "macos") {
+                i.modifiers.mac_cmd
+            } else {
+                i.modifiers.ctrl
+            };
+            let alt = i.modifiers.alt;
+            (
+                cmd && i.key_pressed(Key::F),
+                i.key_pressed(Key::Escape),
+                i.key_pressed(Key::Backspace),
+                i.key_pressed(Key::Enter),
+                (alt && i.key_pressed(Key::ArrowLeft)) || (cmd && i.key_pressed(Key::OpenBracket)),
+                (alt && i.key_pressed(Key::ArrowRight))
+                    || (cmd && i.key_pressed(Key::CloseBracket)),
+                cmd && i.key_pressed(Key::ArrowUp),
+                // ⌘↓ goes into the folder under the pointer, as ⌘↑ comes out of it
+                cmd && i.key_pressed(Key::ArrowDown),
+                // ⌘C copies the file, ⌥⌘C its path: the Finder's two shortcuts
+                cmd && !alt && i.key_pressed(Key::C),
+                cmd && alt && i.key_pressed(Key::C),
+                // the space bar looks, as it does in the Finder
+                i.key_pressed(Key::Space) && !cmd && !alt,
+                cmd && i.key_pressed(Key::R),
+                cmd && (i.key_pressed(Key::Q) || i.key_pressed(Key::W)),
+                // the Finder's shortcut for the sidebar
+                i.modifiers.ctrl && cmd && i.key_pressed(Key::S),
+            )
+        });
 
         if cmd_f {
             self.focus_search = true;
@@ -2229,9 +2306,25 @@ impl App {
             }
             return;
         }
-        // Esc in a text field only leaves the field; the view is left alone
-        if escape && (typing || was_typing) {
-            if let Some(id) = ctx.memory(|m| m.focused()) {
+        // Esc in a text field only leaves the field; the view is left alone.
+        // In the search field it clears the search first, as it does in the
+        // Finder, and leaves the field the next time.
+        let in_search = self
+            .search_box
+            .is_some_and(|id| ctx.memory(|m| m.had_focus_last_frame(id)));
+        if escape && (typing || was_typing || in_search) {
+            if in_search && !self.search_query.is_empty() {
+                self.search_query.clear();
+                // egui takes the focus from a field as soon as Esc is pressed,
+                // before this runs: the field is given it back
+                if let Some(id) = self.search_box {
+                    ctx.memory_mut(|m| m.request_focus(id));
+                }
+                ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+                return;
+            }
+            let focused = ctx.memory(|m| m.focused());
+            if let Some(id) = focused {
                 ctx.memory_mut(|m| m.surrender_focus(id));
             }
             return;
@@ -2265,17 +2358,34 @@ impl App {
         if forward && self.can_forward() {
             self.go_forward();
         }
+        // what the pointer is over, for the keys that act on it
+        let hovered = self
+            .hovered
+            .and_then(|h| self.cells.get(h))
+            .and_then(|c| c.node);
         if enter {
-            if let Some(n) = self
-                .hovered
-                .and_then(|h| self.cells.get(h))
-                .and_then(|c| c.node)
-            {
+            if let Some(n) = hovered {
                 if self.arena.nodes[n as usize].is_dir {
                     self.enter_node(n);
                 } else {
                     self.ask_open(n);
                 }
+            }
+        }
+        if down {
+            if let Some(n) = hovered {
+                // a folder is gone into; a file is left alone
+                self.enter_node(n);
+            }
+        }
+        if copy || copy_path {
+            if let Some(n) = hovered {
+                self.copy_node(ctx, n, copy_path);
+            }
+        }
+        if look {
+            if let Some(n) = hovered {
+                self.look_at(n);
             }
         }
         if rescan {

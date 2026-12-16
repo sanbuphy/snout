@@ -284,19 +284,23 @@ fn open_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
 enum Pick {
     Zoom,
     List,
+    Look,
     Open,
     Reveal,
+    CopyFile,
     Copy,
     Trash,
 }
 
-/// One item of a menu: a symbol and its title — in the accent colour, on the
-/// accent colour, while it is the one under the pointer. One that cannot be
-/// done (`enabled`) is faint, and does nothing.
+/// One item of a menu: a symbol, its title, and — where a key does the same —
+/// that key at the right edge, as the system's menus write it. In the accent
+/// colour, on the accent colour, while it is the one under the pointer. One
+/// that cannot be done (`enabled`) is faint, and does nothing.
 fn menu_item(
     ui: &mut egui::Ui,
     icon: Icon,
     label: &'static str,
+    key: &str,
     danger: bool,
     enabled: bool,
     pal: &Palette,
@@ -341,6 +345,29 @@ fn menu_item(
             g,
             fg,
         );
+        if !key.is_empty() {
+            let key_fg = if hovered {
+                pal.on_accent
+            } else if !enabled {
+                pal.text_faint
+            } else {
+                pal.text_weak
+            };
+            let k = gfx::text_galley(
+                ui.ctx(),
+                key,
+                &FontId::new(theme::size::SMALL, egui::FontFamily::Proportional),
+                key_fg,
+            );
+            p.galley(
+                Pos2::new(
+                    rect.right() - 12.0 - k.size().x,
+                    rect.center().y - k.size().y / 2.0,
+                ),
+                k,
+                key_fg,
+            );
+        }
     }
     enabled
         && resp
@@ -424,15 +451,24 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                 // a file of the demo disk is in no folder of this Mac: there
                 // is nothing to open, nothing to show in the file manager
                 let real = !app.is_demo(node);
+                // the keys that do the same, as the system writes them
+                let (k_down, k_copy, k_copy_path) = if cfg!(target_os = "macos") {
+                    ("⌘↓", "⌘C", "⌥⌘C")
+                } else {
+                    ("Ctrl+↓", "Ctrl+C", "Ctrl+Alt+C")
+                };
                 if n.is_dir && n.first_child.is_some() {
-                    if menu_item(ui, Icon::Folder, "Zoom in", false, true, pal) {
+                    if menu_item(ui, Icon::Folder, "Zoom in", k_down, false, true, pal) {
                         pick = Some(Pick::Zoom);
                     }
-                    if menu_item(ui, Icon::List, "List contents…", false, true, pal) {
+                    if menu_item(ui, Icon::List, "List contents…", "", false, true, pal) {
                         pick = Some(Pick::List);
                     }
                 }
-                if !n.is_dir && menu_item(ui, Icon::Eye, "Open", false, real, pal) {
+                if menu_item(ui, Icon::Eye, "Quick Look", "Space", false, real, pal) {
+                    pick = Some(Pick::Look);
+                }
+                if !n.is_dir && menu_item(ui, Icon::Open, "Open", "", false, real, pal) {
                     pick = Some(Pick::Open);
                 }
                 let reveal = if cfg!(target_os = "macos") {
@@ -440,14 +476,17 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                 } else {
                     "Show in file manager"
                 };
-                if menu_item(ui, Icon::Locate, reveal, false, real, pal) {
+                if menu_item(ui, Icon::Locate, reveal, "", false, real, pal) {
                     pick = Some(Pick::Reveal);
                 }
-                if menu_item(ui, Icon::Copy, "Copy path", false, true, pal) {
+                if menu_item(ui, Icon::Copy, "Copy", k_copy, false, real, pal) {
+                    pick = Some(Pick::CopyFile);
+                }
+                if menu_item(ui, Icon::Copy, "Copy path", k_copy_path, false, true, pal) {
                     pick = Some(Pick::Copy);
                 }
                 menu_separator(ui);
-                if menu_item(ui, Icon::Trash, "Move to Trash…", true, true, pal) {
+                if menu_item(ui, Icon::Trash, "Move to Trash…", "", true, true, pal) {
                     pick = Some(Pick::Trash);
                 }
                 ui.add_space(3.0);
@@ -460,13 +499,12 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     match p {
         Pick::Zoom => app.navigate_to(Some(node)),
         Pick::List => app.list_view = Some(ListState::new(node)),
+        Pick::Look => app.look_at(node),
         // the way a double-click does: it asks first
         Pick::Open => app.ask_open(node),
         Pick::Reveal => app.reveal_path(&path, n.is_dir),
-        Pick::Copy => {
-            ctx.output_mut(|o| o.copied_text = path.clone());
-            app.set_status("Path copied to the clipboard");
-        }
+        Pick::CopyFile => app.copy_node(ctx, node, false),
+        Pick::Copy => app.copy_node(ctx, node, true),
         Pick::Trash => app.confirm_trash = Some(node),
     }
 }

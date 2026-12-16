@@ -7,20 +7,23 @@ Everything the window takes, on one page. `⌘` is Command, `⌃` is Control,
 
 | Do this | With |
 |---|---|
-| Zoom into a folder | click it, or hover it and press `Enter` |
+| Zoom into a folder | click it, or hover it and press `Enter` or `⌘↓` |
 | Zoom out | `Esc`, `Backspace` or `⌘↑` |
 | Back, forward | `⌘[`, `⌘]`, `⌥←`, `⌥→`, or the toolbar's arrows. `⌘[` and `⌘]` also work while you type in the search field |
 | Jump to a folder on the path | click its segment in the toolbar |
 | See every location | click **Overview** at the start of the path |
-| Find a file by name | `⌘F`, type; `Enter` goes to the largest match |
+| Find a file by name | `⌘F`, type; `Enter` goes to the largest match; `Esc` clears the search, and once more leaves the field |
 | Find one of the biggest files | click it in the sidebar's **Largest Files** |
 
 ## Files
 
 | Do this | With |
 |---|---|
-| Actions on a file or folder | right-click: Zoom in, List contents…, Open, Reveal in Finder, Copy path, Move to Trash… |
+| Actions on a file or folder | right-click: Zoom in, List contents…, Quick Look, Open, Reveal in Finder, Copy, Copy path, Move to Trash… |
 | Open a file | double-click — it asks first |
+| Look at a file or folder without opening it | hover it and press `Space`: Quick Look, the Finder's own panel |
+| Copy a file or folder, to paste it in the Finder | hover it and press `⌘C` |
+| Copy its path | hover it and press `⌥⌘C`, or right-click → **Copy path** |
 | Move to the Trash | right-click → **Move to Trash…** — it asks first |
 | See what a dotted block holds | hover it |
 | The details of anything | hover it |

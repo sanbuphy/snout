@@ -1,23 +1,30 @@
 //! What the system knows better than any palette: the accent colour the user
 //! chose, the accessibility settings, its symbols. All of it is asked for;
-//! nothing is written anywhere.
+//! nothing is written anywhere. And three things only the system can do: put
+//! a file on the pasteboard, show it with Quick Look, and say when two clicks
+//! are a double-click.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions};
 use objc2::rc::Allocated;
 use objc2::rc::{autoreleasepool, Retained};
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, MainThreadOnly, Message};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceName, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
     NSBitmapImageRep, NSColor, NSColorSpace, NSCompositingOperation, NSDeviceRGBColorSpace,
-    NSGraphicsContext, NSImage, NSImageSymbolConfiguration, NSImageSymbolScale, NSToolbar,
-    NSToolbarDelegate, NSToolbarDisplayMode, NSToolbarItemIdentifier, NSWindowToolbarStyle,
+    NSEvent, NSGraphicsContext, NSImage, NSImageSymbolConfiguration, NSImageSymbolScale,
+    NSPasteboard, NSPasteboardWriting, NSToolbar, NSToolbarDelegate, NSToolbarDisplayMode,
+    NSToolbarItemIdentifier, NSWindowToolbarStyle, NSWorkspace,
 };
-use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSString};
+use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSString, NSURL};
+use objc2_quick_look_ui::{QLPreviewPanel, QLPreviewPanelDataSource};
 
 /// Weights on the scale `NSFont` uses.
 pub type Weight = f64;
@@ -146,6 +153,106 @@ pub fn close_window() -> bool {
         return false;
     };
     window.performClose(None);
+    true
+}
+
+/// Whether the user asked macOS — in Accessibility, *Reduce Motion* — to do
+/// without animation. Then the map goes from one view to the next without
+/// the zoom, and the ring of a located item is steady instead of pulsing.
+pub fn reduce_motion() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// The time macOS gives two clicks to count as a double-click: the user's
+/// own setting, which a toolkit's guess can be shorter than.
+pub fn double_click_interval() -> Duration {
+    Duration::from_secs_f64(NSEvent::doubleClickInterval())
+}
+
+/// Put a file on the pasteboard the way the Finder's *Copy* does, so that
+/// the Finder's *Paste* can put it somewhere else. `false` for a path that is
+/// not text.
+pub fn copy_file(path: &Path) -> bool {
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    let url = NSURL::fileURLWithPath(&NSString::from_str(text));
+    let object: Retained<ProtocolObject<dyn NSPasteboardWriting>> =
+        ProtocolObject::from_ref(&*url).retain();
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    board.writeObjects(&NSArray::from_retained_slice(&[object]))
+}
+
+// Quick Look: the panel the Finder opens for the space bar, showing the one
+// file snout names. The panel keeps its data source without owning it, so the
+// source is made once and lives as long as the app; the file it names is kept
+// apart from it, and replaced each time.
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    struct OnePreviewItem;
+
+    impl OnePreviewItem {
+        #[unsafe(method_id(init))]
+        fn init(this: Allocated<Self>) -> Retained<Self> {
+            // it has no data of its own: straight on to NSObject
+            let this = this.set_ivars(());
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    unsafe impl NSObjectProtocol for OnePreviewItem {}
+
+    unsafe impl QLPreviewPanelDataSource for OnePreviewItem {
+        #[unsafe(method(numberOfPreviewItemsInPreviewPanel:))]
+        fn count(&self, _panel: Option<&QLPreviewPanel>) -> isize {
+            1
+        }
+
+        #[unsafe(method(previewPanel:previewItemAtIndex:))]
+        fn item(
+            &self,
+            _panel: Option<&QLPreviewPanel>,
+            _index: isize,
+        ) -> Option<&'static AnyObject> {
+            PREVIEW_URL.with_borrow(|url| {
+                url.as_ref()
+                    .map(|url| unsafe { Retained::as_ptr(url).cast::<AnyObject>().as_ref() }.expect("a URL"))
+            })
+        }
+    }
+);
+
+thread_local! {
+    /// the file the panel is showing, for as long as it shows it
+    static PREVIEW_URL: RefCell<Option<Retained<NSURL>>> = const { RefCell::new(None) };
+    static PREVIEW_SOURCE: RefCell<Option<Retained<OnePreviewItem>>> = const { RefCell::new(None) };
+}
+
+/// Show a file or a folder the way the Finder's space bar does. `false` when
+/// there is no main thread to show it from, or the path is not text.
+pub fn quick_look(path: &Path, is_dir: bool) -> bool {
+    let Some(main) = objc2::MainThreadMarker::new() else {
+        return false;
+    };
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    unsafe {
+        let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(text), is_dir);
+        PREVIEW_URL.with_borrow_mut(|slot| *slot = Some(url));
+        let source: Retained<OnePreviewItem> = PREVIEW_SOURCE.with_borrow_mut(|slot| {
+            slot.get_or_insert_with(|| msg_send![OnePreviewItem::alloc(main), init])
+                .retain()
+        });
+        let Some(panel) = QLPreviewPanel::sharedPreviewPanel(main) else {
+            return false;
+        };
+        panel.setDataSource(Some(ProtocolObject::from_ref(&*source)));
+        panel.reloadData();
+        panel.makeKeyAndOrderFront(None);
+    }
     true
 }
 

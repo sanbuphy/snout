@@ -13,6 +13,8 @@ a glance whether the hits sit in one folder or are all over the disk.
 - **`Enter`** goes to the largest match, and clears the search.
 - **A click on a result** goes to it.
 - **`✕`** in the field clears the search, and the outlines with it.
+- **`Esc`** clears the search and keeps the cursor in the field, ready for the
+  next one; pressed again, it leaves the field.
 
 Search looks at names, not at paths and not at what is in a file. A path of
 yours is in the results all the same — think twice before you screenshot a

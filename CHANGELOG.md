@@ -39,8 +39,54 @@ All notable changes to snout are documented here. The format follows
   in normal use: the pointer a scene moves is one snout draws itself, and
   nothing is sent to the system.
 
+- **The Finder's keys over the map.** `Space` is Quick Look: macOS's own
+  panel shows the file or folder under the pointer, without opening it. `⌘C`
+  puts it on the clipboard as the Finder's *Copy* does, to be pasted into a
+  Finder folder; `⌥⌘C` copies its path, as *Copy as Pathname* does. `⌘↓`
+  goes into the folder under the pointer, the counterpart of `⌘↑`. The
+  menu has *Quick Look* and *Copy* as well, and writes beside each item
+  the key that does the same. `Enter` works from the keypad as well as
+  from the keyboard.
+- **`Esc` clears the search first.** With the cursor in the search field, it
+  clears the search and keeps the cursor there, as it does in the Finder,
+  and leaves the field the next time.
+- **macOS's *Reduce Motion* is followed.** With it on, the map goes from one
+  view to the next without the zoom, and the ring of a located item is
+  steady instead of pulsing. A double-click is two clicks within the
+  interval macOS itself sets.
+- **A page for when something goes wrong**, in the documentation; the README
+  compares snout with DaisyDisk, GrandPerspective, OmniDiskSweeper, ncdu,
+  the Windows tools and About This Mac; and the Chinese README is the
+  English one again, section for section.
+
+### Performance
+
+- **The contents browser draws faster.** It sorted and filtered its folder
+  on every frame the window was open; the rows are kept now, and made
+  again only when the tree, the folder, the filter or the sort has
+  changed. A frame with the browser open on 3,195 rows: 0.70 ms before,
+  0.51 ms after. The search results are no longer copied on every frame,
+  and a block of merged small items no longer holds every item it was
+  made of.
+
 ### Fixed
 
+- **A key pressed in the frame after the view changed** no longer looks
+  up a cell of the view before: `Enter` indexed a list that had just
+  been emptied.
+- **A scanner batch whose folder was taken out of the tree while it was on
+  its way** went back on the queue for good, with nothing ever applied. It
+  is let go now and counted with the other dropped entries — and so are
+  the batches held back for a folder that never came, once no scan is
+  running.
+- **The bulk reader** retried an interrupted read by calling itself; a
+  signal that keeps coming would have grown the stack without end. It is
+  a loop.
+- **The documentation's home page** linked to four guide pages with
+  addresses that worked from a developer's machine and were 404 on the
+  published site. Each page now states its one address, the Docs workflow
+  checks every link, and the pages say where their twin in the other
+  language is.
 - **"Open" in the right-click menu asks first**, as a double-click and
   `Enter` do. It opened the file at once.
 

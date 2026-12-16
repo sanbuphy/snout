@@ -78,6 +78,19 @@ It does, on purpose: a settings file is something left behind. The view
 options and the theme apply at once and are never saved.
 [View options and appearance](../guide/options) says what there is.
 
+## The map changes view without the zoom
+
+macOS's *Reduce Motion* is on — in System Settings → Accessibility → Display
+— and snout does as it says: the view changes without the animation, and the
+ring around a located file is steady instead of pulsing. Turn the setting off
+to see the zoom again.
+
+## `Space` shows nothing
+
+Quick Look acts on what the pointer is over on the map, and only while the map
+has the keyboard: `Esc` gets it out of the search field. A panel that is
+already open takes the next key itself — close it first.
+
 ## How do I take snout off this Mac?
 
 Put `snout.app` in the Trash. That is all of it: snout writes no preferences,

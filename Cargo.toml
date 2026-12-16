@@ -30,17 +30,22 @@ png = "0.18"
 ttf-parser = "0.25"
 oxifont-subset = "0.2"
 
-# what the system knows about itself: the accent colour, its symbols
+# what the system knows about itself: the accent colour, its symbols, its
+# pasteboard, its Quick Look
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
-  "std", "NSArray", "NSString", "NSData", "NSDictionary", "NSGeometry", "NSZone",
-  "objc2-core-foundation",
+  "std", "NSArray", "NSData", "NSDictionary", "NSGeometry", "NSPathUtilities", "NSString", "NSURL",
+  "NSZone", "objc2-core-foundation",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std", "NSAppearance", "NSApplication", "NSBitmapImageRep", "NSColor", "NSColorSpace",
-  "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder",
-  "NSToolbar", "NSToolbarItem", "NSView", "NSWindow",
+  "NSEvent", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep",
+  "NSAccessibility", "NSPasteboard", "NSResponder", "NSToolbar", "NSToolbarItem", "NSView", "NSWindow",
+  "NSWorkspace",
+] }
+objc2-quick-look-ui = { version = "0.3", default-features = false, features = [
+  "std", "QLPreviewItem", "QLPreviewPanel", "objc2-app-kit",
 ] }
 
 [profile.release]

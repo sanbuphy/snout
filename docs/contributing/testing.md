@@ -12,7 +12,7 @@ every one:
 
 ## Unit tests
 
-`cargo test --release` runs the 59 tests that live next to the code they
+`cargo test --release` runs the 61 tests that live next to the code they
 test, in the same file, under `#[cfg(test)]`: the treemap, the scanner's tree
 and its batching, the layout, the file types, the demo disk, the themes. Most
 of them need
@@ -36,7 +36,9 @@ app in dark and light mode, each twice:
 
 Both go through scanning, zooming, searching, the context menu, both
 confirmation dialogs, a real move-to-Trash, the contents browser, a rescan, the
-removal of a location and the themes of the options menu. In a window it ends by closing the window as its red
+removal of a location and the themes of the options menu; off screen also the
+keys that act on what the pointer is over — `⌘↓`, `⌥⌘C`, `Space` — and `Esc`
+clearing the search. In a window it ends by closing the window as its red
 button does, and the run fails if the program is still going five seconds
 later: closing the window is what makes snout leave nothing behind.
 
@@ -44,6 +46,10 @@ One thing to know: every pass moves **one file of the throwaway tree** to your
 Trash — that is the feature it is testing — and puts it back right after, by
 the file's identity. It does so only when the folder it scans lives under the
 system temp folder.
+
+Nothing a check does reaches past it: the step that presses `Space` sees the
+status *Quick Look* and opens no panel, `⌘C` puts nothing on the pasteboard,
+and a copied path is kept by the check instead of going to the clipboard.
 
 The off-screen pass alone:
 

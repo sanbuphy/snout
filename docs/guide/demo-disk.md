@@ -23,6 +23,7 @@ is invented, and nothing is read from disk.
 | Where it comes from | read from disk | made up in memory |
 | *Move to Trash* | moves the file to the Trash | takes the file out of the map; nothing on your Mac moves |
 | *Open*, *Reveal in Finder* | ask, then do | greyed out: there is no such file |
+| `⌘C`, `Space` | put the file on the clipboard; show it with Quick Look | no file to copy, none to look at: `⌘C` and `Space` say so, and the menu's *Copy* and *Quick Look* are greyed out |
 | Scan another folder | drop it anywhere | refused — the window shows the demo disk and nothing else |
 | Favorites | your Home, Downloads… | the same names, inside the demo disk |
 | Capacity | the volume's | made up: 512 GiB, 400 of them used |

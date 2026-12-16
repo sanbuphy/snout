@@ -6,20 +6,23 @@
 
 | 操作 | 方式 |
 |---|---|
-| 进入文件夹 | 点它，或悬停后按 `Enter` |
+| 进入文件夹 | 点它，或悬停后按 `Enter` 或 `⌘↓` |
 | 返回上级 | `Esc`、`Backspace` 或 `⌘↑` |
 | 后退、前进 | `⌘[`、`⌘]`、`⌥←`、`⌥→`，或工具栏的箭头。在搜索框里打字时 `⌘[` / `⌘]` 照样可用 |
 | 跳到路径上的某个目录 | 点工具栏里它那一段 |
 | 看所有位置 | 点路径开头的 **Overview** |
-| 按名字找一个文件 | `⌘F` 后输入；`Enter` 跳到最大的那个匹配项 |
+| 按名字找一个文件 | `⌘F` 后输入；`Enter` 跳到最大的那个匹配项；`Esc` 清空搜索，再按一次离开搜索框 |
 | 找一个最大的文件 | 在侧栏的 **Largest Files** 里点它 |
 
 ## 文件
 
 | 操作 | 方式 |
 |---|---|
-| 对文件或目录执行操作 | 右键：Zoom in、List contents…、Open、Reveal in Finder、Copy path、Move to Trash… |
+| 对文件或目录执行操作 | 右键：Zoom in、List contents…、Quick Look、Open、Reveal in Finder、Copy、Copy path、Move to Trash… |
 | 打开文件 | 双击——会先问 |
+| 不打开，先看一眼 | 悬停后按 `Space`：快速查看（Quick Look），Finder 的那个面板 |
+| 拷贝文件或目录，之后粘贴到 Finder 里 | 悬停后按 `⌘C` |
+| 拷贝它的路径 | 悬停后按 `⌥⌘C`，或右键 → **Copy path** |
 | 移到废纸篓 | 右键 → **Move to Trash…**——会先问 |
 | 看点阵块里有什么 | 悬停 |
 | 任何东西的细节 | 悬停 |

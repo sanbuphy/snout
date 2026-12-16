@@ -6,7 +6,7 @@
 //! shrinks into) the rectangle of the folder that was entered or left.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use eframe::egui;
 use egui::{Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
@@ -269,7 +269,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             // tolerant double-click on the same file -> ask to open
             let dbl = app
                 .last_file_click
-                .is_some_and(|(n2, t)| n2 == node && t.elapsed() < Duration::from_millis(600));
+                .is_some_and(|(n2, t)| n2 == node && t.elapsed() < app.double_click);
             if dbl {
                 app.ask_open(node);
                 app.last_file_click = None;
@@ -771,9 +771,10 @@ fn rings(p: &egui::Painter, app: &App, pal: &Palette) {
     }
     if let Some(f) = focus {
         if let Some(c) = app.cells.iter().rev().find(|c| c.node == Some(f)) {
-            // it pulses for a moment after a jump, then settles
+            // it pulses for a moment after a jump, then settles — unless macOS
+            // was asked for less motion
             let age = app.focus_at.elapsed().as_secs_f64();
-            let alpha = if age < 2.4 {
+            let alpha = if age < 2.4 && !app.reduce_motion {
                 0.55 + 0.45 * (age * std::f32::consts::TAU as f64 * 1.5).sin()
             } else {
                 1.0

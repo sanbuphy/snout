@@ -8,6 +8,9 @@ Click a folder — or hover it and press `Enter`. The old map animates into the
 new one: the folder you clicked grows to fill the window. The path in the
 toolbar grows by one segment.
 
+`⌘↓` goes in the same way — the counterpart of `⌘↑`. With macOS's *Reduce
+Motion* on, the map changes to the new view without the animation.
+
 ## Going out
 
 | To | With |

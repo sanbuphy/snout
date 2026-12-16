@@ -3,7 +3,7 @@
 snout **never** writes a log, a history, a recent-files list or a settings
 file, and never opens a network connection. Close the window and it is gone.
 The only traces are the ones you ask for: a file you moved to the Trash, a file
-you chose to open.
+you chose to open, a file or a path you copied.
 
 ## What it touches
 
@@ -11,9 +11,11 @@ you chose to open.
 |---|---|
 | The folders you scan | their names, types and sizes — metadata, never what is in a file |
 | The system's font files | to set its interface in the system font |
-| macOS itself | its colours and its symbols |
+| macOS itself | its colours and its symbols, and two of its settings — *Reduce Motion* and the double-click interval |
 | The Trash | only when you confirm *Move to Trash*, by the system's own API |
 | A file's default app | only when you confirm *Open* |
+| The clipboard | only when you copy: `⌘C` puts the file there, `⌥⌘C` or *Copy path* its path |
+| Quick Look | only when you press `Space`: macOS shows the file |
 
 Nothing else by itself, and nothing of it is written down or sent on.
 

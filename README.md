@@ -112,22 +112,23 @@ show none of yours.
 
 ![Clicking into a folder twice, then pressing ⌘↑ twice to come back out](docs/gif/zoom.gif)
 
-Click a folder to zoom into it; `Esc` or `⌘↑` to zoom out; `⌘[` / `⌘]` to go
-back and forward. The old map animates into the new one, so you never lose
-your bearings.
+Click a folder to zoom into it — or hover it and press `⌘↓`; `Esc` or `⌘↑`
+to zoom out; `⌘[` / `⌘]` to go back and forward. The old map animates into the
+new one, so you never lose your bearings.
 
 ### Search as you type
 
 ![Searching for vmdk: the matches listed largest first, outlined on the map, Enter jumping to the top one](docs/gif/search.gif)
 
 `⌘F`, case-insensitive, ranked by size. Every match on screen gets an amber
-outline; `Enter` jumps to the largest one.
+outline; `Enter` jumps to the largest one, and `Esc` clears the search.
 
 ### Move to the Trash, safely
 
 ![The right-click menu, the confirmation, and the map updating in place](docs/gif/trash.gif)
 
-Right-click anything: Open, Reveal in Finder, Copy path, Move to Trash….
+Right-click anything: Quick Look, Open, Reveal in Finder, Copy, Copy path,
+Move to Trash….
 Deleting goes through the Trash and asks first, and the map updates in place
 without a rescan. Opening a file asks first too.
 
@@ -194,20 +195,22 @@ their own.
 <img src="docs/screenshots/dark-trash.png" alt="Asking before moving a file to the Trash" width="49%">
 </p>
 
-On the demo disk, *Open* and *Reveal in Finder* are greyed out: there is no
-such file to open or to show.
+On the demo disk, *Quick Look*, *Open*, *Reveal in Finder* and *Copy* are
+greyed out: there is no such file to look at, to open, to show or to copy.
 
 ## Keyboard and mouse
 
 | Do this | With |
 |---|---|
-| Zoom into a folder | click it, or hover it and press `Enter` |
+| Zoom into a folder | click it, or hover it and press `Enter` or `⌘↓` |
 | Zoom out | `Esc`, `Backspace`, `⌘↑` |
 | Back / forward | `⌘[`, `⌘]`, `⌥←`, `⌥→`, or the toolbar buttons. `⌘[` and `⌘]` also work while you type in the search field |
-| Search | `⌘F`, then type; `Enter` goes to the largest match |
+| Search | `⌘F`, then type; `Enter` goes to the largest match; `Esc` clears it |
+| Quick Look | hover a file or folder and press `Space` |
+| Copy | hover it and press `⌘C`; `⌥⌘C` copies its path |
 | Show / hide the sidebar | `⌃⌘S`, the Finder's shortcut for it |
 | Open a file | double-click — it asks first |
-| Actions | right-click: Open, Reveal in Finder, Copy path, Move to Trash… |
+| Actions | right-click: Quick Look, Open, Reveal in Finder, Copy, Copy path, Move to Trash… |
 | Rescan | `⌘R` |
 | Rescan or remove one location | hover its row in the sidebar and click ↻ or ✕ |
 | Scan something | drop a folder anywhere on the window, or pick it in the sidebar |
@@ -333,8 +336,9 @@ names — with every name invented and nothing read from disk.
 
 Everything works on it as on a real disk, with one difference: nothing
 leaves it. *Move to Trash* takes the file out of the map and moves nothing on
-your Mac; *Open* and *Reveal in Finder* are greyed out. The window shows that
-disk and nothing else — drop a folder on it and it says so.
+your Mac; *Quick Look*, *Open*, *Reveal in Finder* and *Copy* are greyed out,
+for there is no such file. The window shows that disk and nothing else —
+drop a folder on it and it says so.
 
 ## Questions
 
