@@ -6,7 +6,9 @@
 
 **嗅出是谁吃掉了你的磁盘。**
 
-macOS 上的树图（treemap）磁盘空间分析器——快、GPU 渲染、默认无痕。
+macOS 上的树图（treemap）磁盘空间分析器——轻量、快速、高性能：用 GPU 渲染，默认无痕。
+
+单个可执行文件，约 10 MB · 每秒最多 50 万个文件和目录 · 扫描时每帧约 2 ms · 不留痕迹
 
 [![CI](https://github.com/sanbuphy/snout/actions/workflows/ci.yml/badge.svg)](https://github.com/sanbuphy/snout/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22a41a.svg)](LICENSE)
@@ -33,6 +35,7 @@ snout 想做的是那个 **Apple Silicon 原生、开源、不留痕迹** 的选
 
 | | |
 |---|---|
+| **轻量** | 一个约 10 MB 的可执行文件，别的什么都没有：没有依赖、没有安装程序、没有后台服务 |
 | **快** | 每秒约 50 万个文件和目录，整盘几秒扫完；扫描过程中地图照样跟得上 |
 | **准** | 字节总数与 `du -l` 一致，每次发版前都会核对 |
 | **GPU 渲染** | 地图用 Metal（经 wgpu）绘制，缩放是动画而不是重画 |

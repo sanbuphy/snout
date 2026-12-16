@@ -6,7 +6,10 @@
 
 **Sniff out what's eating your disk.**
 
-A treemap disk-usage analyzer for macOS — fast, GPU-rendered, private by default.
+A lightweight, high-performance treemap disk-usage analyzer for macOS —
+fast, GPU-rendered, private by default.
+
+One executable, about 10 MB · up to half a million files and folders a second · 2 ms a frame while it scans · leaves no trace
 
 [![CI](https://github.com/sanbuphy/snout/actions/workflows/ci.yml/badge.svg)](https://github.com/sanbuphy/snout/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22a41a.svg)](LICENSE)
@@ -37,6 +40,7 @@ settings, no network.
 
 | | |
 |---|---|
+| **Lightweight** | one executable of about 10 MB and nothing else: no dependencies, no installer, no background service |
 | **Fast** | about 500,000 files and folders per second; a whole disk in seconds, and the map keeps up while it fills in |
 | **Accurate** | same byte total as `du -l`, checked on every release |
 | **GPU-rendered** | the map is drawn with Metal (through wgpu); zooming is an animation, not a redraw |
