@@ -133,8 +133,9 @@ confirmed on an Intel Mac itself yet — reports are welcome.
 ## How accurate is it
 
 Sizes are **allocated blocks** (`blocks × 512`), not logical sizes — the
-number `du` prints, and the number that matters when a disk is full. Before
-a release the totals are compared with `du -l`:
+number `du` prints, and the number that matters when a disk is full. The
+Release workflow compares the totals with `du -l` before it publishes
+anything (`scripts/accuracy.sh`). One such comparison:
 
 | Tree | Files + folders | `du -l` | snout | snout with `SNOUT_WALKER=jwalk` |
 |---|---:|---:|---:|---:|

@@ -114,7 +114,8 @@ scripts/make-app.sh               # 或者打包成 target/dist/snout.app
 ## 有多准
 
 大小按**实际分配的块**（`blocks × 512`）计算，不是逻辑大小——也就是 `du` 打印的那个数，
-磁盘满了时真正算数的那个数。发版前会和 `du -l` 逐字节核对：
+磁盘满了时真正算数的那个数。发布工作流在发布任何东西之前，会先和 `du -l`
+逐字节核对（`scripts/accuracy.sh`）。一次核对的结果：
 
 | 目录 | 文件 + 目录数 | `du -l` | snout | snout（`SNOUT_WALKER=jwalk`） |
 |---|---:|---:|---:|---:|

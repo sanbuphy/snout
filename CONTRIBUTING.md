@@ -77,7 +77,8 @@ engine) are welcome — open an issue first so we agree on the approach.
   a real path, user name or file name of yours.
 - **Sizes must match `du -l`.** If a change alters the byte total of a scan,
   it is wrong, or it is a bug fix — prove which with a before/after against
-  `du -l`.
+  `du -l`. `scripts/accuracy.sh BINARY TREE…` makes that comparison, and the
+  Release workflow runs it on each build before publishing.
 - **A frame is a budget.** The interface thread has about 8 ms a frame on a
   120 Hz display, and less on a slower Mac. Run `snout --bench DemoDisk`
   before and after a change that touches the interface or the scanner:
