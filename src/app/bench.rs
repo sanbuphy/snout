@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use super::{App, ListSort, ListState, RootStatus};
+use super::{App, ListState, RootStatus};
 use crate::fmtutil::{human_count, human_size};
 
 const W: f32 = 1320.0;
@@ -523,12 +523,7 @@ pub fn offscreen(opts: &super::Options) -> ! {
         .max_by_key(|&i| app.arena.child_count(i));
     if let Some(folder) = widest {
         let rows = app.arena.child_count(folder);
-        app.list_view = Some(ListState {
-            node: folder,
-            nav: Vec::new(),
-            filter: String::new(),
-            sort: ListSort::SizeDesc,
-        });
+        app.list_view = Some(ListState::new(folder));
         let (mut ui, mut total, mut verts, mut draws) = (Ms::default(), Ms::default(), 0, 0);
         for _ in 0..120 {
             let p = next_pos(560.0, 60.0, W - 20.0, H - 60.0);

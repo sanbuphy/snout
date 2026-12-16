@@ -26,6 +26,9 @@ pub const GAP: f32 = 0.75;
 pub const MIN_PX: f32 = 1.5;
 /// A folder smaller than this never shows its children.
 pub const MIN_EXPAND: f32 = 14.0;
+/// How many of the items merged into the small-items block a cell keeps, to
+/// name in its tooltip.
+pub const TINY_KEPT: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Opts {
@@ -49,7 +52,7 @@ pub struct Cell {
     pub kind: Kind,
     /// (bytes, count): merged small items, or (bytes, 0) for free space
     pub tiny: Option<(u64, u32)>,
-    /// nodes merged into the small-items cell, largest first
+    /// the first `TINY_KEPT` nodes merged into the small-items cell, largest first
     pub tiny_items: Vec<u32>,
     pub free: bool,
     /// name matches the active search
@@ -274,7 +277,9 @@ fn layout_level(
         let tail_count = (items.len() - k) as u32;
         if tail_count >= 8 {
             let tail_sum: u64 = items[k..].iter().map(|k| k.size).sum();
-            tail_items.extend(items[k..].iter().map(|k| k.node));
+            // the first few, largest first: a tooltip lists ten of them, and
+            // a folder can merge a hundred thousand
+            tail_items.extend(items[k..].iter().take(TINY_KEPT).map(|k| k.node));
             items.truncate(k);
             if tail_sum > 0 {
                 tiny = Some((tail_sum, tail_count));

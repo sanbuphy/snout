@@ -292,6 +292,10 @@ fn raster(key: &Key) -> Option<Raster> {
         NSGraphicsContext::restoreGraphicsState_class();
         let stride = rep.bytesPerRow() as usize;
         let data = rep.bitmapData();
+        // nothing was allocated for the pixels: there is no picture to take
+        if data.is_null() {
+            return None;
+        }
         let mut pixels = Vec::with_capacity(w * h * 4);
         for y in 0..h {
             let row = std::slice::from_raw_parts(data.add(y * stride), w * 4);

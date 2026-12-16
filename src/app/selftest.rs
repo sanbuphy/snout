@@ -22,7 +22,7 @@ use crate::fmtutil::{human_count, human_size};
 use crate::theme::Style;
 use crate::util::shorten;
 
-use super::{App, ListSort, ListState, MenuState, RootStatus};
+use super::{App, ListState, MenuState, RootStatus};
 
 pub struct Selftest {
     start: Instant,
@@ -513,12 +513,7 @@ impl Selftest {
                 let rows = cur.map(|c| app.arena.child_count(c)).unwrap_or(0);
                 match cur.filter(|_| rows > 0) {
                     Some(c) => {
-                        app.list_view = Some(ListState {
-                            node: c,
-                            nav: Vec::new(),
-                            filter: String::new(),
-                            sort: ListSort::SizeDesc,
-                        });
+                        app.list_view = Some(ListState::new(c));
                         // click a folder row if there is one, else the first row
                         let kids = app.arena.child_list(c);
                         let pick = kids

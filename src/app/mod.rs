@@ -14,7 +14,7 @@ mod toolbar;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aho_corasick::AhoCorasick;
@@ -64,7 +64,63 @@ const TOP_FILES: usize = 50;
 /// How many hits a search keeps, largest first.
 const SEARCH_HITS: usize = 200;
 
-static LAST_PANIC: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Every panic, counted, and the first few kept: shown in the sidebar, in
+/// memory only. A thread that dies again and again in a loop must not grow
+/// this without end.
+static LAST_PANIC: Mutex<Panics> = Mutex::new(Panics {
+    count: 0,
+    first: Vec::new(),
+});
+
+/// How many panics are kept word for word.
+const PANICS_KEPT: usize = 8;
+
+struct Panics {
+    count: usize,
+    first: Vec<String>,
+}
+
+/// The children of a folder, largest first, equals alphabetically.
+fn rows_by_size(arena: &Arena, node: u32) -> Vec<u32> {
+    let mut rows = arena.child_list(node);
+    rows.sort_by(|&a, &b| {
+        let (x, y) = (&arena.nodes[a as usize], &arena.nodes[b as usize]);
+        y.size.cmp(&x.size).then_with(|| x.name.cmp(&y.name))
+    });
+    rows
+}
+
+/// `size_desc` — a folder's children, largest first — as a filter and a sort
+/// have them.
+fn list_order(size_desc: &[u32], filter: &str, sort: ListSort, arena: &Arena) -> Vec<u32> {
+    let matcher = if filter.trim().is_empty() {
+        None
+    } else {
+        Some(Matcher::new(filter))
+    };
+    let mut rows: Vec<u32> = size_desc
+        .iter()
+        .copied()
+        .filter(|&k| {
+            matcher
+                .as_ref()
+                .is_none_or(|m| m.is_match(&arena.nodes[k as usize].name))
+        })
+        .collect();
+    match sort {
+        ListSort::SizeDesc => {}
+        ListSort::SizeAsc => rows.reverse(),
+        ListSort::Name => {
+            // the lower-cased name is made once per row, not once per comparison
+            let name = |k: u32| &arena.nodes[k as usize].name;
+            let mut keyed: Vec<(String, u32)> =
+                rows.iter().map(|&k| (name(k).to_lowercase(), k)).collect();
+            keyed.sort_by(|(x, a), (y, b)| x.cmp(y).then_with(|| name(*a).cmp(name(*b))));
+            return keyed.into_iter().map(|(_, k)| k).collect();
+        }
+    }
+    rows
+}
 
 pub struct Options {
     pub initial: Vec<PathBuf>,
@@ -264,6 +320,55 @@ pub struct ListState {
     pub nav: Vec<u32>,
     pub filter: String,
     pub sort: ListSort,
+    /// the rows as last sorted, and what they were made from: a folder of a
+    /// hundred thousand entries is not to be sorted again on every frame the
+    /// window stays open
+    rows: ListRows,
+}
+
+#[derive(Default)]
+struct ListRows {
+    /// the tree as it was, by `tree_version`, and the folder
+    sorted_of: Option<(u64, u32)>,
+    /// the folder's children, largest first
+    size_desc: Vec<u32>,
+    /// the filter and the sort the shown rows follow
+    shown_of: Option<(String, ListSort)>,
+    shown: Arc<[u32]>,
+}
+
+impl ListState {
+    pub fn new(node: u32) -> Self {
+        Self {
+            node,
+            nav: Vec::new(),
+            filter: String::new(),
+            sort: ListSort::SizeDesc,
+            rows: ListRows::default(),
+        }
+    }
+
+    /// The folder's entries in the order the window lists them. They are
+    /// sorted and filtered again only when the tree, the folder, the filter
+    /// or the sort has changed since the last time.
+    pub fn rows(&mut self, arena: &Arena, tree_version: u64) -> Arc<[u32]> {
+        if self.rows.sorted_of != Some((tree_version, self.node)) {
+            self.rows.size_desc = rows_by_size(arena, self.node);
+            self.rows.sorted_of = Some((tree_version, self.node));
+            self.rows.shown_of = None;
+        }
+        if self
+            .rows
+            .shown_of
+            .as_ref()
+            .is_none_or(|(f, s)| *f != self.filter || *s != self.sort)
+        {
+            self.rows.shown =
+                list_order(&self.rows.size_desc, &self.filter, self.sort, arena).into();
+            self.rows.shown_of = Some((self.filter.clone(), self.sort));
+        }
+        Arc::clone(&self.rows.shown)
+    }
 }
 
 /// In-flight zoom transition: the previous layout is kept and revealed
@@ -434,7 +539,10 @@ impl App {
             let msg = format!("panic: {info}");
             dlog(format_args!("{msg}"));
             if let Ok(mut slot) = LAST_PANIC.lock() {
-                slot.push(msg);
+                slot.count += 1;
+                if slot.first.len() < PANICS_KEPT {
+                    slot.first.push(msg);
+                }
             }
         }));
         let started = Instant::now();
@@ -626,6 +734,8 @@ impl App {
         }
         self.current = view;
         self.focus_node = None;
+        // the cells it pointed into are gone with the view
+        self.hovered = None;
         self.menu = None;
         self.dirty = true;
         // the memos belong to the view being left
@@ -709,12 +819,7 @@ impl App {
     /// first, equals alphabetically, so the list reads the same after every
     /// scan.
     pub fn rows_by_size(&self, node: u32) -> Vec<u32> {
-        let mut rows = self.arena.child_list(node);
-        rows.sort_by(|&a, &b| {
-            let (x, y) = (&self.arena.nodes[a as usize], &self.arena.nodes[b as usize]);
-            y.size.cmp(&x.size).then_with(|| x.name.cmp(&y.name))
-        });
-        rows
+        rows_by_size(&self.arena, node)
     }
 
     /// Names from the viewed node up to its root, root first.
@@ -1414,6 +1519,11 @@ impl App {
                                 demo = r.demo;
                             }
                         }
+                    }
+                    // with no scan running, no batch can arrive any more: one
+                    // still held back is for a folder that never came
+                    if self.scan_to_root.is_empty() {
+                        self.feed.finish_waiting();
                     }
                     if !name.is_empty() {
                         let mut msg = format!(
@@ -2156,7 +2266,11 @@ impl App {
             self.go_forward();
         }
         if enter {
-            if let Some(n) = self.hovered.and_then(|h| self.cells[h].node) {
+            if let Some(n) = self
+                .hovered
+                .and_then(|h| self.cells.get(h))
+                .and_then(|c| c.node)
+            {
                 if self.arena.nodes[n as usize].is_dir {
                     self.enter_node(n);
                 } else {
@@ -2309,7 +2423,7 @@ impl App {
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let panics = LAST_PANIC.lock().map(|p| p.len()).unwrap_or(0);
+                let panics = LAST_PANIC.lock().map(|p| p.count).unwrap_or(0);
                 if panics > self.last_panic_count {
                     self.last_panic_count = panics;
                     self.show_error(
@@ -2325,7 +2439,18 @@ impl App {
                         )
                         .truncate(),
                     )
-                    .on_hover_text(LAST_PANIC.lock().map(|p| p.join("\n")).unwrap_or_default());
+                    .on_hover_text(
+                        LAST_PANIC
+                            .lock()
+                            .map(|p| {
+                                let mut text = p.first.join("\n");
+                                if p.count > p.first.len() {
+                                    text.push_str(&format!("\n… {} more", p.count - p.first.len()));
+                                }
+                                text
+                            })
+                            .unwrap_or_default(),
+                    );
                 }
                 let dropped = self.feed.dropped();
                 if dropped > 0 {

@@ -724,7 +724,13 @@ impl Feed {
                 self.waiting.insert(dir, recs);
                 continue;
             };
-            while !recs.is_empty() && !arena.nodes[par as usize].dead {
+            if arena.nodes[par as usize].dead {
+                // the folder was taken out of the tree while its batch was
+                // on the way: nothing under it has a place any more
+                self.dropped += recs.len() as u64;
+                continue;
+            }
+            while !recs.is_empty() {
                 let take = SLICE.min(recs.len());
                 self.place(arena, dir_index, &dir, hash, par, &mut recs, take);
                 if deadline.is_some_and(|d| Instant::now() >= d) {
@@ -760,6 +766,14 @@ impl Feed {
             .is_some_and(|(p, ..)| p.strip_prefix(prefix).is_ok())
         {
             self.run = None;
+        }
+    }
+
+    /// No scan is running, so no batch can arrive any more: one still held
+    /// back is for a folder that never came. It is let go, and counted.
+    pub fn finish_waiting(&mut self) {
+        for (_, recs) in self.waiting.extract_if(|_, _| true) {
+            self.dropped += recs.len() as u64;
         }
     }
 
@@ -1550,6 +1564,45 @@ mod tests {
         assert_eq!(root.files, 3);
         assert_eq!(root.dirs, 1);
         assert!(feed.is_empty());
+    }
+
+    #[test]
+    fn a_batch_for_a_folder_taken_out_of_the_tree_is_let_go() {
+        let mut arena = Arena::new();
+        let mut idx = DirIndex::default();
+        let mut feed = Feed::default();
+        let root = arena.add_root(Path::new("/t"));
+        idx.insert_root(Path::new("/t"), root);
+        feed.push(
+            PathBuf::from("/t"),
+            vec![rec("a", 10, false), rec("b", 5, false)],
+        );
+        // the folder goes while its batch is on the way: the batch would
+        // otherwise go back on the queue for good, with nothing ever applied
+        arena.nodes[root as usize].dead = true;
+        assert!(feed.apply(&mut arena, &mut idx, None));
+        assert!(feed.is_empty());
+        assert_eq!(arena.nodes.len(), 1);
+        assert_eq!(feed.dropped(), 2);
+    }
+
+    #[test]
+    fn batches_held_back_are_let_go_once_no_scan_is_running() {
+        let mut arena = Arena::new();
+        let mut idx = DirIndex::default();
+        let mut feed = Feed::default();
+        let root = arena.add_root(Path::new("/t"));
+        idx.insert_root(Path::new("/t"), root);
+        // a folder read before the one that holds it — and that one never comes
+        feed.push(
+            PathBuf::from("/t/gone"),
+            vec![rec("a", 10, false), rec("b", 5, false)],
+        );
+        assert!(feed.apply(&mut arena, &mut idx, None));
+        assert_eq!(feed.dropped(), 0);
+        feed.finish_waiting();
+        assert_eq!(feed.dropped(), 2);
+        assert_eq!(arena.nodes.len(), 1);
     }
 
     #[test]

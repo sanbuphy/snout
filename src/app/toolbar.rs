@@ -445,7 +445,9 @@ fn search_popup(ctx: &egui::Context, app: &mut App, field: Rect, pal: &Palette) 
         return;
     }
     let total = app.search_total;
-    let rows: Vec<super::SearchHit> = app.search_results.clone();
+    // taken out for as long as the list is drawn, and put back after: a
+    // copy would be made of every name and path on every frame it is open
+    let rows: Vec<super::SearchHit> = std::mem::take(&mut app.search_results);
     let mut pick: Option<u32> = None;
     let width = (field.width() + 150.0).max(430.0);
     let pos = Pos2::new((field.right() - width).max(8.0), field.bottom() + 8.0);
@@ -557,6 +559,7 @@ fn search_popup(ctx: &egui::Context, app: &mut App, field: Rect, pal: &Palette) 
                     });
             });
         });
+    app.search_results = rows;
     if let Some(n) = pick {
         app.search_query.clear();
         if let Some(id) = app.search_box {

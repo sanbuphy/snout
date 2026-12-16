@@ -89,24 +89,26 @@ impl DirEntries {
             options |= ffi::FsOptions::NOFOLLOW;
         }
 
-        let result = unsafe {
-            ffi::getattrlistbulk(
-                self.dirfd,
-                &mut attrlist,
-                self.buffer.as_mut_ptr() as *mut libc::c_void,
-                self.buffer.len(),
-                options.bits(),
-            )
-        };
-
-        if result < 0 {
-            let err = std::io::Error::last_os_error();
-            // Handle EINTR by retrying
-            if err.raw_os_error() == Some(libc::EINTR) {
-                return self.refill_buffer();
+        // a loop, not a call: a signal that keeps coming would otherwise be
+        // a stack that keeps growing
+        let result = loop {
+            let result = unsafe {
+                ffi::getattrlistbulk(
+                    self.dirfd,
+                    &mut attrlist,
+                    self.buffer.as_mut_ptr() as *mut libc::c_void,
+                    self.buffer.len(),
+                    options.bits(),
+                )
+            };
+            if result >= 0 {
+                break Ok(result);
             }
-            return Err(Error::Syscall(err));
-        }
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() != Some(libc::EINTR) {
+                break Err(Error::Syscall(err));
+            }
+        }?;
 
         if result == 0 {
             self.exhausted = true;

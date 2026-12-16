@@ -288,12 +288,7 @@ fn trash_dialog(app: &mut App) {
 }
 
 fn list(app: &mut App) {
-    app.list_view = folder_with_most_files(app).map(|node| ListState {
-        node,
-        nav: Vec::new(),
-        filter: String::new(),
-        sort: ListSort::SizeDesc,
-    });
+    app.list_view = folder_with_most_files(app).map(ListState::new);
 }
 
 /// What a scene plays on: the demo disk, or a tree given on the command line.
@@ -633,12 +628,7 @@ impl Showcase {
                             PointerButton::Primary,
                             Box::new(move |app| {
                                 app.menu = None;
-                                app.list_view = Some(ListState {
-                                    node: d,
-                                    nav: Vec::new(),
-                                    filter: String::new(),
-                                    sort: ListSort::SizeDesc,
-                                });
+                                app.list_view = Some(ListState::new(d));
                             }),
                         ),
                     ),

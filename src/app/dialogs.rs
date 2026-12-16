@@ -1,6 +1,8 @@
 //! Overlays: the trash / open confirmation dialogs, the right-click menu, and
 //! the "Contents" list browser — each in the shape the system gives it.
 
+use std::sync::Arc;
+
 use eframe::egui;
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
@@ -10,7 +12,7 @@ use crate::kind::Kind;
 use crate::theme::{self, metrics, num, palette_for, semibold, Palette};
 use crate::util::shorten;
 
-use super::{App, ListSort, ListState, Matcher, MenuState};
+use super::{App, ListSort, ListState, MenuState};
 
 pub fn show(ctx: &egui::Context, app: &mut App) {
     let pal = palette_for(ctx.style().visuals.dark_mode);
@@ -457,14 +459,7 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     app.menu = None;
     match p {
         Pick::Zoom => app.navigate_to(Some(node)),
-        Pick::List => {
-            app.list_view = Some(ListState {
-                node,
-                nav: Vec::new(),
-                filter: String::new(),
-                sort: ListSort::SizeDesc,
-            });
-        }
+        Pick::List => app.list_view = Some(ListState::new(node)),
         // the way a double-click does: it asks first
         Pick::Open => app.ask_open(node),
         Pick::Reveal => app.reveal_path(&path, n.is_dir),
@@ -595,30 +590,12 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         let l = app.list_view.as_ref().expect("checked above");
         (l.filter.clone(), l.sort, l.nav.len())
     };
-    let mut rows: Vec<u32> = app.rows_by_size(node);
-    let matcher = if filter.trim().is_empty() {
-        None
-    } else {
-        Some(Matcher::new(&filter))
+    // sorted and filtered once per change of the tree, the folder, the
+    // filter or the sort — not again on every frame the window is open
+    let rows: Arc<[u32]> = {
+        let l = app.list_view.as_mut().expect("checked above");
+        l.rows(&app.arena, app.tree_version)
     };
-    rows.retain(|&k| {
-        matcher
-            .as_ref()
-            .is_none_or(|m| m.is_match(&app.arena.nodes[k as usize].name))
-    });
-    match sort {
-        ListSort::SizeDesc => {} // already largest first
-        ListSort::SizeAsc => rows.reverse(),
-        ListSort::Name => rows.sort_unstable_by(|&a, &b| {
-            let (x, y) = (
-                &app.arena.nodes[a as usize].name,
-                &app.arena.nodes[b as usize].name,
-            );
-            x.to_lowercase()
-                .cmp(&y.to_lowercase())
-                .then_with(|| x.cmp(y))
-        }),
-    }
 
     let mut open = true;
     let mut close = false;
