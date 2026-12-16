@@ -18,6 +18,8 @@ there is room for help on every side of it.
   so the approach is agreed on before code is written.
 - **A security problem** is not a public issue:
   [report it privately](https://github.com/sanbuphy/snout/security/advisories/new).
+- **A question** about using snout: [Discussions](https://github.com/sanbuphy/snout/discussions),
+  where the answer stays for the next person to look for.
 
 ## Then, pick what suits you
 

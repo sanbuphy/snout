@@ -299,7 +299,8 @@ Scanning DemoDisk ...
 - **Intel Mac 呢？** 有 Intel 版，但还没有在真实的 Intel Mac 上确认过——欢迎反馈。
 - **怎么删掉它？** 把 `snout.app` 放进废纸篓。就这些。
 
-更多见[常见问题](https://sanbuphy.github.io/snout/zh-CN/reference/faq)。
+更多见[常见问题](https://sanbuphy.github.io/snout/zh-CN/reference/faq)；别的想问的，到
+[Discussions](https://github.com/sanbuphy/snout/discussions) 里问。
 
 ## 文档
 
@@ -378,6 +379,7 @@ src/
   kind.rs       文件类型表
   theme.rs      颜色、主题、字体、文字样式
   gfx.rs        图标、按钮、文字适配
+  menu.rs       菜单栏：各菜单有什么，菜单项的状态
 scripts/
   demo_tree.py       用真实文件搭一棵测试树，给测试和性能测量用
   selftest.py        跑图形界面自测并保存截图
@@ -385,9 +387,12 @@ scripts/
   make-app.sh        构建并打包成 snout.app
   make-zip.sh        做成发布压缩包，并核对解压出来的东西
   make-pictures.py   README 的动图和截图，在演示盘上制作
+  make-social-preview.py   GitHub 在指向本仓库的链接旁边显示的那张图
   release-gate.sh    标签、Cargo.toml 和更新日志必须是同一个版本
   release-notes.py   从更新日志生成发布说明
   accuracy.sh        扫描的字节总数等于 du -l 的，两种扫描器都查
+assets/
+  social-preview.png  那张图，在演示盘上制作
 docs/
   .vitepress/        文档站 docs/：菜单、外观
   zh-CN/             同样的页面，中文

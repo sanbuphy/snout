@@ -360,7 +360,8 @@ drop a folder on it and it says so.
   itself yet — reports are welcome.
 - **How do I remove it?** Put `snout.app` in the Trash. That is all of it.
 
-More in [Questions and answers](https://sanbuphy.github.io/snout/reference/faq).
+More in [Questions and answers](https://sanbuphy.github.io/snout/reference/faq);
+for anything else, ask in [Discussions](https://github.com/sanbuphy/snout/discussions).
 
 ## Documentation
 
@@ -452,6 +453,7 @@ src/
   kind.rs       file-type table
   theme.rs      colours, the themes, fonts, text styles
   gfx.rs        icons, buttons, text fitting
+  menu.rs       the menu bar: what each menu holds, and the state of its items
 scripts/
   demo_tree.py       build a demo disk out of real files, for the tests and the bench
   selftest.py        run the GUI self-test and keep the screenshots
@@ -459,9 +461,12 @@ scripts/
   make-app.sh        build and wrap snout.app
   make-zip.sh        fold it into the release archive, and check what unzip gets out of it
   make-pictures.py   the README's animations and stills, on the demo disk
+  make-social-preview.py   the picture GitHub shows beside a link to the repository
   release-gate.sh    the tag, Cargo.toml and the changelog have to say one version
   release-notes.py   a release's notes, from the changelog
   accuracy.sh        the byte total of a scan is du -l's, with either walker
+assets/
+  social-preview.png  that picture, made on the demo disk
 docs/
   .vitepress/        the documentation site, docs/: its menus, its look
   zh-CN/             the same pages in Chinese

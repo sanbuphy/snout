@@ -17,6 +17,8 @@
   写代码之前先把方案谈定。
 - **安全问题**不公开提：
   [私下报告](https://github.com/sanbuphy/snout/security/advisories/new)。
+- **用起来有疑问**：[Discussions](https://github.com/sanbuphy/snout/discussions)，
+  答案会留给下一个来找的人。
 
 ## 然后挑你喜欢的
 

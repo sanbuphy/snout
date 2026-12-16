@@ -9,7 +9,7 @@ repository = "https://github.com/sanbuphy/snout"
 homepage = "https://sanbuphy.github.io/snout/"
 keywords = ["disk-usage", "treemap", "macos", "filesystem", "du"]
 categories = ["filesystem", "command-line-utilities", "os::macos-apis"]
-exclude = ["docs/", "scripts/", ".github/"]
+exclude = ["assets/", "docs/", "scripts/", ".github/"]
 
 [dependencies]
 mimalloc = "0.1"

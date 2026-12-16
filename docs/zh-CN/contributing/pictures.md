@@ -49,6 +49,18 @@ python3 scripts/make-pictures.py stills dark-menu
 脚本拒绝这么做：「废纸篓」那个场景它只在演示盘上、或一棵用完就扔的树上——在临时目录或
 `/tmp` 下的——演，而且文件里除了图片本身，它什么都不留。
 
+## 社交预览图
+
+`assets/social-preview.png` 是 GitHub 在指向本仓库的链接旁边显示的那张图——聊天里的
+卡片、搜索结果里都是它。它由应用的图标、名字和一张演示盘的截图组成：
+
+```sh
+python3 scripts/make-social-preview.py
+```
+
+从 `docs/screenshots/dark-overview.png` 生成；那张截图变了就重新做一张。GitHub 那边
+要手动上传，在 Settings → General → Social preview：它的 API 没有这道门。
+
 ## 一个新场景，或一张新截图
 
 两者都定义在 `src/app/showcase.rs`：场景在 `SCENES` 里，截图在 `stills()` 里。

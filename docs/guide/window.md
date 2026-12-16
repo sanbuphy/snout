@@ -55,7 +55,8 @@ As in every Mac app: **snout**, **File**, **Edit**, **View**, **Window** and
   theme, and the width below which items are merged. And **Enter Full
   Screen** (`⌃⌘F`).
 - **Window** — Minimize, Zoom.
-- **Help** — these pages, and where to report a problem.
+- **Help** — these pages, where to ask a question, and where to report a
+  problem.
 
 What an item does is what the key beside it does.
 

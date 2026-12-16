@@ -43,6 +43,7 @@ src/
   kind.rs       文件类型表
   theme.rs      颜色、主题、字体、文字样式
   gfx.rs        图标、按钮、文字排版
+  menu.rs       菜单栏：各菜单有什么，菜单项的状态
 scripts/
   demo_tree.py       用真实文件搭一棵演示盘目录树，给测试和性能测量用
   selftest.py        跑图形界面的自测，并留下截图
@@ -50,9 +51,12 @@ scripts/
   make-app.sh        构建并打包成 snout.app
   make-zip.sh        折叠成发布归档，并检查解出来的是什么
   make-pictures.py   README 的动图和截图，在演示盘上
+  make-social-preview.py   GitHub 在指向本仓库的链接旁边显示的那张图
   release-gate.sh    标签、Cargo.toml 和更新日志必须是同一个版本
   release-notes.py   从更新日志生成发布说明
   accuracy.sh        扫描的字节总数等于 du -l 的，两种扫描器都是
+assets/
+  social-preview.png  那张图，在演示盘上制作
 docs/
   .vitepress/        文档站的配置和主题
   zh-CN/             同样的页面，中文

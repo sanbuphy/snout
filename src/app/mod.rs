@@ -2466,6 +2466,7 @@ impl App {
             Action::Theme(style) => self.style = style,
             Action::Merge(k) => self.tiny_px = crate::menu::MERGE[k],
             Action::Documentation => crate::menu::documentation(),
+            Action::Ask => crate::menu::ask(),
             Action::Report => crate::menu::report(),
         }
     }

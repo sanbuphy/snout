@@ -55,7 +55,8 @@ All notable changes to snout are documented here. The format follows
   space, the sidebar, the appearance, the theme, the width below which
   items are merged — and *Enter Full Screen* (`⌃⌘F`); File has *Rescan* and
   *Close Window*; the Edit items live while the cursor is in a text field
-  and work on that field; Help opens these pages and the issue tracker.
+  and work on that field; Help opens these pages, the discussions and the
+  issue tracker.
   *About snout* shows the version, and the app's own icon — which a binary
   outside a bundle now has in the Dock as well.
 - **macOS's *Reduce Motion* is followed.** With it on, the map goes from one

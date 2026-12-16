@@ -1,6 +1,6 @@
 //! The app mark, rendered in software. The same function produces the window
 //! icon at runtime and the PNG that `scripts/make-app.sh` turns into the
-//! macOS `.icns` (`snout --write-icon out.png --size 1024`).
+//! macOS `.icns` (`snout --write-icon out.png --icon-size 1024`).
 
 use std::path::Path;
 

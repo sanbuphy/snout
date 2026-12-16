@@ -48,6 +48,7 @@ pub enum Action {
     /// which of the widths below which items are merged
     Merge(usize),
     Documentation,
+    Ask,
     Report,
 }
 
@@ -57,6 +58,7 @@ const MERGE_NAMES: [&str; 5] = ["Off", "4 px", "8 px", "16 px", "32 px"];
 
 const DOCS: &str = "https://sanbuphy.github.io/snout/";
 const ISSUES: &str = "https://github.com/sanbuphy/snout/issues/new/choose";
+const ASK: &str = "https://github.com/sanbuphy/snout/discussions";
 
 // The target of every item that does something of its own: one object, whose
 // one method is told which item was chosen.
@@ -376,6 +378,14 @@ unsafe fn build(mtm: MainThreadMarker) {
     help.addItem(&item(
         mtm,
         &target,
+        "Ask a Question",
+        "",
+        NSEventModifierFlags::empty(),
+        Action::Ask,
+    ));
+    help.addItem(&item(
+        mtm,
+        &target,
         "Report a Problem…",
         "",
         NSEventModifierFlags::empty(),
@@ -619,6 +629,10 @@ pub fn documentation() {
     open(DOCS);
 }
 
+pub fn ask() {
+    open(ASK);
+}
+
 pub fn report() {
     open(ISSUES);
 }
@@ -755,6 +769,7 @@ mod tests {
             Action::Theme(Style::Ocean),
             Action::Merge(0),
             Action::Documentation,
+            Action::Ask,
             Action::Report,
         ] {
             assert_eq!(key_of(action), None, "{action:?}");

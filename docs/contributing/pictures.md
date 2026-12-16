@@ -56,6 +56,20 @@ The script refuses to try: it plays the Trash scene nowhere but on the demo
 disk, or on a throwaway tree — one under the temp folder, or in `/tmp` — and it
 keeps nothing in a file but the picture.
 
+## The social preview
+
+`assets/social-preview.png` is what GitHub shows beside a link to the
+repository — on a card in a chat, in a search result. It is the app's icon,
+its name, and a still of the demo disk:
+
+```sh
+python3 scripts/make-social-preview.py
+```
+
+makes it from `docs/screenshots/dark-overview.png`; make it again when that
+still changes. GitHub takes it by hand, under Settings → General → Social
+preview: its API has no door to it.
+
 ## A new scene, or a new still
 
 Both are defined in `src/app/showcase.rs`: the scenes in `SCENES`, the stills
