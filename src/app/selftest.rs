@@ -35,6 +35,14 @@ pub struct Selftest {
     entered: Option<u32>,
     /// the file that was trashed: (name, parent path)
     trashed: Option<(String, PathBuf)>,
+    /// how big it was, and whether it is back on disk — a rescan reads it
+    /// in again
+    trashed_size: u64,
+    restored: bool,
+    /// the location as it was just before a rescan
+    before: Option<Before>,
+    /// the view when Esc closed the contents window: it must not have moved
+    esc_view: Option<Option<u32>>,
     view_before_delete: Option<Option<u32>>,
     list_row: Option<u32>,
     /// the visible file the menu and the dialogs are shown for
@@ -278,6 +286,10 @@ impl Selftest {
             nav_from: None,
             entered: None,
             trashed: None,
+            trashed_size: 0,
+            restored: false,
+            before: None,
+            esc_view: None,
             view_before_delete: None,
             list_row: None,
             file: None,
@@ -568,13 +580,9 @@ impl Selftest {
                     );
                 }
                 app.list_view = None;
-                if self.windowed {
-                    // on to the views that only a window can show
-                    self.mark = Instant::now();
-                    self.phase = 90;
-                } else {
-                    self.finish(ctx);
-                }
+                self.mark = Instant::now();
+                // in a window, on to the views only a window can show first
+                self.phase = if self.windowed { 90 } else { 80 };
             }
             // 90–92 (in a window only): the options menu, and the window
             // without its sidebar — where the toolbar starts past the
@@ -593,6 +601,27 @@ impl Selftest {
             }
             92 if self.wait(2.5) => {
                 app.sidebar_hidden = false;
+                self.mark = Instant::now();
+                self.phase = 80;
+            }
+            // 80–82: the location is read again, then removed — the tree
+            // either leaves behind must be gone
+            80 if self.wait(1.0) => {
+                self.before = Before::of(app, self.restored.then_some(self.trashed_size));
+                let rid = self.before.as_ref().map_or(0, |b| b.rid);
+                println!("[selftest] RESCAN");
+                app.rescan_root(rid);
+                self.bump();
+            }
+            81 if self.wait(1.5) && !app.any_scanning() => {
+                self.verify_rescan(app);
+                let rid = app.roots.first().map_or(0, |r| r.rid);
+                println!("[selftest] REMOVE location");
+                app.remove_root(rid);
+                self.bump();
+            }
+            82 if self.wait(1.0) => {
+                self.verify_removed(app);
                 self.finish(ctx);
             }
             _ => {}
@@ -782,6 +811,7 @@ impl Selftest {
                 );
                 app.remove_node(i);
                 self.trashed = Some((name, parent.unwrap_or_default()));
+                self.trashed_size = size;
                 self.trash_facts =
                     id.map(|id| (id, moved_from.saturating_sub(500), now_ms() + 500));
             }
@@ -841,7 +871,10 @@ impl Selftest {
         let moved = from..now_ms().max(to) + 500;
         let to = parent.join(&name);
         match take_back(&name, id, moved, &to) {
-            Ok(()) => println!("[selftest] put '{name}' back from the Trash"),
+            Ok(()) => {
+                println!("[selftest] put '{name}' back from the Trash");
+                self.restored = true;
+            }
             Err(e) => println!(
                 "[selftest] NOTE '{name}' stays in the Trash ({e}); empty the Trash to get rid of it"
             ),
@@ -1147,6 +1180,7 @@ impl Selftest {
                 let answer = if self.under_temp {
                     if let Some(f) = self.file {
                         let path = app.node_path(f);
+                        self.trashed_size = app.arena.nodes[f as usize].size;
                         self.trashed = Some((
                             app.arena.nodes[f as usize].name.clone(),
                             std::path::Path::new(&path)
@@ -1312,7 +1346,60 @@ impl Selftest {
                         format!("list shows {drilled:?}, row is {k}"),
                     );
                 }
-                app.list_view = None;
+                // close the contents window the way a sheet closes; then a
+                // rescan from the keyboard, one from the location's own
+                // button, and the location's removal
+                self.esc_view = Some(app.current);
+                println!("[selftest] KEY Escape (close the contents window)");
+                self.key(egui::Key::Escape, none);
+                self.bump();
+            }
+            // 20: it is gone and the map did not move; ⌘R — which must go
+            // through with nothing holding the keyboard
+            20 if self.wait(0.3) && self.queue.is_empty() => {
+                self.check(
+                    "Esc closes the contents window",
+                    app.list_view.is_none(),
+                    "",
+                );
+                self.check(
+                    "Esc closes it without leaving the folder",
+                    self.esc_view == Some(app.current),
+                    format!("view {:?} before {:?}", app.current, self.esc_view),
+                );
+                self.before = Before::of(app, self.restored.then_some(self.trashed_size));
+                println!("[selftest] KEY ⌘R (rescan)");
+                self.key(egui::Key::R, egui::Modifiers::COMMAND);
+                self.bump();
+            }
+            // 21: the tree is in again; the pointer onto the location's row,
+            // where its buttons live
+            21 if self.wait(1.5) && !app.any_scanning() && self.queue.is_empty() => {
+                self.verify_rescan(app);
+                self.before = Before::of(app, None);
+                match super::hotspot("location-row", 0) {
+                    Some(r) => self.after(0, egui::Event::PointerMoved(r.center())),
+                    None => self.check("the location's row is on screen", false, ""),
+                }
+                self.bump();
+            }
+            // 22: its buttons are up: click the one that reads it again
+            22 if self.wait(0.4) => {
+                println!("[selftest] CLICK location-rescan");
+                self.click_hotspot("location-rescan");
+                self.bump();
+            }
+            // 23: read again it was; the pointer is still on the row: click
+            // the button that removes the location
+            23 if self.wait(1.5) && !app.any_scanning() && self.queue.is_empty() => {
+                self.verify_rescan(app);
+                println!("[selftest] CLICK location-remove");
+                self.click_hotspot("location-remove");
+                self.bump();
+            }
+            // 24: it is gone, with everything it showed
+            24 if self.wait(0.8) => {
+                self.verify_removed(app);
                 self.conclude();
             }
             _ => {}
@@ -1331,6 +1418,18 @@ impl Selftest {
                 _ => None,
             })
             .unwrap_or(none);
+        // what a window on this platform reports for ⌘: `Modifiers::COMMAND`
+        // is only a shorthand, which the frame's state does not resolve —
+        // `mac_cmd` must be in it for ⌘-shortcuts to see the key at all
+        let mut modifiers = modifiers;
+        if modifiers.command {
+            modifiers = modifiers
+                | if cfg!(target_os = "macos") {
+                    egui::Modifiers::MAC_CMD
+                } else {
+                    egui::Modifiers::CTRL
+                };
+        }
         (events, modifiers)
     }
 
@@ -1420,5 +1519,158 @@ impl Selftest {
 
     fn finish(&mut self, _ctx: &egui::Context) {
         self.conclude();
+    }
+
+    // -- a rescan, and a removed location -----------------------------------
+    //
+    // Either leaves a whole tree behind. It must be gone afterwards — the
+    // memory with it, which is why "alive" is counted over every index the
+    // arena ever handed out, not over what the locations reach.
+
+    /// The rescan is over: the same folder is back, the tree it replaced is
+    /// gone, and nothing shown points into it.
+    fn verify_rescan(&mut self, app: &App) {
+        let Some(b) = self.before.take() else {
+            return;
+        };
+        let Some(r) = app.roots.iter().find(|r| r.rid == b.rid) else {
+            self.check("rescan keeps the location", false, "it is gone");
+            return;
+        };
+        let (new, old) = (r.node, b.node);
+        let nodes = &app.arena.nodes;
+        let n = &nodes[new as usize];
+        let (files, size) = (
+            b.files + u64::from(b.back.is_some()),
+            b.size + b.back.unwrap_or(0),
+        );
+        self.check(
+            "rescan reads the tree again",
+            new != old && !n.dead,
+            format!("root {old} became {new}"),
+        );
+        self.check(
+            "rescan brings back the same folder",
+            n.files == files && n.size == size && app.arena.child_count(new) == b.children,
+            format!(
+                "{} files, {} (was {}, {})",
+                human_count(n.files),
+                human_size(n.size),
+                human_count(b.files),
+                human_size(b.size)
+            ),
+        );
+        self.check(
+            "the view is in the new tree",
+            app.current == Some(new),
+            format!("view is {:?}", app.current),
+        );
+        self.check(
+            "the tree before the rescan is gone",
+            nodes[old as usize].dead,
+            "",
+        );
+        self.check_tidy(app);
+    }
+
+    /// Nothing is alive but what the locations hold, and the lists, the
+    /// history and the focus point at nothing dead.
+    fn check_tidy(&mut self, app: &App) {
+        let nodes = &app.arena.nodes;
+        let alive = (0..nodes.len()).filter(|&i| !nodes[i].dead).count();
+        let held = app.reachable_nodes().len();
+        self.check(
+            "only the locations' trees are alive",
+            alive == held,
+            format!("{alive} alive, {held} in them"),
+        );
+        let stale = app
+            .top_files
+            .iter()
+            .map(|t| t.node)
+            .chain(app.search_results.iter().map(|h| h.node))
+            .filter(|&i| nodes[i as usize].dead)
+            .count();
+        self.check(
+            "the lists hold nothing dead",
+            stale == 0,
+            format!("{stale} dead"),
+        );
+        let stale = app
+            .nav_back
+            .iter()
+            .chain(&app.nav_forward)
+            .filter_map(|v| *v)
+            .chain(app.focus_node)
+            .filter(|&i| nodes[i as usize].dead)
+            .count();
+        self.check(
+            "history and focus hold nothing dead",
+            stale == 0,
+            format!("{stale} dead"),
+        );
+    }
+
+    /// The location was removed: nothing of it is left, and nothing is shown.
+    fn verify_removed(&mut self, app: &App) {
+        let nodes = &app.arena.nodes;
+        let alive = (0..nodes.len()).filter(|&i| !nodes[i].dead).count();
+        self.check(
+            "a removed location is gone",
+            app.roots.is_empty(),
+            format!("{} left", app.roots.len()),
+        );
+        self.check(
+            "the view leaves it",
+            app.current.is_none(),
+            format!("view is {:?}", app.current),
+        );
+        self.check(
+            "its tree is gone",
+            alive == 0,
+            format!("{alive} nodes still alive"),
+        );
+        self.check(
+            "nothing of it is listed",
+            app.top_files.is_empty() && app.search_results.is_empty(),
+            format!(
+                "{} largest files, {} search hits",
+                app.top_files.len(),
+                app.search_results.len()
+            ),
+        );
+    }
+}
+
+/// A location as it was just before a rescan, and what the rescan must
+/// bring back: the same folder — plus `back`, a file the test put back on
+/// disk since the tree was read.
+struct Before {
+    rid: u64,
+    node: u32,
+    children: usize,
+    files: u64,
+    size: u64,
+    back: Option<u64>,
+}
+
+impl Before {
+    fn of(app: &App, back: Option<u64>) -> Option<Before> {
+        // the location a rescan goes to: the one in view
+        let rid = app
+            .current
+            .and_then(|c| app.root_of_node(c))
+            .map(|r| r.rid)
+            .or_else(|| app.roots.first().map(|r| r.rid))?;
+        let r = app.roots.iter().find(|r| r.rid == rid)?;
+        let n = &app.arena.nodes[r.node as usize];
+        Some(Before {
+            rid,
+            node: r.node,
+            children: app.arena.child_count(r.node),
+            files: n.files,
+            size: n.size,
+            back,
+        })
     }
 }

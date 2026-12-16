@@ -1,0 +1,7 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security
+    url: https://github.com/sanbuphy/snout/security/advisories/new
+    about: >
+      A vulnerability — anything that lets a crafted folder make snout crash, hang, show wrong
+      data, or delete more than was confirmed. Please report it privately, not as a public issue.

@@ -1,0 +1,27 @@
+name: Feature request
+description: Something snout should do, or should do differently.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The situation, more than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+    validations:
+      required: true
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: The rules of the project
+      description: >-
+        snout writes no logs, history or settings, and makes no network connections. An idea that
+        needs one of these is still worth hearing — say how it could ask first and default to off.
+      options:
+        - label: This can be done without snout writing anything, or reaching the network, unasked.
+          required: true

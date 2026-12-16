@@ -4,6 +4,38 @@ All notable changes to snout are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [SemVer](https://semver.org/).
 
+## [0.2.1] — 2026-12-16
+
+### Fixed
+
+- **A rescan or a removed location no longer keeps its tree in memory.**
+  Rescanning a location built a new tree and left the old one — every node,
+  every name — allocated until the app quit: on a disk with a million
+  entries, about 200 MB per rescan. A tree that is replaced is given back
+  now, its names first and then every 4 MB block of nodes it filled alone.
+- The two buttons that appear on a location's row in the sidebar, Rescan
+  and ✕, were made only while the row was hovered — and the row stopped
+  counting as hovered the moment the pointer was over one of them. They
+  blinked with every other frame, and every other click fell through to
+  the row. They are steady now, and every click lands.
+- `Esc` closed the contents window and zoomed the map out one level in the
+  same keystroke. It now closes the window and nothing else.
+
+### Changed
+
+- The self-test sends `⌘`-shortcuts the way a window on macOS does, with
+  `mac_cmd` set. It did not: the shorthand it used was never resolved, so
+  `⌘F`, `⌘↑` and `⌘R` had never been tested by it. New checks drive a
+  rescan from `⌘R`, one from the location's own button, and the removal of
+  a location, all with real clicks and keystrokes, and count that nothing
+  of the replaced trees is left. 166 checks, up from 104.
+
+### Added
+
+- A bug report form, a feature request form and a checklist for pull
+  requests. Private vulnerability reporting is on: the form `SECURITY.md`
+  points to exists now.
+
 ## [0.2.0] — 2026-12-16
 
 ### Changed

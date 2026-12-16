@@ -119,6 +119,7 @@ are welcome.
 | Open a file | double-click — it asks first |
 | Actions | right-click: Open, Reveal in Finder, Copy path, Move to Trash… |
 | Rescan | `⌘R` |
+| Rescan or remove one location | hover its row in the sidebar and click ↻ or ✕ |
 | Scan something | drop a folder anywhere on the window, or pick it in the sidebar |
 | See what a dotted block holds | hover it |
 
@@ -251,7 +252,8 @@ keystrokes through the GUI library's own input pipeline — no window, no
 screen-recording permission, and the pass CI runs on every change; and **in a
 window**, for a screenshot of every step in `target/selftest/`. Both go
 through scanning, zooming, searching, the context menu, both confirmation
-dialogs, a real move-to-Trash and the contents browser. Every pass moves one
+dialogs, a real move-to-Trash, the contents browser, a rescan and the
+removal of a location. Every pass moves one
 file of the demo disk to your Trash and puts it back right after, so nothing
 is left behind. The off-screen pass alone: `snout --selftest --headless
 DemoDisk`.

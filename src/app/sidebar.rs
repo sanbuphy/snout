@@ -382,6 +382,18 @@ fn location_row(
     let height = if volume.is_some() { 62.0 } else { ROW2 };
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    // The pointer over the row, over its two buttons included. `hovered()`
+    // alone is false there — the button on top is what is hovered — and the
+    // buttons are only made while the row is hovered: on `hovered()` alone
+    // they would be made every other frame, and let every other click
+    // through to the row. The pointer's position rules first — the layer
+    // lookup, which says whether anything is on top of the row, is not free.
+    let hovered = resp.hovered()
+        || (ui
+            .ctx()
+            .input(|i| i.pointer.latest_pos())
+            .is_some_and(|p| rect.contains(p))
+            && ui.rect_contains_pointer(rect));
     // on the grey of a selected row the quieter greys would not read
     let (weak, faint) = if selected {
         (pal.text, pal.text_weak)
@@ -390,7 +402,6 @@ fn location_row(
     };
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
-        let hovered = resp.hovered();
         gfx::row_background(ui, rect, selected, hovered);
         // line 1: the place, and how big it is (its two actions while hovered)
         let y1 = rect.top() + 16.0;
@@ -505,26 +516,37 @@ fn location_row(
     let resp = resp
         .on_hover_text(tip)
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    super::hit("location-row", rect);
     if resp.clicked() {
         actions.push(LocAction::View(node));
     }
-    if resp.hovered() {
+    if hovered {
         let id = ui.id().with(("location", rid));
         let y = rect.top() + 16.0;
+        let rescan_at = Pos2::new(rect.right() - 32.0, y);
+        super::hit(
+            "location-rescan",
+            Rect::from_center_size(rescan_at, Vec2::splat(20.0)),
+        );
         if row_button(
             ui,
             id.with("rescan"),
-            Pos2::new(rect.right() - 32.0, y),
+            rescan_at,
             Icon::Refresh,
             "Rescan this location  ⌘R",
             pal,
         ) {
             actions.push(LocAction::Rescan(rid));
         }
+        let remove_at = Pos2::new(rect.right() - 12.0, y);
+        super::hit(
+            "location-remove",
+            Rect::from_center_size(remove_at, Vec2::splat(20.0)),
+        );
         if row_button(
             ui,
             id.with("remove"),
-            Pos2::new(rect.right() - 12.0, y),
+            remove_at,
             Icon::Close,
             "Remove this location from the window",
             pal,

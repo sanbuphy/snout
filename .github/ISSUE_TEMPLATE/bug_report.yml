@@ -1,0 +1,72 @@
+name: Bug report
+description: Something went wrong — a crash, a hang, a wrong number, a folder missing from the map.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Two things before you start:
+
+        - **Check that none of your own paths, user names or file names is in what you paste** —
+          in a screenshot, in a log line, in the output of a command. Replace them (`~/Projects/…`).
+        - If it lets a crafted folder delete more than you confirmed, or is a security problem in
+          any other way, please [report it privately](https://github.com/sanbuphy/snout/security/advisories/new)
+          instead of opening a public issue.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be reproduced?
+      placeholder: |
+        1. Scan …
+        2. Right-click …
+        3. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: The output of `snout --version`
+      placeholder: snout 0.2.1
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: The Mac
+      description: The chip and the macOS version — *System Settings → General → About*.
+      placeholder: Apple M2, macOS 15.1
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: What was scanned?
+      options:
+        - A whole disk
+        - My home folder
+        - A folder inside it
+        - An external or network disk
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: wrong-number
+    attributes:
+      label: If a size looked wrong
+      description: >-
+        What snout showed, and what `du -l -s` printed for the same folder — it counts in
+        512-byte blocks, so multiply by 512 to get bytes.
+  - type: textarea
+    id: trace
+    attributes:
+      label: The diagnostic trace, if there is one
+      description: >-
+        Run it once as `SNOUT_DEBUG=1 snout …` and paste what it printed on stderr.
+        **It contains the paths you scanned** — read it before posting.

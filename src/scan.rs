@@ -113,10 +113,15 @@ const CHUNK: usize = 65_536;
 /// size. A plain `Vec` has to be moved whole each time it outgrows its
 /// space; for a disk with millions of entries that is hundreds of megabytes
 /// copied in one go, on the interface thread, in the middle of a scan. A
-/// chunk is never moved: growing is adding one.
+/// chunk is never moved: growing is adding one — and a chunk whose last
+/// node has died is given back, which is what keeps a rescan from leaving
+/// the tree it replaced behind.
 #[derive(Clone, Debug, Default)]
 pub struct Nodes {
     chunks: Vec<Box<[Node]>>,
+    /// how many nodes in each chunk have not died; an empty chunk is one
+    /// that was given back
+    alive: Vec<u32>,
     len: usize,
 }
 
@@ -129,6 +134,7 @@ impl Nodes {
         self.reserve(1);
         let i = self.len;
         self.chunks[i / CHUNK][i % CHUNK] = node;
+        self.alive[i / CHUNK] += 1;
         self.len = i + 1;
     }
 
@@ -137,9 +143,54 @@ impl Nodes {
         while self.len + n > self.chunks.len() * CHUNK {
             self.chunks
                 .push(vec![Node::default(); CHUNK].into_boxed_slice());
+            self.alive.push(0);
         }
     }
+
+    /// Bookkeeping for a node that died, so that its chunk can be given
+    /// back once nothing in it is alive.
+    fn died(&mut self, i: usize) {
+        let alive = &mut self.alive[i / CHUNK];
+        assert!(*alive > 0, "node {i} died twice");
+        *alive -= 1;
+    }
+
+    /// Give back every chunk that no node is alive in. The chunk new nodes
+    /// go into is kept whatever it holds. Must not run while anything still
+    /// reads the dead nodes in those chunks — their names, their links.
+    fn reap(&mut self) {
+        // chunks before this one are complete; this one is being filled
+        let filling = self.len / CHUNK;
+        for c in 0..filling.min(self.chunks.len()) {
+            if self.alive[c] == 0 && !self.chunks[c].is_empty() {
+                self.chunks[c] = Box::default();
+            }
+        }
+    }
+
+    /// Chunks that are still held — what the nodes take in memory.
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        self.chunks.iter().filter(|c| !c.is_empty()).count()
+    }
 }
+
+/// What an index into a chunk that was given back reads as: a dead node
+/// with no name and no links, like any other node nobody needs any more.
+static GONE: Node = Node {
+    name: String::new(),
+    size: 0,
+    files: 0,
+    dirs: 0,
+    is_dir: false,
+    is_root: false,
+    dead: true,
+    kind: Kind::Other,
+    parent: Link::NONE,
+    first_child: Link::NONE,
+    last_child: Link::NONE,
+    next_sibling: Link::NONE,
+};
 
 impl std::ops::Index<usize> for Nodes {
     type Output = Node;
@@ -150,7 +201,12 @@ impl std::ops::Index<usize> for Nodes {
             "node {i} does not exist: there are {}",
             self.len
         );
-        &self.chunks[i / CHUNK][i % CHUNK]
+        let chunk = &self.chunks[i / CHUNK];
+        if chunk.is_empty() {
+            &GONE
+        } else {
+            &chunk[i % CHUNK]
+        }
     }
 }
 
@@ -161,7 +217,12 @@ impl std::ops::IndexMut<usize> for Nodes {
             "node {i} does not exist: there are {}",
             self.len
         );
-        &mut self.chunks[i / CHUNK][i % CHUNK]
+        let chunk = &mut self.chunks[i / CHUNK];
+        assert!(
+            !chunk.is_empty(),
+            "node {i} is gone: its chunk was given back"
+        );
+        &mut chunk[i % CHUNK]
     }
 }
 
@@ -357,7 +418,33 @@ impl Arena {
                 stack.push(x);
                 c = self.nodes[x as usize].next_sibling;
             }
+            self.nodes.died(i as usize);
         }
+    }
+
+    /// Take a whole tree out of the live tree, the way a rescan or a
+    /// removed location does, and give back what it held: every name at
+    /// once, then every chunk no live node is in. Nothing may point into
+    /// the tree afterwards — history, focus, lists are pruned first — since
+    /// an index into a chunk that goes back reads as gone.
+    pub fn kill_tree(&mut self, root: u32) {
+        let mut stack = vec![root];
+        while let Some(i) = stack.pop() {
+            // read before writing: a tree that is already gone is in no chunk
+            if self.nodes[i as usize].dead {
+                continue;
+            }
+            let n = &mut self.nodes[i as usize];
+            n.dead = true;
+            n.name = String::new();
+            let mut c = n.first_child;
+            while let Some(x) = c.get() {
+                stack.push(x);
+                c = self.nodes[x as usize].next_sibling;
+            }
+            self.nodes.died(i as usize);
+        }
+        self.nodes.reap();
     }
 }
 
@@ -1385,6 +1472,93 @@ mod tests {
         assert_eq!(Link::new(7).get(), Some(7));
         assert_eq!(Link::NONE.get(), None);
         assert!(Link::new(1).is_some() && Link::NONE.is_none());
+    }
+
+    /// A tree of `n` one-byte files in folders of a thousand.
+    fn big_tree(a: &mut Arena, name: &str, n: usize) -> u32 {
+        let root = a.add_root(Path::new(name));
+        let mut folder = root;
+        for i in 0..n {
+            if i % 1000 == 0 {
+                folder = a.insert(root, format!("d{i}"), 0, true);
+            }
+            a.insert(folder, format!("f{i}"), 1, false);
+        }
+        root
+    }
+
+    #[test]
+    fn a_killed_tree_gives_its_chunks_back() {
+        let mut a = Arena::new();
+        let root = big_tree(&mut a, "/gone", 70_000);
+        let len = a.nodes.len();
+        assert_eq!(a.nodes.held(), 2, "more nodes than one chunk holds");
+        a.kill_tree(root);
+        // the full chunk went back; the one new nodes go into stays
+        assert_eq!(a.nodes.held(), 1);
+        assert_eq!(a.nodes.len(), len, "an index is never used twice");
+        for i in 0..len {
+            let n = &a.nodes[i];
+            assert!(n.dead, "{i}");
+            assert!(n.name.is_empty(), "{i}");
+        }
+        // a new tree goes on from where the old one ended
+        let new = big_tree(&mut a, "/new", 3);
+        assert_eq!(new as usize, len);
+        assert_eq!(a.nodes[new as usize].size, 3);
+        // killing what is already gone does nothing
+        a.kill_tree(root);
+        assert_eq!(a.nodes.held(), 1);
+    }
+
+    #[test]
+    fn a_chunk_stays_while_any_tree_in_it_lives() {
+        let mut a = Arena::new();
+        let first = a.add_root(Path::new("/first"));
+        let second = a.add_root(Path::new("/second"));
+        // the two trees take turns, so they share every chunk
+        for i in 0..70_000usize {
+            let under = if i % 2 == 0 { first } else { second };
+            a.insert(under, format!("f{i}"), 1, false);
+        }
+        assert_eq!(a.nodes.held(), 2);
+        a.kill_tree(first);
+        assert_eq!(a.nodes.held(), 2, "the other tree is still in them");
+        assert!(!a.nodes[second as usize].dead);
+        assert_eq!(a.nodes[second as usize].size, 35_000);
+        assert_eq!(a.child_list(second).len(), 35_000);
+        assert_eq!(
+            a.child_list(second)
+                .iter()
+                .filter(|&&i| a.nodes[i as usize].dead)
+                .count(),
+            0
+        );
+        a.kill_tree(second);
+        assert_eq!(a.nodes.held(), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "its chunk was given back")]
+    fn writing_into_a_given_back_chunk_is_a_bug() {
+        let mut a = Arena::new();
+        let root = big_tree(&mut a, "/gone", 70_000);
+        a.kill_tree(root);
+        a.nodes[5].size = 1;
+    }
+
+    #[test]
+    fn what_the_bin_took_is_not_counted_again() {
+        let mut a = Arena::new();
+        let root = a.add_root(Path::new("/x"));
+        let gone = a.insert(root, "gone".into(), 10, true);
+        let kept = a.insert(root, "kept".into(), 5, false);
+        a.insert(gone, "inner".into(), 10, false);
+        a.remove_subtree(root, gone);
+        assert!(a.nodes[gone as usize].dead);
+        assert!(!a.nodes[kept as usize].dead);
+        a.kill_tree(root);
+        assert!(a.nodes[kept as usize].dead);
     }
 
     #[test]

@@ -3091,7 +3091,7 @@ dependencies = [
 
 [[package]]
 name = "snout"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aho-corasick",
  "bitflags 2.13.2",

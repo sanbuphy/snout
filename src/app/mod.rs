@@ -1157,8 +1157,11 @@ impl App {
         self.lists_stale = true;
         self.search_stale = true;
         self.lists_at = a_second_ago();
+        self.retire(old_node);
     }
 
+    /// Take a location out of the list: its scan stops, the view leaves its
+    /// tree if it was in it, and the tree is given back.
     pub fn remove_root(&mut self, rid: u64) {
         let Some(pos) = self.roots.iter().position(|r| r.rid == rid) else {
             return;
@@ -1199,6 +1202,21 @@ impl App {
         self.lists_stale = true;
         self.search_stale = true;
         self.lists_at = a_second_ago();
+        self.retire(r_node);
+    }
+
+    /// Give back the tree a rescan or a removed location leaves behind. The
+    /// history and the view have been taken out of it already; the rest —
+    /// a menu, a dialog, the contents window — closes itself when it meets
+    /// a dead node, and the lists are rebuilt before the next frame is drawn.
+    fn retire(&mut self, root: u32) {
+        self.arena.kill_tree(root);
+        // the contents window keeps a history of its own
+        if let Some(l) = &mut self.list_view {
+            l.nav.retain(|n| !self.arena.nodes[*n as usize].dead);
+        }
+        // what was laid out for those folders is not worth keeping
+        self.cache.clear();
     }
 
     /// Drop every directory index entry inside `root_node`'s subtree.
@@ -1927,8 +1945,10 @@ impl App {
             self.sidebar_hidden = !self.sidebar_hidden;
             ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::COMMAND, Key::S));
         }
-        // Esc closes the Contents window first, as it closes a sheet
-        if escape && self.list_view.is_some() && !menu_open {
+        // Esc closes the Contents window first, as it closes a sheet — and
+        // does only that: the map stays where it is
+        let closed_list = escape && self.list_view.is_some() && !menu_open;
+        if closed_list {
             self.list_view = None;
             ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         }
@@ -1979,7 +1999,7 @@ impl App {
             }
             return;
         }
-        if escape || backspace || up {
+        if (escape && !closed_list) || backspace || up {
             ctx.input_mut(|i| {
                 i.consume_key(Modifiers::NONE, Key::Escape);
                 i.consume_key(Modifiers::NONE, Key::Backspace);
