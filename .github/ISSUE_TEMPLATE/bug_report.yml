@@ -33,7 +33,8 @@ body:
     id: version
     attributes:
       label: The output of `snout --version`
-      placeholder: snout 0.2.1
+      description: >-
+        For the app bundle, in Terminal: `/Applications/snout.app/Contents/MacOS/snout --version`
     validations:
       required: true
   - type: input
