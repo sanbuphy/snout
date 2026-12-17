@@ -1,6 +1,6 @@
 [package]
 name = "snout"
-version = "0.2.3"
+version = "0.3.0"
 edition = "2021"
 # the oldest Rust that builds the crate; CI builds with exactly this one
 rust-version = "1.95"

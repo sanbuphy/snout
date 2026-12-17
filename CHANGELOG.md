@@ -4,7 +4,12 @@ All notable changes to snout are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] — 2026-12-17
+
+The interface is on egui 0.38. The map has themes, the keyboard reaches the
+map, its menus and its windows, and the documentation has a site at
+<https://sanbuphy.github.io/snout/>. `snout --demo` shows a disk made up in
+memory, to try snout on.
 
 ### Added
 
@@ -46,7 +51,6 @@ All notable changes to snout are documented here. The format follows
   records that window, and nothing else on screen. None of it is in the way
   in normal use: the pointer a scene moves is one snout draws itself, and
   nothing is sent to the system.
-
 - **The Finder's keys over the map.** `Space` is Quick Look: macOS's own
   panel shows the file or folder under the pointer, without opening it. `⌘C`
   puts it on the clipboard as the Finder's *Copy* does, to be pasted into a
@@ -538,6 +542,7 @@ First public release.
   `scripts/selftest.py` drives the real GUI through 21 checks and takes
   screenshots.
 
+[0.3.0]: https://github.com/sanbuphy/snout/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/sanbuphy/snout/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/sanbuphy/snout/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/sanbuphy/snout/compare/v0.2.0...v0.2.1
