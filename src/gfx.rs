@@ -236,14 +236,55 @@ pub enum Button {
 /// A push button of macOS, 24 pt tall: the text in the body size, 10 pt of
 /// air on each side, and never less than `min_w` (52 pt by default) wide.
 pub fn push_button_min(ui: &mut egui::Ui, text: &str, kind: Button, min_w: f32) -> Response {
+    button(
+        ui,
+        text,
+        kind,
+        min_w,
+        metrics::CONTROL,
+        theme::size::BODY,
+        20.0,
+    )
+}
+
+/// A push button of macOS, 24 pt tall and the system's least width.
+pub fn push_button(ui: &mut egui::Ui, text: &str, kind: Button) -> Response {
+    push_button_min(ui, text, kind, 52.0)
+}
+
+/// The same button in the small size — 20 pt tall, its title a size smaller
+/// — for a strip that is 24 pt tall: the status bar.
+pub fn small_button(ui: &mut egui::Ui, text: &str, kind: Button) -> Response {
+    button(
+        ui,
+        text,
+        kind,
+        44.0,
+        metrics::CONTROL_SMALL,
+        theme::size::CALL_OUT,
+        16.0,
+    )
+}
+
+/// A push button: `height` tall, its title in `text_size`, `pad` of air in
+/// all, and never less than `min_w` wide.
+fn button(
+    ui: &mut egui::Ui,
+    text: &str,
+    kind: Button,
+    min_w: f32,
+    height: f32,
+    text_size: f32,
+    pad: f32,
+) -> Response {
     let pal = palette_for(ui.visuals().dark_mode);
-    let font = FontId::new(theme::size::BODY, egui::FontFamily::Proportional);
+    let font = FontId::new(text_size, egui::FontFamily::Proportional);
     // no colour of its own: the title takes the one the button's kind gives
     // it below — white on the accent, red for what cannot be undone
     let g = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER);
-    let size = Vec2::new((g.size().x + 20.0).max(min_w), metrics::CONTROL);
+    let size = Vec2::new((g.size().x + pad).max(min_w), height);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if !ui.is_rect_visible(rect) {
         return resp;
@@ -262,11 +303,6 @@ pub fn push_button_min(ui: &mut egui::Ui, text: &str, kind: Button, min_w: f32) 
     );
     p.galley(rect.center() - g.size() / 2.0, g, text);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// A push button, as `push_button_min` with the system's least width.
-pub fn push_button(ui: &mut egui::Ui, text: &str, kind: Button) -> Response {
-    push_button_min(ui, text, kind, 52.0)
 }
 
 /// The same button, greyed out and inert while `enabled` is false.

@@ -27,6 +27,8 @@ macOS keeps a few folders to itself — `~/Library/Mail`, Time Machine backups,
 other users' homes. Let snout have **Full Disk Access** in *System Settings →
 Privacy & Security*, then rescan with `⌘R`. Running the binary from a terminal?
 It is the terminal that needs it. [Scanning](../guide/scanning) says more.
+If macOS asks whether snout may access Documents, the Desktop or Downloads,
+answer **Allow** — the scan waits for it.
 
 ## Where does "System Data" come from?
 

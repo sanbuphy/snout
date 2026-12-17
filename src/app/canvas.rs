@@ -879,7 +879,10 @@ fn tooltip(app: &App, node: u32, frac: f64, roster: &[(String, u64)]) -> Tip {
 
 fn placeholder(ctx: &egui::Context, p: &egui::Painter, canvas: Rect, app: &App, pal: &Palette) {
     let text = match app.current {
-        Some(c) if app.arena.nodes[c as usize].first_child.is_none() => "This folder is empty.",
+        // a place being read, or one that could not be, is not "empty"
+        Some(c) if app.arena.nodes[c as usize].first_child.is_none() => {
+            app.nothing_here().unwrap_or("This folder is empty.")
+        }
         Some(_) if !app.show_files => {
             "Only folders are shown — turn on “Show Files” to see their contents."
         }

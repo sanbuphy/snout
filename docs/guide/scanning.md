@@ -30,11 +30,26 @@ arrived so far. The map fills in as the disk is read: the map *is* the progress
 bar. On a whole-disk scan the status line also estimates how far along it is,
 as a share of the used space.
 
+A scan can read nothing for a while and be none the worse for it: a disk
+waking up, or — most often — macOS asking whether snout may read a folder it
+keeps to itself. That is how the first scan of Documents, of the Desktop, of
+Downloads or of a disk on the network begins, and the scan is held until the
+question is answered. snout does not stop a scan on its own. After two seconds
+without a new entry the status bar says what the scan is waiting for —
+*Waiting for ~/Documents to answer · 5 s* — and after eight it names the
+reason that is most often the case. Answer the dialog, and the scan goes on
+by itself.
+
 ## Rescan, or take a location out
 
 Hover a location's row in the sidebar: **↻** reads it again, **✕** takes it out
 of the window. `⌘R` rescans the location on screen. A rescan replaces the old
 tree; a location taken out is forgotten. Nothing is written either way.
+
+**Stop**, in the status bar while a scan runs — or *Stop Scan* in the File
+menu — ends the scan where it is. What was read stays, as part of the place,
+and the status bar goes on saying that the scan was stopped, with **Rescan**
+beside it, until the place is read again.
 
 ## Folders snout cannot read
 

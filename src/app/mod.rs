@@ -50,8 +50,18 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How long a status / error notice stays on screen.
 const NOTICE_SECS: u64 = 9;
-/// A scan whose tree stops growing for this long is treated as stalled.
+/// A scan that has read nothing for this long is stopped — where nobody is
+/// at the window to answer macOS or to press Stop: a check, a bench, a scene.
+/// With somebody there a scan is never stopped on its own: it may be held
+/// by macOS until they answer its question about access, which is how the
+/// first scan of Documents, of the Desktop or of a disk on the network
+/// begins, and it goes on by itself once they have.
 const STALL_SECS: u64 = 30;
+/// How long a scan must have read nothing before the status bar says what
+/// it is waiting for, and how long before it names the reason that is most
+/// often the case.
+const WAIT_SHOW: Duration = Duration::from_secs(2);
+const WAIT_HINT: Duration = Duration::from_secs(8);
 /// How long the window waits for everything it is drawn with before it opens
 /// without it.
 const SHOW_TIMEOUT: Duration = Duration::from_millis(800);
@@ -177,8 +187,32 @@ pub struct Volume {
 
 pub enum RootStatus {
     Scanning,
-    Done { ms: u128, errors: u64 },
+    Done {
+        ms: u128,
+        errors: u64,
+    },
+    /// stopped before it was done — by Stop, or by the rule for a window
+    /// nobody is at. What was read is kept, as part of the place.
     Cancelled,
+}
+
+/// What a search has to go on, where that is not the whole of every place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchScope {
+    /// a scan is still reading: what is not in the tree yet may still match
+    Reading,
+    /// a scan was stopped: what it did not get to is not searched
+    Stopped,
+}
+
+/// A scan that has read nothing for a while: since when, and what the scans
+/// had read and the tree held when they stopped moving — either moving
+/// counts as reading.
+#[derive(Clone, Copy)]
+struct Stall {
+    since: Instant,
+    progress: u64,
+    version: u64,
 }
 
 pub struct Root {
@@ -561,10 +595,24 @@ pub struct App {
     // notices
     pub status: Option<(String, Instant)>,
     pub error: Option<(String, Instant)>,
+    /// what the last frame said in the status bar — its line, and the line
+    /// of a scan that was stopped — and under the search field: for a check
+    /// to read
+    pub status_shown: Option<String>,
+    pub stopped_shown: Option<String>,
+    pub search_shown: Option<String>,
     pub path_input: String,
     title: String,
     last_panic_count: usize,
-    stall_since: Option<(u64, Instant)>,
+    /// the scans have read nothing since — see `watchdog`
+    stall: Option<Stall>,
+    /// how long a scan reads nothing before the status bar says so, and
+    /// before it suggests the permission dialog: what a check shortens
+    wait_show: Duration,
+    wait_hint: Duration,
+    /// nobody is at the window — a check, a bench, a scene — so a scan that
+    /// reads nothing for `STALL_SECS` is stopped, and not waited on
+    pub unattended: bool,
 
     pub selftest: Option<selftest::Selftest>,
 }
@@ -674,10 +722,16 @@ impl App {
             fonts_dirty: true,
             status: None,
             error: None,
+            status_shown: None,
+            stopped_shown: None,
+            search_shown: None,
             path_input: String::new(),
             title: String::new(),
             last_panic_count: 0,
-            stall_since: None,
+            stall: None,
+            wait_show: WAIT_SHOW,
+            wait_hint: WAIT_HINT,
+            unattended: opts.selftest,
             sys_fonts: None,
             sys_font_rx,
             selftest: if opts.selftest {
@@ -1244,6 +1298,13 @@ impl App {
     // -- root management ----------------------------------------------------
 
     pub fn add_root(&mut self, path: PathBuf) {
+        self.add_location(path, false);
+    }
+
+    /// A location to the window, and its scan. With `silent` the scan is one
+    /// that reads nothing and never ends until it is stopped: what the
+    /// self-test starts, to see what the window does while a scan waits.
+    fn add_location(&mut self, path: PathBuf, silent: bool) {
         if self.demo_mode {
             self.go_in_demo(&path);
             return;
@@ -1315,7 +1376,11 @@ impl App {
         let node = self.arena.add_root(&p);
         self.dir_index.insert_root(&p, node);
         let volume = volume_info(&p);
-        let handle = scan::spawn(p.clone(), self.tx.clone());
+        let handle = if silent {
+            scan::spawn_silent(self.tx.clone())
+        } else {
+            scan::spawn(p.clone(), self.tx.clone())
+        };
         let scan_id = handle.scan_id;
         let rid = self.rid_counter;
         self.rid_counter += 1;
@@ -1539,7 +1604,7 @@ impl App {
             .retain(|idx| !is_under(nodes, Some(idx), root_node));
     }
 
-    fn any_scanning(&self) -> bool {
+    pub fn any_scanning(&self) -> bool {
         self.roots
             .iter()
             .any(|r| matches!(r.status, RootStatus::Scanning))
@@ -1667,6 +1732,11 @@ impl App {
                         .find(|r| r.scan_id == scan_id && matches!(r.status, RootStatus::Scanning))
                     {
                         r.status = RootStatus::Cancelled;
+                    }
+                    // stopped with nothing else running: what was held back
+                    // is for a folder that never came
+                    if self.scan_to_root.is_empty() {
+                        self.feed.finish_waiting();
                     }
                     changed = true;
                 }
@@ -1995,6 +2065,26 @@ fn enter_largest<T>(
     v.insert(at, make());
     v.truncate(cap);
     true
+}
+
+/// A path as the window says it: under `home` as `~`, and cut with an
+/// ellipsis past `max` characters. `home` is a folder and not the start of
+/// a name: beside a home folder `sam` there can be a `samantha`, not under it.
+fn shown_path_from(home: Option<&Path>, p: &Path, max: usize) -> String {
+    let under = home
+        .filter(|h| !h.as_os_str().is_empty())
+        .and_then(|h| p.strip_prefix(h).ok());
+    let s = match under {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => p.display().to_string(),
+    };
+    shorten(&s, max)
+}
+
+fn shown_path(p: &Path) -> String {
+    let home = std::env::var_os("HOME");
+    shown_path_from(home.as_deref().map(Path::new), p, 64)
 }
 
 fn is_under(nodes: &scan::Nodes, node: Option<u32>, ancestor: u32) -> bool {
@@ -3247,6 +3337,9 @@ impl App {
         match action {
             Action::About => crate::menu::show_about(),
             Action::Rescan => self.rescan_shown(),
+            Action::StopScan => {
+                self.stop_scans(|_| true);
+            }
             Action::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
             Action::Fullscreen => {
                 let on = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -3296,47 +3389,184 @@ impl App {
         }
     }
 
-    /// A scan whose tree stops growing for `STALL_SECS` is cancelled and
-    /// reported, instead of an eternal spinner.
+    /// How much the scans have read between them. What the number is does
+    /// not matter, only whether it moves.
+    fn scan_progress(&self) -> u64 {
+        self.scanners
+            .values()
+            .map(scan::ScannerHandle::progress)
+            .sum()
+    }
+
+    /// Keep an eye on the scans. One that goes on reading nothing is left
+    /// alone where somebody is at the window: it may be held by macOS until
+    /// that somebody answers its question about access — which is how the
+    /// first scan of Documents, of the Desktop or of a disk on the network
+    /// begins — and it goes on by itself the moment they do. The status bar
+    /// says what it is waiting for, with a Stop. Where nobody is
+    /// (`unattended`), it is stopped after `STALL_SECS`, so that a check, a
+    /// bench or a scene cannot hang on a disk.
+    ///
+    /// What counts as reading is the scans' own word (`scan::Pulse`), not
+    /// the tree's growth: a folder is sent as it is read, but a scan can be
+    /// alive with nothing new reaching the tree.
     fn watchdog(&mut self) {
-        if self.any_scanning() {
-            match self.stall_since {
-                Some((v, t)) if v == self.tree_version => {
-                    if t.elapsed() > Duration::from_secs(STALL_SECS) {
-                        let stalled: Vec<u64> = self
-                            .roots
-                            .iter()
-                            .filter(|r| matches!(r.status, RootStatus::Scanning))
-                            .map(|r| r.scan_id)
-                            .collect();
-                        for id in stalled {
-                            if let Some(h) = self.scanners.remove(&id) {
-                                h.cancel();
-                            }
-                            self.scan_to_root.remove(&id);
-                            if let Some(r) = self.roots.iter_mut().find(|r| r.scan_id == id) {
-                                r.status = RootStatus::Cancelled;
-                            }
-                        }
-                        self.stall_since = None;
-                        self.show_error(format!(
-                            "The scan stopped making progress for {STALL_SECS}s and was cancelled. Use Rescan to retry."
-                        ));
-                    }
-                }
-                _ => self.stall_since = Some((self.tree_version, Instant::now())),
+        if !self.any_scanning() {
+            self.stall = None;
+            return;
+        }
+        let progress = self.scan_progress();
+        let version = self.tree_version;
+        let stalled_for = self
+            .stall
+            .filter(|s| s.progress == progress && s.version == version)
+            .map(|s| s.since.elapsed());
+        match stalled_for {
+            Some(waited) if self.unattended && waited > Duration::from_secs(STALL_SECS) => {
+                let stopped = self.stop_scans(|_| true);
+                self.show_error(format!(
+                    "The scan of {} read nothing for {STALL_SECS} s and was stopped.",
+                    self.place_names(&stopped)
+                ));
             }
-        } else {
-            self.stall_since = None;
+            Some(_) => {}
+            None => {
+                self.stall = Some(Stall {
+                    since: Instant::now(),
+                    progress,
+                    version,
+                })
+            }
         }
     }
 
+    /// How long the scans have read nothing — once it is long enough to
+    /// say so in the status bar.
+    fn scan_wait(&self) -> Option<Duration> {
+        let stall = self.stall?;
+        // only a stall that is still the case — the frame's own look at it,
+        // for the watchdog runs after the frame is drawn
+        if stall.progress != self.scan_progress() || stall.version != self.tree_version {
+            return None;
+        }
+        let waited = stall.since.elapsed();
+        (waited >= self.wait_show).then_some(waited)
+    }
+
+    /// What the scans are reading now, for the status bar: the one folder
+    /// they are all in, as the window shows paths.
+    fn scan_waiting_on(&self) -> Option<String> {
+        let mut busy: Vec<PathBuf> = self.scanners.values().flat_map(|h| h.busy()).collect();
+        let first = busy.pop()?;
+        let mut common = first;
+        for p in &busy {
+            while !p.starts_with(&common) {
+                common = common.parent()?.to_path_buf();
+            }
+        }
+        Some(shown_path(&common))
+    }
+
+    /// Stop the scans that `pick` chooses, before they are done. What was
+    /// read stays, as part of the place, and the status bar offers to read
+    /// it again. Returns the locations that were stopped.
+    pub fn stop_scans(&mut self, pick: impl Fn(&Root) -> bool) -> Vec<u64> {
+        let ids: Vec<u64> = self
+            .roots
+            .iter()
+            .filter(|r| matches!(r.status, RootStatus::Scanning) && pick(r))
+            .map(|r| r.scan_id)
+            .collect();
+        for id in &ids {
+            if let Some(h) = self.scanners.remove(id) {
+                h.cancel();
+            }
+            self.scan_to_root.remove(id);
+        }
+        let mut stopped = Vec::new();
+        for r in &mut self.roots {
+            if ids.contains(&r.scan_id) && matches!(r.status, RootStatus::Scanning) {
+                r.status = RootStatus::Cancelled;
+                stopped.push(r.rid);
+            }
+        }
+        // with no scan running, no batch held back can be applied any more
+        if self.scan_to_root.is_empty() {
+            self.feed.finish_waiting();
+        }
+        self.stall = None;
+        stopped
+    }
+
+    /// What to say of the view when it holds nothing and "empty" would be
+    /// wrong: a place still being read — or waiting to be — one whose scan
+    /// was stopped before anything of it came, or one that could not be
+    /// read at all. `None` when the folder on screen is simply empty.
+    pub fn nothing_here(&self) -> Option<&'static str> {
+        let c = self.current?;
+        if self.arena.nodes[c as usize].first_child.is_some() {
+            return None;
+        }
+        let r = self.roots.iter().find(|r| r.node == c)?;
+        match &r.status {
+            RootStatus::Scanning => Some("Reading this folder…"),
+            RootStatus::Cancelled => Some(
+                "The scan was stopped before anything of this folder was read — Rescan is in the status bar.",
+            ),
+            RootStatus::Done { errors, .. } if *errors > 0 => Some(
+                "This folder could not be read — see Privacy & Security in System Settings, then rescan (⌘R).",
+            ),
+            RootStatus::Done { .. } => None,
+        }
+    }
+
+    /// What a search has to go on where that is not the whole of every
+    /// place: a scan still reading, or one that was stopped.
+    pub fn search_scope(&self) -> Option<SearchScope> {
+        if self.any_scanning() {
+            Some(SearchScope::Reading)
+        } else {
+            self.stopped().next().map(|_| SearchScope::Stopped)
+        }
+    }
+
+    /// The locations whose scan was stopped before it was done.
+    pub fn stopped(&self) -> impl Iterator<Item = &Root> {
+        self.roots
+            .iter()
+            .filter(|r| matches!(r.status, RootStatus::Cancelled))
+    }
+
+    /// Read every stopped location again — what the status bar's Rescan does.
+    pub fn rescan_stopped(&mut self) {
+        let rids: Vec<u64> = self.stopped().map(|r| r.rid).collect();
+        for rid in rids {
+            self.rescan_root(rid);
+        }
+    }
+
+    /// The names of the locations `rids`, as one says them in a sentence.
+    fn place_names(&self, rids: &[u64]) -> String {
+        let names: Vec<String> = rids
+            .iter()
+            .filter_map(|rid| self.roots.iter().find(|r| r.rid == *rid))
+            .map(|r| shorten(&r.display_name(), 40))
+            .collect();
+        match names.len() {
+            0 => "the location".to_owned(),
+            1 => names[0].clone(),
+            n => format!("{} and {}", names[..n - 1].join(", "), names[n - 1]),
+        }
+    }
     /// The strip under the content area: what is being scanned or what is
-    /// shown, and on the right how much of it there is. Small text, as the
-    /// Finder's status bar is.
+    /// shown, and on the right how much of it there is — with, while a scan
+    /// runs, the way to stop it, and after one was stopped, the way to read
+    /// the place again. Small text, as the Finder's status bar is.
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette_for(ui.visuals().dark_mode);
         let small = theme::size::SMALL;
+        let mut stop = false;
+        let mut again = false;
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let scanning: Vec<(u64, u64, f64, Option<Volume>, bool)> = self
@@ -3352,6 +3582,14 @@ impl App {
                     )
                 })
                 .collect();
+            // the locations whose scan was stopped, and how much of each was read
+            let stopped: Vec<(String, u64)> = self
+                .stopped()
+                .map(|r| (r.display_name(), self.arena.nodes[r.node as usize].files))
+                .collect();
+            self.stopped_shown = None;
+            // what is said in whole where the line is cut off
+            let mut whole: Option<String> = None;
             let text = if !scanning.is_empty() {
                 let bytes: u64 = scanning.iter().map(|s| s.0).sum();
                 let files: u64 = scanning.iter().map(|s| s.1).sum();
@@ -3383,6 +3621,21 @@ impl App {
                         ));
                     }
                 }
+                // reading nothing for a while: say what it is waiting for.
+                // It is not stopped — it may be waiting for macOS, and for
+                // whoever is at the window to answer it
+                if let Some(waited) = self.scan_wait() {
+                    let place = self
+                        .scan_waiting_on()
+                        .unwrap_or_else(|| "the disk".to_owned());
+                    text = format!("Waiting for {place} to answer · {} s", waited.as_secs());
+                    if waited >= self.wait_hint {
+                        text.push_str(
+                            " — if macOS is asking whether snout may read your files, answer it and the scan goes on",
+                        );
+                    }
+                    whole = Some(text.clone());
+                }
                 ui.add(egui::Spinner::new().size(11.0).color(p.text_weak));
                 Some(text)
             } else if let Some((s, _)) = &self.status {
@@ -3395,7 +3648,12 @@ impl App {
             } else {
                 Some("Drop a folder anywhere to scan it".to_owned())
             };
+            self.status_shown = text.clone();
             if let Some(text) = text {
+                let tip = whole.unwrap_or_else(|| {
+                    "Nothing is ever written to disk: no logs, no history, no settings"
+                        .to_owned()
+                });
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(text)
@@ -3405,16 +3663,47 @@ impl App {
                     )
                     .truncate(),
                 )
-                .on_hover_text("Nothing is ever written to disk: no logs, no history, no settings");
+                .on_hover_text(tip);
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !scanning.is_empty() {
+                    let b = gfx::small_button(ui, "Stop", gfx::Button::Regular);
+                    hit("scan-stop", b.rect);
+                    stop = b
+                        .on_hover_text("Stop the scan — what was read so far stays")
+                        .clicked();
+                } else if !stopped.is_empty() {
+                    let b = gfx::small_button(ui, "Rescan", gfx::Button::Regular);
+                    hit("scan-rescan", b.rect);
+                    again = b
+                        .on_hover_text("Read the place again — ⌘R does the same")
+                        .clicked();
+                    let line = match stopped.as_slice() {
+                        [(name, files)] => format!(
+                            "Scan of {name} stopped · {} files read",
+                            human_count(*files)
+                        ),
+                        _ => format!("Scan of {} locations stopped", stopped.len()),
+                    };
+                    self.stopped_shown = Some(line.clone());
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(line)
+                                .size(small)
+                                .family(num())
+                                .color(p.warning),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(
+                        "Stopped before it was done: the map shows only part of it. Rescan reads the rest.",
+                    );
+                }
                 let panics = LAST_PANIC.lock().map(|p| p.count).unwrap_or(0);
                 if panics > self.last_panic_count {
                     self.last_panic_count = panics;
-                    self.show_error(
-                        "An internal error occurred — details are in the sidebar footer",
-                    );
+                    self.show_error("An internal error occurred — details are in the sidebar footer");
                 }
                 if panics > 0 {
                     ui.add(
@@ -3490,6 +3779,12 @@ impl App {
                 }
             });
         });
+        if stop {
+            self.stop_scans(|_| true);
+        }
+        if again {
+            self.rescan_stopped();
+        }
     }
 }
 
@@ -3510,6 +3805,34 @@ mod tests {
         assert!(matches!(Matcher::new("报告"), Matcher::Aho(_)));
         assert!(Matcher::new("报告").is_match("年度报告.final.pdf"));
         assert!(!Matcher::new("报告").is_match("report.pdf"));
+    }
+
+    #[test]
+    fn a_path_is_shown_from_the_home_folder_only_when_it_is_under_it() {
+        let home = Some(Path::new("/home/sam"));
+        assert_eq!(shown_path_from(home, Path::new("/home/sam"), 64), "~");
+        assert_eq!(
+            shown_path_from(home, Path::new("/home/sam/Documents"), 64),
+            "~/Documents"
+        );
+        // a folder whose name merely begins like the home's is not under it
+        assert_eq!(
+            shown_path_from(home, Path::new("/home/samantha"), 64),
+            "/home/samantha"
+        );
+        assert_eq!(
+            shown_path_from(None, Path::new("/home/sam"), 64),
+            "/home/sam"
+        );
+        assert_eq!(
+            shown_path_from(Some(Path::new("")), Path::new("/home/sam"), 64),
+            "/home/sam"
+        );
+        // and a long one is cut, with an ellipsis
+        assert_eq!(
+            shown_path_from(home, Path::new("/home/sam/Documents/Long Folder Name"), 20),
+            "~/Documents/Long Fo…"
+        );
     }
 
     #[test]

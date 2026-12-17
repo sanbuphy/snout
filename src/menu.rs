@@ -32,6 +32,7 @@ use crate::theme::{Style, ThemeMode};
 pub enum Action {
     About,
     Rescan,
+    StopScan,
     Close,
     Fullscreen,
     Undo,
@@ -132,6 +133,7 @@ struct State {
     merge: usize,
     fullscreen: bool,
     located: bool,
+    scanning: bool,
     /// a check is running in a window: the bar shows nothing then
     guarded: bool,
 }
@@ -219,6 +221,15 @@ unsafe fn build(mtm: MainThreadMarker) {
         "r",
         NSEventModifierFlags::Command,
         Action::Rescan,
+    ));
+    // alive only while a scan runs; the status bar's Stop is the same thing
+    file.addItem(&item(
+        mtm,
+        &target,
+        "Stop Scan",
+        "",
+        NSEventModifierFlags::empty(),
+        Action::StopScan,
     ));
     file.addItem(&separator(mtm));
     file.addItem(&item(
@@ -582,6 +593,7 @@ pub fn sync(app: &App, ctx: &egui::Context) {
             .unwrap_or(2),
         fullscreen: ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)),
         located: !app.roots.is_empty(),
+        scanning: app.any_scanning(),
         guarded: crate::app::selftest::in_a_window(),
     };
     if SHOWN.with(|shown| shown.borrow().as_ref() == Some(&state)) {
@@ -657,6 +669,7 @@ fn state_of(action: Action, state: &State) -> (bool, Option<bool>) {
         | Action::Paste
         | Action::SelectAll => (state.typing, None),
         Action::Rescan => (state.located && !state.typing, None),
+        Action::StopScan => (state.scanning && !state.typing, None),
         Action::ShowFiles => (true, Some(state.show_files)),
         Action::ShowFree => (true, Some(state.show_free)),
         Action::Sidebar => (true, Some(!state.sidebar_hidden)),
@@ -795,6 +808,7 @@ mod tests {
             merge: 2,
             fullscreen: false,
             located: true,
+            scanning: false,
             guarded: false,
         }
     }
@@ -833,6 +847,7 @@ mod tests {
         for action in [
             Action::About,
             Action::Rescan,
+            Action::StopScan,
             Action::Close,
             Action::Fullscreen,
             Action::ShowFiles,
@@ -887,5 +902,15 @@ mod tests {
         s.typing = false;
         s.located = false;
         assert_eq!(state_of(Action::Rescan, &s), (false, None));
+    }
+
+    #[test]
+    fn a_stop_lives_only_while_a_scan_runs() {
+        let mut s = state();
+        assert_eq!(state_of(Action::StopScan, &s), (false, None));
+        s.scanning = true;
+        assert_eq!(state_of(Action::StopScan, &s), (true, None));
+        s.typing = true;
+        assert_eq!(state_of(Action::StopScan, &s), (false, None));
     }
 }

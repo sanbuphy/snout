@@ -47,7 +47,8 @@ As in every Mac app: **snout**, **File**, **Edit**, **View**, **Window** and
 **Help**.
 
 - **snout** — *About snout*, with the version and the licence; Hide; Quit.
-- **File** — **Rescan** (`⌘R`) and **Close Window** (`⌘W`).
+- **File** — **Rescan** (`⌘R`), **Stop Scan** (while a scan runs) and
+  **Close Window** (`⌘W`).
 - **Edit** — Undo, Redo, Cut, Copy, Paste and Select All. They are alive only
   while the cursor is in a text field, and they work on that field.
 - **View** — the [view options](./options), the same ones as the toolbar's
@@ -66,10 +67,13 @@ Most of the window. [Reading the map](./map) says what is in it.
 
 ## The status line
 
-Along the bottom: how long the scan took, how many files and folders are on
-screen, and — when there were any — how many folders could not be read. While a
-whole disk is being read, it also estimates how far along the scan is. On the
-right, the total on screen.
+Along the bottom. While a scan runs: a spinner, what has been read so far and
+how fast, **Stop** at the right — and, after two seconds without a new entry,
+what the scan is waiting for. After a scan was stopped, the line says so, with
+**Rescan** beside it, until the place is read again. Otherwise: how long the
+scan took, how many files and folders are on screen, and — when there were
+any — how many folders could not be read; while a whole disk is being read, an
+estimate of how far along the scan is. On the right, the total on screen.
 
 ## Show or hide the sidebar
 

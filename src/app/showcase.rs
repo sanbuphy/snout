@@ -377,6 +377,8 @@ pub fn run(opts: &Options, scene: &'static str) -> Result<(), eframe::Error> {
                     demo: false,
                 },
             );
+            // nobody is at the window of a scene: nothing waits on them
+            app.unattended = true;
             // the disk is read when the scene's clock starts, not before; from
             // then on the window is a demo window, which shows it and nothing else
             app.demo_mode = matches!(source, Source::Demo);

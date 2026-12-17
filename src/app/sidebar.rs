@@ -337,7 +337,7 @@ fn locations(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
     }
 }
 
-fn status_text(r: &Root, files: u64) -> String {
+pub(super) fn status_text(r: &Root, files: u64) -> String {
     match &r.status {
         RootStatus::Scanning => format!("Scanning · {} files so far", human_count(files)),
         RootStatus::Done { ms, errors } => {
@@ -347,7 +347,10 @@ fn status_text(r: &Root, files: u64) -> String {
             }
             s
         }
-        RootStatus::Cancelled => "Cancelled · partial results".into(),
+        // what was read is only part of the place: say how to read the rest,
+        // by name — `⌘R` reads the place on screen in again, which may be
+        // another one
+        RootStatus::Cancelled => "Stopped early — Rescan to read the rest".into(),
     }
 }
 
@@ -404,7 +407,6 @@ fn location_row(
     let files = n.files;
     let dirs = u64::from(n.dirs);
     let status = status_text(r, files);
-    let scanning = matches!(r.status, RootStatus::Scanning);
     let is_disk = r.volume_root;
     let node = r.node;
     let selected = app.current == Some(node) || app.is_in_subtree(app.current, node);
@@ -484,7 +486,11 @@ fn location_row(
             &status,
             theme::size::SMALL,
             true,
-            if scanning { pal.link } else { weak },
+            match &r.status {
+                RootStatus::Scanning => pal.link,
+                RootStatus::Cancelled => pal.warning,
+                RootStatus::Done { .. } => weak,
+            },
         );
         let status_w = gfx::text_galley(ui.ctx(), &status, &small_num, weak)
             .size()

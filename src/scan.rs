@@ -1,10 +1,14 @@
 //! Parallel filesystem scanning and the in-memory size tree.
 //!
 //! Two engines:
-//! - **fast** (default on macOS): one `getattrlistbulk` syscall per directory
-//!   returns every entry's name, type and on-disk size at once. A race-free
-//!   worker pool walks directories concurrently, and firmlinks / bind mounts
-//!   are deduplicated by `(st_dev, st_ino)` identity.
+//! - **fast** (default on macOS): `getattrlistbulk` reads a directory a page
+//!   at a time, each entry's name, type and on-disk size in the one call. A
+//!   race-free worker pool walks directories concurrently, and firmlinks /
+//!   bind mounts are deduplicated by `(st_dev, st_ino)` identity. A folder's
+//!   entries are sent as they are read, so the tree keeps growing while a
+//!   huge one is being read; every scan also keeps a [`Pulse`] — how much it
+//!   has read, and what it is reading — for the window, which cannot tell a
+//!   scan that is waiting from the tree alone.
 //! - **jwalk** (other platforms, or `SNOUT_WALKER=jwalk`): the classic
 //!   parallel per-entry walker, kept as a correctness cross-check.
 //!
@@ -475,7 +479,8 @@ pub enum Msg {
         scan_id: u64,
         batch: Vec<NewEntry>,
     },
-    /// fast engine: one batch per directory, may arrive out of order
+    /// fast engine: what was read of one directory — all of it in one
+    /// message, or a large one in several, as it was read — in any order
     Dir {
         scan_id: u64,
         dir: PathBuf,
@@ -637,9 +642,10 @@ impl DirIndex {
     }
 }
 
-/// Works the scanners' messages into the tree. The fast engine sends one
-/// batch per folder, and they arrive in any order: a batch whose folder has
-/// not been inserted yet is held back until that folder's own batch shows up,
+/// Works the scanners' messages into the tree. The fast engine sends a
+/// folder as one batch — or, a large one, as several while it is being read
+/// — and they arrive in any order: a batch whose folder has not been
+/// inserted yet is held back until a batch of that folder's own shows up,
 /// then everything follows in a cascade.
 #[derive(Default)]
 pub struct Feed {
@@ -720,8 +726,9 @@ impl Feed {
         while let Some((dir, mut recs)) = self.queue.pop() {
             let hash = hash_path(&dir);
             let Some(par) = dir_index.get(&arena.nodes, &dir) else {
-                // its folder has not been read yet: keep it until it is
-                self.waiting.insert(dir, recs);
+                // its folder has not been read yet: keep it until it is —
+                // behind whatever else of that folder is waiting
+                self.waiting.entry(dir).or_default().extend(recs);
                 continue;
             };
             if arena.nodes[par as usize].dead {
@@ -823,12 +830,70 @@ impl Feed {
 pub struct ScannerHandle {
     pub scan_id: u64,
     cancel: Arc<AtomicBool>,
+    /// what the scan says about itself while it runs
+    pulse: Arc<Pulse>,
 }
 
 impl ScannerHandle {
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
+
+    /// How much the scan has read so far. What the number is does not
+    /// matter, only whether it moves.
+    pub fn progress(&self) -> u64 {
+        self.pulse.progress()
+    }
+
+    /// The folders the scan is reading right now, one a walker at most.
+    pub fn busy(&self) -> Vec<PathBuf> {
+        self.pulse.busy()
+    }
+}
+
+/// What a scan says about itself while it runs. The window reads it between
+/// two of its frames to tell a scan that is waiting from one that is over,
+/// and one that reads slowly from one that reads nothing — which the tree
+/// alone cannot say: the scan may be reading one folder of a million
+/// entries, or be held by macOS until its user answers a question.
+#[derive(Default)]
+pub struct Pulse {
+    /// moves whenever the scan reads something — a few hundred entries of a
+    /// folder, a folder done
+    progress: AtomicU64,
+    /// the folders being read, one a walker at most
+    busy: Mutex<Vec<PathBuf>>,
+}
+
+impl Pulse {
+    fn tick(&self) {
+        self.progress.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn enter(&self, dir: &Path) {
+        tolerated(&self.busy).push(dir.to_path_buf());
+    }
+
+    fn leave(&self, dir: &Path) {
+        let mut busy = tolerated(&self.busy);
+        if let Some(i) = busy.iter().rposition(|d| d == dir) {
+            busy.swap_remove(i);
+        }
+    }
+
+    pub fn progress(&self) -> u64 {
+        self.progress.load(Ordering::Relaxed)
+    }
+
+    pub fn busy(&self) -> Vec<PathBuf> {
+        tolerated(&self.busy).clone()
+    }
+}
+
+/// Lock, tolerating poison: the data is still usable, and one failing
+/// walker must not cascade into every other one.
+fn tolerated<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 static SCAN_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -839,7 +904,8 @@ pub fn spawn(root: PathBuf, tx: Sender<Msg>) -> ScannerHandle {
         .unwrap_or(false);
     let scan_id = SCAN_COUNTER.fetch_add(1, Ordering::SeqCst);
     let cancel = Arc::new(AtomicBool::new(false));
-    let cancel2 = cancel.clone();
+    let pulse = Arc::new(Pulse::default());
+    let (cancel2, pulse2) = (cancel.clone(), pulse.clone());
     let engine = if fast { "fast" } else { "jwalk" };
     // The thread name deliberately omits the scanned path: thread names show
     // up in process listings and crash reports.
@@ -848,14 +914,18 @@ pub fn spawn(root: PathBuf, tx: Sender<Msg>) -> ScannerHandle {
         .spawn(move || {
             #[cfg(target_os = "macos")]
             if fast {
-                run_fast_scan(root, scan_id, cancel2, tx);
+                run_fast_scan(root, scan_id, cancel2, pulse2, tx);
                 return;
             }
             let _ = fast;
-            run_scan(root, scan_id, cancel2, tx);
+            run_scan(root, scan_id, cancel2, pulse2, tx);
         })
         .expect("failed to spawn scanner thread");
-    ScannerHandle { scan_id, cancel }
+    ScannerHandle {
+        scan_id,
+        cancel,
+        pulse,
+    }
 }
 
 /// The same for the demo disk, which is made up in memory (`crate::demo`):
@@ -871,7 +941,35 @@ pub fn spawn_demo(tx: Sender<Msg>) -> ScannerHandle {
             disk.walk(scan_id, &cancel2, &tx, Some(1.0));
         })
         .expect("failed to spawn scanner thread");
-    ScannerHandle { scan_id, cancel }
+    ScannerHandle {
+        scan_id,
+        cancel,
+        pulse: Arc::new(Pulse::default()),
+    }
+}
+
+/// A scan that reads nothing and never ends until it is cancelled — what
+/// the self-test starts to see what the window does while a scan waits. No
+/// file is opened, and nothing but `Started`, then `Cancelled`, is sent.
+pub fn spawn_silent(tx: Sender<Msg>) -> ScannerHandle {
+    let scan_id = SCAN_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel2 = cancel.clone();
+    std::thread::Builder::new()
+        .name("snout-scan-silent".into())
+        .spawn(move || {
+            let _ = tx.send(Msg::Started);
+            while !cancel2.load(Ordering::Relaxed) {
+                std::thread::park_timeout(Duration::from_millis(20));
+            }
+            let _ = tx.send(Msg::Cancelled { scan_id });
+        })
+        .expect("failed to spawn scanner thread");
+    ScannerHandle {
+        scan_id,
+        cancel,
+        pulse: Arc::new(Pulse::default()),
+    }
 }
 
 /// (st_dev, st_ino) identity of a path, used to detect firmlinks and bind
@@ -968,7 +1066,13 @@ where
     (files, dirs, bytes, errors)
 }
 
-fn run_scan(root: PathBuf, scan_id: u64, cancel: Arc<AtomicBool>, tx: Sender<Msg>) {
+fn run_scan(
+    root: PathBuf,
+    scan_id: u64,
+    cancel: Arc<AtomicBool>,
+    pulse: Arc<Pulse>,
+    tx: Sender<Msg>,
+) {
     let t0 = Instant::now();
     let _ = tx.send(Msg::Started);
     let mut batch: Vec<NewEntry> = Vec::with_capacity(BATCH);
@@ -980,6 +1084,8 @@ fn run_scan(root: PathBuf, scan_id: u64, cancel: Arc<AtomicBool>, tx: Sender<Msg
     // mistaken for the duplicate later.
     let skipped_dirs: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     let skipped = AtomicU64::new(0);
+    // this engine reads one entry at a time, and says where it is only once
+    pulse.enter(&root);
 
     let (files, dirs, _bytes, errors) = walk(&root, &cancel, |parent, name, size, is_dir| {
         if skipped_dirs
@@ -1017,9 +1123,11 @@ fn run_scan(root: PathBuf, scan_id: u64, cancel: Arc<AtomicBool>, tx: Sender<Msg
                 batch: std::mem::take(&mut batch),
             });
             last = Instant::now();
+            pulse.tick();
         }
         true
     });
+    pulse.leave(&root);
 
     if !batch.is_empty() {
         let _ = tx.send(Msg::Entries { scan_id, batch });
@@ -1063,15 +1171,17 @@ mod fast {
         /// (dev, ino) of directories already walked in this scan
         pub visited: Mutex<HashSet<(u64, u64)>>,
         pub skipped: AtomicU64,
+        /// what the scan says about itself while it runs
+        pub pulse: Arc<Pulse>,
     }
 
-    /// Lock, tolerating poison: the data is still usable and one failing
-    /// walker must not cascade into every other one.
-    fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-        m.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    pub fn run(root: PathBuf, scan_id: u64, cancel: Arc<AtomicBool>, tx: Sender<Msg>) {
+    pub fn run(
+        root: PathBuf,
+        scan_id: u64,
+        cancel: Arc<AtomicBool>,
+        pulse: Arc<Pulse>,
+        tx: Sender<Msg>,
+    ) {
         let t0 = Instant::now();
         let _ = tx.send(Msg::Started);
         let workers = env_u64("SNOUT_WORKERS")
@@ -1100,6 +1210,7 @@ mod fast {
             errors: AtomicU64::new(0),
             visited: Mutex::new(HashSet::new()),
             skipped: AtomicU64::new(0),
+            pulse,
         });
         // `workers - 1` helper threads; this thread is the first walker, so
         // the scan always completes even when no thread can be spawned.
@@ -1148,7 +1259,7 @@ mod fast {
                 break;
             }
             let dir = {
-                let mut q = lock(&shared.queue);
+                let mut q = tolerated(&shared.queue);
                 loop {
                     if let Some(d) = q.pop_front() {
                         break Some(d);
@@ -1175,52 +1286,174 @@ mod fast {
             // is lost forever (the recurring wedge). Holding the mutex here
             // makes the check/decrement/notify sequence fully serialized.
             {
-                let _ql = lock(&shared.queue);
+                let _ql = tolerated(&shared.queue);
                 drop(guard);
                 shared.cv.notify_all();
             }
         }
     }
 
-    fn process(shared: &Shared, dir: &Path) {
+    /// How many entries of one folder go into a message. A folder up to this
+    /// size arrives as one message, once it has been read whole — as every
+    /// folder always did. A larger one is sent as it is read, a message at a
+    /// time, and the map fills while it is being read: a folder of a million
+    /// entries takes a while to read, and until all of it was in, the window
+    /// saw nothing of any of it — and took the scan for one that had stopped.
+    const CHUNK: usize = 8192;
+    /// The pulse moves once so many entries have been read: often enough
+    /// that a folder read slowly is seen to be alive, rarely enough that
+    /// the walkers do not contend for the counter.
+    const TICK_EVERY: usize = 512;
+
+    /// What the read of one folder added up to.
+    #[derive(Default)]
+    pub(super) struct DirOut {
+        pub recs: Vec<super::DirRec>,
+        pub child_dirs: Vec<PathBuf>,
+        pub files: u64,
+        pub dirs: u64,
+        pub bytes: u64,
+        pub errors: u64,
+    }
+
+    /// Takes the folder off the pulse's list when its read is over — done,
+    /// or unwound by a panic in the walker.
+    struct Reading<'a>(&'a Pulse, &'a Path);
+    impl Drop for Reading<'_> {
+        fn drop(&mut self) {
+            self.0.leave(self.1);
+        }
+    }
+
+    pub(super) fn process(shared: &Shared, dir: &Path) {
         // firmlink / bind-mount guard: walk every directory identity once
         if let Some(id) = super::dir_identity(dir) {
-            let mut seen = lock(&shared.visited);
+            let mut seen = tolerated(&shared.visited);
             if !seen.insert(id) {
                 shared.skipped.fetch_add(1, Ordering::Relaxed);
                 return;
             }
         }
-        // Primary path: one bulk getattrlistbulk per directory. If the API
-        // errors on this directory (or any entry fails to parse), fall back
-        // to read_dir + stat so no directory is ever lost.
-        let bulk = read_dir_bulk(dir);
-        let (recs, child_dirs, files, dirs, bytes, errors) = match bulk {
-            Some(v) if v.5 == 0 => v,
-            _ => {
-                dlog(format_args!(
-                    "[scan] bulk read fell back to stat walk for {}",
-                    dir.display()
-                ));
-                read_dir_fallback(dir)
+        shared.pulse.enter(dir);
+        let reading = Reading(&shared.pulse, dir);
+        shared.pulse.tick();
+        let mut out = read_dir(shared, dir, CHUNK);
+        drop(reading);
+        shared.files.fetch_add(out.files, Ordering::Relaxed);
+        shared.dirs.fetch_add(out.dirs, Ordering::Relaxed);
+        shared.bytes.fetch_add(out.bytes, Ordering::Relaxed);
+        shared.errors.fetch_add(out.errors, Ordering::Relaxed);
+        // what a folder read in parts left unsent: its last message
+        send(shared, dir, &mut out);
+    }
+
+    /// Read one folder with the bulk call, a message at a time as what was
+    /// read fills up. Returns what the read added up to, and what of it is
+    /// still to be sent — the last part, if the folder went in parts.
+    ///
+    /// A folder that could not be read whole and cleanly before anything of
+    /// it had been sent is read again, all of it, entry by entry with a stat
+    /// each — as every folder used to be when the bulk read tripped: nothing
+    /// misread reaches the tree, and nothing is missing. One whose reading
+    /// broke off after part of it had been sent is not read again, which
+    /// would double the part that went out: what came is kept, and the
+    /// break is counted with the unreadable.
+    pub(super) fn read_dir(shared: &Shared, dir: &Path, chunk: usize) -> DirOut {
+        let mut out = DirOut::default();
+        let mut sent = false;
+        let mut n = 0usize;
+        let bulk = read_dir_with_buffer(dir, attrs(), bulk_buf());
+        let broke = match bulk {
+            Ok(entries) => {
+                let mut left: u64 = 2_000_000; // defensive: no folder can spin us
+                for e in entries {
+                    n += 1;
+                    if n.is_multiple_of(TICK_EVERY) {
+                        shared.pulse.tick();
+                    }
+                    if left == 0 {
+                        out.errors += 1;
+                        break;
+                    }
+                    left -= 1;
+                    let e = match e {
+                        Ok(e) => e,
+                        Err(_) => {
+                            out.errors += 1;
+                            continue;
+                        }
+                    };
+                    if e.name == "." || e.name == ".." {
+                        continue;
+                    }
+                    // A mis-parsed entry shows up as an empty name or an
+                    // impossible size; the reading stops at it.
+                    if e.name.is_empty() || e.alloc_size.is_some_and(|v| v > (1u64 << 48)) {
+                        dlog(format_args!(
+                            "[scan] suspicious bulk entry (name={:?}, size={:?}) in {}",
+                            e.name,
+                            e.alloc_size,
+                            dir.display()
+                        ));
+                        out.errors += 1;
+                        break;
+                    }
+                    let is_dir = e.is_dir();
+                    let size = if e.is_symlink() {
+                        0
+                    } else {
+                        e.alloc_size.unwrap_or(0)
+                    };
+                    if is_dir {
+                        out.dirs += 1;
+                        out.child_dirs.push(dir.join(&e.name));
+                    } else {
+                        out.files += 1;
+                    }
+                    out.bytes += size;
+                    out.recs.push(super::DirRec {
+                        name: e.name,
+                        size,
+                        is_dir,
+                    });
+                    if out.recs.len() >= chunk {
+                        send(shared, dir, &mut out);
+                        sent = true;
+                    }
+                }
+                false
             }
+            Err(_) => true,
         };
-        shared.files.fetch_add(files, Ordering::Relaxed);
-        shared.dirs.fetch_add(dirs, Ordering::Relaxed);
-        shared.bytes.fetch_add(bytes, Ordering::Relaxed);
-        shared.errors.fetch_add(errors, Ordering::Relaxed);
-        let _ = shared.tx.send(Msg::Dir {
-            scan_id: shared.scan_id,
-            dir: dir.to_path_buf(),
-            entries: recs,
-        });
-        if !child_dirs.is_empty() {
-            let mut q = lock(&shared.queue);
-            shared.pending.fetch_add(child_dirs.len(), Ordering::SeqCst);
-            q.extend(child_dirs.into_iter().map(|(_n, p)| p));
-            shared.cv.notify_all();
-            drop(q);
+        if !sent && (broke || out.errors > 0) {
+            dlog(format_args!(
+                "[scan] bulk read fell back to stat walk for {}",
+                dir.display()
+            ));
+            return read_dir_fallback(dir);
         }
+        out
+    }
+
+    /// One message with what has been read of `dir` and not sent yet, and
+    /// its folders onto the queue for whoever is free to read them.
+    fn send(shared: &Shared, dir: &Path, out: &mut DirOut) {
+        if !out.recs.is_empty() {
+            let _ = shared.tx.send(Msg::Dir {
+                scan_id: shared.scan_id,
+                dir: dir.to_path_buf(),
+                entries: std::mem::take(&mut out.recs),
+            });
+        }
+        if !out.child_dirs.is_empty() {
+            let mut q = tolerated(&shared.queue);
+            shared
+                .pending
+                .fetch_add(out.child_dirs.len(), Ordering::SeqCst);
+            q.extend(std::mem::take(&mut out.child_dirs));
+            shared.cv.notify_all();
+        }
+        shared.pulse.tick();
     }
 
     /// bulk-read buffer size, tunable for benchmarking (default 64 KiB,
@@ -1241,86 +1474,16 @@ mod fast {
         }
     }
 
-    type DirOut = (
-        Vec<super::DirRec>,
-        Vec<(std::ffi::OsString, PathBuf)>,
-        u64,
-        u64,
-        u64,
-        u64,
-    );
-
-    /// Bulk-read a directory: (recs, child_dirs, files, dirs, bytes, errors).
-    /// Returns None when the bulk API itself fails on this directory.
-    fn read_dir_bulk(dir: &Path) -> Option<DirOut> {
-        let entries = read_dir_with_buffer(dir, attrs(), bulk_buf()).ok()?;
-        collect_entries(dir, entries)
-    }
-
-    fn collect_entries(dir: &Path, entries: crate::bulk::DirEntries) -> Option<DirOut> {
-        let mut recs = Vec::new();
-        let mut child_dirs = Vec::new();
-        let (mut files, mut dirs, mut bytes, mut errors) = (0u64, 0u64, 0u64, 0u64);
-        let mut entry_budget: u64 = 2_000_000; // defensive: no dir can spin us
-        for e in entries {
-            if entry_budget == 0 {
-                errors += 1;
-                break;
-            }
-            entry_budget -= 1;
-            let e = match e {
-                Ok(e) => e,
-                Err(_) => {
-                    errors += 1;
-                    continue;
-                }
-            };
-            if e.name == "." || e.name == ".." {
-                continue;
-            }
-            // A mis-parsed entry shows up as an empty name or an impossible
-            // size; signal the caller to redo this directory via the stat
-            // fallback so no garbage ever reaches the tree.
-            if e.name.is_empty() || e.alloc_size.is_some_and(|v| v > (1u64 << 48)) {
-                dlog(format_args!(
-                    "[scan] suspicious bulk entry (name={:?}, size={:?}) in {}; using stat fallback",
-                    e.name,
-                    e.alloc_size,
-                    dir.display()
-                ));
-                return None;
-            }
-            let is_dir = e.is_dir();
-            let size = if e.is_symlink() {
-                0
-            } else {
-                e.alloc_size.unwrap_or(0)
-            };
-            if is_dir {
-                dirs += 1;
-                child_dirs.push((std::ffi::OsString::from(e.name.clone()), dir.join(&e.name)));
-            } else {
-                files += 1;
-            }
-            bytes += size;
-            recs.push(super::DirRec {
-                name: e.name,
-                size,
-                is_dir,
-            });
-        }
-        Some((recs, child_dirs, files, dirs, bytes, errors))
-    }
-
-    /// Fallback for directories the bulk API cannot read: plain read_dir +
-    /// per-entry stat. Slower, but preserves accuracy for every entry.
-    fn read_dir_fallback(dir: &Path) -> DirOut {
-        let mut recs = Vec::new();
-        let mut child_dirs = Vec::new();
-        let (mut files, mut dirs, mut bytes, mut errors) = (0u64, 0u64, 0u64, 0u64);
+    /// A folder the bulk call could not read, entry by entry: plain
+    /// `read_dir` and a stat each. Slower, and nothing is lost.
+    pub(super) fn read_dir_fallback(dir: &Path) -> DirOut {
+        let mut out = DirOut::default();
         let rd = match std::fs::read_dir(dir) {
             Ok(rd) => rd,
-            Err(_) => return (recs, child_dirs, files, dirs, bytes, 1),
+            Err(_) => {
+                out.errors = 1;
+                return out;
+            }
         };
         for ent in rd.flatten() {
             let name = ent.file_name().to_string_lossy().into_owned();
@@ -1331,7 +1494,7 @@ mod fast {
             let md = match std::fs::symlink_metadata(&child) {
                 Ok(md) => md,
                 Err(_) => {
-                    errors += 1;
+                    out.errors += 1;
                     continue;
                 }
             };
@@ -1339,25 +1502,27 @@ mod fast {
             let is_dir = ft.is_dir();
             let size = super::disk_size(&md, &ft);
             if is_dir {
-                dirs += 1;
-                child_dirs.push((ent.file_name(), child));
+                out.dirs += 1;
+                out.child_dirs.push(child);
             } else {
-                files += 1;
+                out.files += 1;
             }
-            bytes += size;
-            recs.push(super::DirRec {
-                name: name.clone(),
-                size,
-                is_dir,
-            });
+            out.bytes += size;
+            out.recs.push(super::DirRec { name, size, is_dir });
         }
-        (recs, child_dirs, files, dirs, bytes, errors)
+        out
     }
 }
 
 #[cfg(target_os = "macos")]
-fn run_fast_scan(root: PathBuf, scan_id: u64, cancel: Arc<AtomicBool>, tx: Sender<Msg>) {
-    fast::run(root, scan_id, cancel, tx);
+fn run_fast_scan(
+    root: PathBuf,
+    scan_id: u64,
+    cancel: Arc<AtomicBool>,
+    pulse: Arc<Pulse>,
+    tx: Sender<Msg>,
+) {
+    fast::run(root, scan_id, cancel, pulse, tx);
 }
 
 pub fn expand_tilde(p: &Path) -> PathBuf {
@@ -1603,6 +1768,236 @@ mod tests {
         feed.finish_waiting();
         assert_eq!(feed.dropped(), 2);
         assert_eq!(arena.nodes.len(), 1);
+    }
+
+    #[test]
+    fn parts_of_one_folder_wait_together() {
+        let mut arena = Arena::new();
+        let mut idx = DirIndex::default();
+        let mut feed = Feed::default();
+        let root = arena.add_root(Path::new("/t"));
+        idx.insert_root(Path::new("/t"), root);
+        // two parts of a folder, arrived before the folder that holds it
+        let sub = PathBuf::from("/t/sub");
+        feed.push(sub.clone(), vec![rec("a", 10, false)]);
+        feed.push(sub.clone(), vec![rec("b", 5, false)]);
+        assert!(feed.apply(&mut arena, &mut idx, None));
+        assert_eq!(feed.dropped(), 0);
+        feed.push(PathBuf::from("/t"), vec![rec("sub", 0, true)]);
+        assert!(feed.apply(&mut arena, &mut idx, None));
+        let mut names: Vec<&str> = arena
+            .child_list(arena.child_list(root)[0])
+            .iter()
+            .map(|&i| arena.nodes[i as usize].name.as_str())
+            .collect();
+        names.sort();
+        // both parts, whichever of them was taken off the pile first
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(arena.nodes[root as usize].size, 15);
+        assert_eq!(arena.nodes.len(), 4);
+    }
+
+    // The fast scanner is macOS only, and so are the four tests of it below
+    // that read a folder through it.
+
+    /// The state a scanner pool shares, around a channel of its own.
+    #[cfg(target_os = "macos")]
+    fn pool(tx: Sender<Msg>) -> Arc<fast::Shared> {
+        Arc::new(fast::Shared {
+            queue: Mutex::new(VecDeque::new()),
+            cv: Condvar::new(),
+            pending: AtomicUsize::new(0),
+            cancel: Arc::new(AtomicBool::new(false)),
+            tx,
+            scan_id: 7,
+            files: AtomicU64::new(0),
+            dirs: AtomicU64::new(0),
+            bytes: AtomicU64::new(0),
+            errors: AtomicU64::new(0),
+            visited: Mutex::new(HashSet::new()),
+            skipped: AtomicU64::new(0),
+            pulse: Arc::new(Pulse::default()),
+        })
+    }
+
+    /// A folder of a thousand files and three folders in a new folder of
+    /// the temporary directory, with what is in it.
+    #[cfg(target_os = "macos")]
+    fn thousand(tag: &str) -> (PathBuf, Vec<String>) {
+        let dir = std::env::temp_dir().join(format!("snout-scan-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut names = Vec::new();
+        for i in 0..1000 {
+            let name = format!("f{i:04}");
+            std::fs::File::create(dir.join(&name)).unwrap();
+            names.push(name);
+        }
+        for name in ["a", "b", "c"] {
+            std::fs::create_dir(dir.join(name)).unwrap();
+        }
+        (dir, names)
+    }
+
+    /// What a channel holds so far: the messages, and whether it is empty.
+    #[cfg(target_os = "macos")]
+    fn drained(rx: &std::sync::mpsc::Receiver<Msg>) -> (Vec<Vec<DirRec>>, bool) {
+        let mut parts = Vec::new();
+        let mut done = false;
+        while let Ok(m) = rx.try_recv() {
+            match m {
+                Msg::Dir { entries, .. } => parts.push(entries),
+                _ => done = true,
+            }
+        }
+        (parts, done)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_big_folder_is_sent_as_it_is_read() {
+        let (dir, names) = thousand("chunk");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let shared = pool(tx);
+        let before = shared.pulse.progress();
+        let out = fast::read_dir(&shared, &dir, 100);
+        let (parts, done) = drained(&rx);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(!done, "a message that is not a folder's entries");
+        // a thousand entries in parts of a hundred: the full ones sent by
+        // the read itself, the last part left for the caller to send
+        assert!((9..=10).contains(&parts.len()), "{} messages", parts.len());
+        let mut got: Vec<String> = parts
+            .iter()
+            .flatten()
+            .chain(out.recs.iter())
+            .filter(|r| !r.is_dir)
+            .map(|r| r.name.clone())
+            .collect();
+        got.sort();
+        let mut want = names;
+        want.sort();
+        assert_eq!(got, want, "every file once, none twice");
+        let folders: Vec<String> = parts
+            .iter()
+            .flatten()
+            .chain(out.recs.iter())
+            .filter(|r| r.is_dir)
+            .map(|r| r.name.clone())
+            .collect();
+        assert_eq!(folders.len(), 3);
+        // the read counts the whole folder, sent or not
+        assert_eq!((out.files, out.dirs, out.errors), (1000, 3, 0));
+        // its folders are on the queue for the other walkers, whichever
+        // part of the read they turned up in
+        assert_eq!(tolerated(&shared.queue).len(), 3, "folders on the queue");
+        assert_eq!(shared.pending.load(Ordering::SeqCst), 3);
+        // and the pulse moved: the window can tell the scan is alive
+        assert!(shared.pulse.progress() > before);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_small_folder_is_one_message() {
+        let dir = std::env::temp_dir().join(format!("snout-scan-small-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..50 {
+            std::fs::File::create(dir.join(format!("f{i:02}"))).unwrap();
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let shared = pool(tx);
+        let out = fast::read_dir(&shared, &dir, 100);
+        let (parts, _) = drained(&rx);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(parts.is_empty(), "nothing sent by the read itself");
+        assert_eq!(out.recs.len(), 50, "all of it for the caller's one message");
+        assert_eq!((out.files, out.dirs, out.errors), (50, 0, 0));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_stat_walk_reads_what_the_bulk_call_does() {
+        let (dir, _) = thousand("stat");
+        std::fs::write(dir.join("big.bin"), vec![0u8; 300_000]).unwrap();
+        std::os::unix::fs::symlink("big.bin", dir.join("link")).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let shared = pool(tx);
+        let bulk = fast::read_dir(&shared, &dir, 8192);
+        let stat = fast::read_dir_fallback(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let key = |out: &fast::DirOut| {
+            let mut v: Vec<(String, u64, bool)> = out
+                .recs
+                .iter()
+                .map(|r| (r.name.clone(), r.size, r.is_dir))
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(key(&bulk), key(&stat));
+        assert_eq!(
+            (bulk.files, bulk.dirs, bulk.bytes),
+            (stat.files, stat.dirs, stat.bytes)
+        );
+        let (mut b, mut s) = (bulk.child_dirs.clone(), stat.child_dirs.clone());
+        b.sort();
+        s.sort();
+        assert_eq!(b, s, "the same folders found");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_folder_being_read_is_on_the_pulse_while_it_is() {
+        let p = Pulse::default();
+        p.enter(Path::new("/a"));
+        p.enter(Path::new("/b"));
+        assert_eq!(p.busy(), vec![PathBuf::from("/a"), PathBuf::from("/b")]);
+        p.leave(Path::new("/a"));
+        assert_eq!(p.busy(), vec![PathBuf::from("/b")]);
+        p.leave(Path::new("/b"));
+        assert!(p.busy().is_empty());
+        p.tick();
+        p.tick();
+        assert_eq!(p.progress(), 2);
+
+        // and a folder is off the list again once the walker is done with it
+        let (dir, _) = thousand("pulse");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let shared = pool(tx);
+        fast::process(&shared, &dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(shared.pulse.busy().is_empty());
+        assert_eq!(
+            (
+                shared.files.load(Ordering::Relaxed),
+                shared.dirs.load(Ordering::Relaxed)
+            ),
+            (1000, 3)
+        );
+        assert_eq!(tolerated(&shared.queue).len(), 3);
+        let (parts, _) = drained(&rx);
+        assert_eq!(parts.iter().map(Vec::len).sum::<usize>(), 1003);
+        assert_eq!(tolerated(&shared.visited).len(), 1);
+    }
+
+    #[test]
+    fn a_silent_scan_reads_nothing_until_it_is_cancelled() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = spawn_silent(tx);
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(2)),
+            Ok(Msg::Started)
+        ));
+        assert_eq!(h.progress(), 0);
+        assert!(h.busy().is_empty());
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+        h.cancel();
+        match rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(Msg::Cancelled { scan_id }) => assert_eq!(scan_id, h.scan_id),
+            _ => panic!("a cancelled silent scan says so"),
+        }
     }
 
     #[test]

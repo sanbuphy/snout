@@ -4,6 +4,47 @@ All notable changes to snout are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **A scan was cancelled after 30 seconds in which the map did not grow — and
+  its notice, *Use Rescan to retry*, said nothing of where to find one.** Three
+  things keep a scan reading with nothing new on the map, and only the third is
+  a fault: macOS asking whether snout may read a folder — as the first scan of
+  Documents, of the Desktop or of a disk on the network begins — holds the scan
+  until it is answered; a folder of very many entries was sent only once all of
+  it had been read; and a disk waking up takes a moment. With somebody at the
+  window a scan is never stopped on its own now. After two seconds without a new
+  entry the status bar says what the scan is waiting for — *Waiting for
+  ~/Documents to answer · 5 s* — and after eight it names the reason that is
+  most often the case; **Stop** is there to end it. What a stopped scan read
+  stays, and the status bar says the scan was stopped, with **Rescan** beside
+  it until the place is read again. The notice before went away after nine
+  seconds, and was in the sidebar — out of sight with the sidebar hidden.
+  **Stop Scan** is in the File menu while a scan runs. A check, a bench or a
+  scene, where nobody can answer, still stops a scan after 30 seconds.
+- **A folder of more than 8,192 entries is sent as it is read**, a message at
+  a time, and the folders found in it go to the other walkers at once: the map
+  fills while the folder is being read, instead of nothing of it showing
+  until all of it was in.
+- **A search that found nothing showed nothing at all** — after a scan was
+  cancelled, that was most searches. The list under the search field says *No
+  matches* now — and, while a scan reads or after one was stopped, that it
+  looked only in what was read, with **Rescan** to read the rest. With
+  matches it says the same: *so far*, or *in what was read*.
+- **Parts of one folder wait together.** A second batch for a folder not in
+  the tree yet took the place of the first, and a folder sent in parts lost
+  all but its last.
+- **A stopped scan's held-back entries are let go**, as a finished scan's are:
+  counted with the orphaned, not kept for a folder that never came.
+- **The map says what is true of a view that holds nothing.** It said *This
+  folder is empty* — of a place whose scan had brought nothing yet, of one
+  whose scan was stopped before anything came, and of one macOS would not
+  let snout read at all. It says *Reading this folder…* now, then the line
+  about the stopped scan, and of a place that could not be read, that it
+  could not.
+
 ## [0.3.0] — 2026-12-17
 
 The interface is on egui 0.38. The map has themes, the keyboard reaches the

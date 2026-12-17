@@ -122,6 +122,10 @@ pub struct Selftest {
     /// in a window: how far the steps between the arrows are — the key that
     /// is not the run's handed over, the run's own → after it, its ←
     between_arrows: u8,
+    /// the scan that waits: the folder it was started on, and its location
+    waiting_dir: Option<PathBuf>,
+    waiting_rid: u64,
+    roots_before: usize,
 }
 
 /// The map as a frame has it, for the record of a key: whether it moved
@@ -425,6 +429,9 @@ pub(super) fn cell_point(app: &App, node: u32) -> Option<egui::Pos2> {
         r.center()
     })
 }
+
+/// How many steps the scan that waits takes — `waiting_scan_step`.
+const WAITING_STEPS: u32 = 10;
 
 const OFFSCREEN_W: f32 = 1320.0;
 const OFFSCREEN_H: f32 = 860.0;
@@ -897,6 +904,9 @@ impl Selftest {
             },
             kept_at: None,
             between_arrows: 0,
+            waiting_dir: None,
+            waiting_rid: 0,
+            roots_before: 0,
         }
     }
 
@@ -1764,7 +1774,7 @@ impl Selftest {
                     ctx.memory_mut(|m| m.surrender_focus(id));
                 }
                 self.mark = Instant::now();
-                self.phase = 80;
+                self.phase = 150;
             }
             // 80–82: the location is read again, then removed — the tree
             // either leaves behind must be gone
@@ -2457,6 +2467,18 @@ impl Selftest {
                 );
                 self.mark = Instant::now();
                 self.phase = 103;
+            }
+            // 150–159: a scan that waits — `waiting_scan_step` — then on to
+            // the end of the run
+            150..=159 if self.queue.is_empty() => {
+                if let Some(next) = self.waiting_scan_step(ctx, app, self.phase - 150) {
+                    self.mark = Instant::now();
+                    self.phase = if next >= WAITING_STEPS {
+                        80
+                    } else {
+                        150 + next
+                    };
+                }
             }
             // 83: waiting for the close to arrive — nothing left to do
             _ => {}
@@ -5174,7 +5196,17 @@ impl Selftest {
                         app.current
                     ),
                 );
-                self.conclude();
+                self.bump();
+            }
+            // 131–140: a scan that waits — `waiting_scan_step`
+            131..=140 if self.queue.is_empty() => {
+                if let Some(next) = self.waiting_scan_step(ctx, app, self.phase - 131) {
+                    self.mark = Instant::now();
+                    if next >= WAITING_STEPS {
+                        self.conclude();
+                    }
+                    self.phase = 131 + next;
+                }
             }
             _ => {}
         }
@@ -5434,6 +5466,295 @@ impl Selftest {
             "",
         );
         self.check_tidy(app);
+    }
+
+    /// How long a step waits before the one after a screenshot: off screen
+    /// `secs`, in a window long enough for the screenshot to be taken.
+    fn dwell(&self, secs: f64) -> f64 {
+        if self.windowed {
+            secs.max(2.5)
+        } else {
+            secs
+        }
+    }
+
+    /// How the scan that waits is: "scanning", "done" or "stopped".
+    fn waiting_status(&self, app: &App) -> Option<&'static str> {
+        app.roots
+            .iter()
+            .find(|r| r.rid == self.waiting_rid)
+            .map(|r| match &r.status {
+                RootStatus::Scanning => "scanning",
+                RootStatus::Done { .. } => "done",
+                RootStatus::Cancelled => "stopped",
+            })
+    }
+
+    /// The scan that waits — the same steps in both passes. One is started
+    /// that reads nothing and never ends. With somebody at the window it is
+    /// left alone, and the status bar says what it waits for, with a Stop.
+    /// Stopped, its line stays in the status bar with a Rescan, the place's
+    /// row in the sidebar says how to read it again, and a search says it
+    /// looks only in what was read — finding nothing, it says that too.
+    /// Where nobody is at the window, it is stopped after `STALL_SECS`.
+    /// Returns the step to go on with, and `None` until the step's time has
+    /// come.
+    fn waiting_scan_step(&mut self, ctx: &egui::Context, app: &mut App, step: u32) -> Option<u32> {
+        match step {
+            0 => {
+                // a folder of its own, under the temporary folder — the only
+                // place a check makes anything
+                let dir = std::env::temp_dir()
+                    .join("snout-selftest")
+                    .join("waiting-folder");
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).expect("a folder for the scan that waits");
+                self.roots_before = app.roots.len();
+                // say at once what it waits for: the times are the window's own
+                app.wait_show = Duration::ZERO;
+                app.wait_hint = Duration::ZERO;
+                // somebody is at the window
+                app.unattended = false;
+                app.add_location(dir.clone(), true);
+                self.waiting_dir = Some(dir);
+                self.waiting_rid = app.roots.last().map_or(0, |r| r.rid);
+                println!("[selftest] SCAN one that reads nothing");
+            }
+            1 if self.wait(0.4) => {
+                let status = self.waiting_status(app);
+                self.check(
+                    "a scan that reads nothing is left waiting while somebody is at the window",
+                    status == Some("scanning") && app.stopped().next().is_none(),
+                    format!("the scan is {status:?}"),
+                );
+                let line = app.status_shown.clone();
+                self.check(
+                    "the status bar says that the scan is waiting, and for what",
+                    line.as_deref()
+                        .is_some_and(|l| l.starts_with("Waiting for ") && l.contains(" to answer")),
+                    format!("{line:?}"),
+                );
+                self.check(
+                    "and, after a while, that macOS may be asking whether it may read the files",
+                    line.as_deref()
+                        .is_some_and(|l| l.contains("if macOS is asking")),
+                    format!("{line:?}"),
+                );
+                self.check(
+                    "with a Stop in the status bar",
+                    super::hotspot("scan-stop", 0).is_some(),
+                    "no Stop on screen",
+                );
+                self.check(
+                    "and the map, with nothing in it yet, does not call the folder empty",
+                    app.nothing_here() == Some("Reading this folder…"),
+                    format!("{:?}", app.nothing_here()),
+                );
+                if self.windowed {
+                    let file = crate::menu::outline()
+                        .into_iter()
+                        .find(|(t, _)| t == "File")
+                        .map(|(_, items)| items);
+                    self.check(
+                        "and Stop Scan in the File menu",
+                        file.as_deref()
+                            .is_some_and(|items| items.iter().any(|t| t == "Stop Scan")),
+                        format!("{file:?}"),
+                    );
+                }
+                println!("[selftest] SHOT waiting");
+                // the clock of the scan, put half a minute back: with somebody
+                // at the window that must change nothing
+                if let Some(s) = app.stall.as_mut() {
+                    s.since = Instant::now() - Duration::from_secs(31);
+                }
+            }
+            // in a window the view stays up a moment longer wherever a
+            // screenshot belongs
+            2 if self.wait(self.dwell(0.3)) => {
+                let status = self.waiting_status(app);
+                self.check(
+                    "with somebody at the window, a scan is not stopped after 30 s — it goes on waiting",
+                    status == Some("scanning") && app.error.is_none(),
+                    format!(
+                        "the scan is {status:?}, the error {:?}",
+                        app.error.as_ref().map(|(e, _)| e.as_str())
+                    ),
+                );
+                // in a window the pointer is not moved: what a click on Stop does
+                if self.windowed {
+                    app.stop_scans(|_| true);
+                } else {
+                    self.click_hotspot("scan-stop");
+                }
+            }
+            3 if self.wait(0.5) && self.queue.is_empty() => {
+                let status = self.waiting_status(app);
+                self.check(
+                    "Stop ends the scan — what was read stays, as part of the place",
+                    status == Some("stopped") && !app.any_scanning(),
+                    format!(
+                        "the scan is {status:?}, {} scanning",
+                        app.scanning_roots().count()
+                    ),
+                );
+                let line = app.stopped_shown.clone();
+                self.check(
+                    "the status bar says the scan stopped, and goes on saying it",
+                    line.as_deref()
+                        .is_some_and(|l| l.starts_with("Scan of waiting-folder stopped")),
+                    format!("{line:?}"),
+                );
+                self.check(
+                    "with a Rescan in the status bar, and no Stop any more",
+                    super::hotspot("scan-rescan", 0).is_some()
+                        && super::hotspot("scan-stop", 0).is_none(),
+                    format!(
+                        "a Rescan on screen: {}",
+                        super::hotspot("scan-rescan", 0).is_some()
+                    ),
+                );
+                self.check(
+                    "the map says the scan was stopped before anything was read",
+                    app.nothing_here()
+                        .is_some_and(|t| t.starts_with("The scan was stopped before anything")),
+                    format!("{:?}", app.nothing_here()),
+                );
+                let row = app
+                    .roots
+                    .iter()
+                    .find(|r| r.rid == self.waiting_rid)
+                    .map(|r| {
+                        super::sidebar::status_text(r, app.arena.nodes[r.node as usize].files)
+                    });
+                self.check(
+                    "the place's row in the sidebar says the scan stopped, and how to read it again",
+                    row.as_deref()
+                        .is_some_and(|t| t.starts_with("Stopped early") && t.contains("Rescan")),
+                    format!("{row:?}"),
+                );
+                println!("[selftest] SHOT stopped");
+                // a query with matches: the first letter of the largest file
+                app.search_query = search_query(app, app.roots.first().map_or(0, |r| r.node));
+            }
+            4 if self.wait(self.dwell(0.4)) => {
+                let said = app.search_shown.clone();
+                self.check(
+                    "a search with matches says they are in what was read",
+                    app.search_total > 0
+                        && said.as_deref().is_some_and(|s| {
+                            s.contains("matches in what was read") && s.contains("stopped")
+                        }),
+                    format!("{} matches, the list says {said:?}", app.search_total),
+                );
+                app.search_query = "zzz-no-file-of-that-name".to_owned();
+            }
+            5 if self.wait(0.4) => {
+                let said = app.search_shown.clone();
+                self.check(
+                    "a search that finds nothing in what was read says so, and why",
+                    app.search_total == 0
+                        && said.as_deref().is_some_and(|s| {
+                            s.starts_with("No matches in what was read") && s.contains("stopped")
+                        }),
+                    format!("{} matches, the list says {said:?}", app.search_total),
+                );
+                self.check(
+                    "and offers to read the rest",
+                    super::hotspot("search-rescan", 0).is_some(),
+                    "no Rescan under the search field",
+                );
+                println!("[selftest] SHOT search-stopped");
+            }
+            6 if self.wait(self.dwell(0.1)) && self.queue.is_empty() => {
+                // the Rescan under the search field: a click on it off screen,
+                // in a window what a click on it does
+                if self.windowed {
+                    app.rescan_stopped();
+                } else {
+                    self.click_hotspot("search-rescan");
+                }
+            }
+            7 if self.wait(0.6) && !app.any_scanning() => {
+                app.search_query.clear();
+                if let Some(id) = app.search_box {
+                    ctx.memory_mut(|m| m.surrender_focus(id));
+                }
+                let status = self.waiting_status(app);
+                let rescan_on = super::hotspot("scan-rescan", 0).is_some();
+                self.check(
+                    "Rescan reads the place again, and the line goes with it",
+                    status == Some("done")
+                        && app.stopped().next().is_none()
+                        && app.stopped_shown.is_none()
+                        && !rescan_on,
+                    format!(
+                        "the scan is {status:?}, the line {:?}, a Rescan on screen: {rescan_on}",
+                        app.stopped_shown
+                    ),
+                );
+                // the same scan with nobody at the window
+                app.remove_root(self.waiting_rid);
+                let dir = self
+                    .waiting_dir
+                    .clone()
+                    .expect("the folder of the scan that waits");
+                app.unattended = true;
+                app.add_location(dir, true);
+                self.waiting_rid = app.roots.last().map_or(0, |r| r.rid);
+                println!("[selftest] SCAN one that reads nothing, with nobody at the window");
+            }
+            8 if self.wait(0.3) => {
+                // the clock of that scan, put half a minute back
+                if let Some(s) = app.stall.as_mut() {
+                    s.since = Instant::now() - Duration::from_secs(31);
+                }
+            }
+            9 if self.wait(0.4) => {
+                let status = self.waiting_status(app);
+                self.check(
+                    "where nobody is at the window, a scan that reads nothing for 30 s is stopped",
+                    status == Some("stopped") && !app.any_scanning(),
+                    format!(
+                        "the scan is {status:?}, {} scanning",
+                        app.scanning_roots().count()
+                    ),
+                );
+                let error = app.error.as_ref().map(|(e, _)| e.clone());
+                self.check(
+                    "and it says so",
+                    error
+                        .as_deref()
+                        .is_some_and(|e| e.contains("read nothing for 30 s")),
+                    format!("{error:?}"),
+                );
+                // nothing left behind: the location, the folder, the window as it was
+                app.remove_root(self.waiting_rid);
+                let gone = self.waiting_dir.take().is_some_and(|dir| {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    // the folder made for it, if nothing else got in there
+                    let _ = std::fs::remove_dir(dir.parent().unwrap_or(&dir));
+                    !dir.exists()
+                });
+                app.error = None;
+                app.wait_show = super::WAIT_SHOW;
+                app.wait_hint = super::WAIT_HINT;
+                app.unattended = true;
+                self.check(
+                    "the folder of the waiting scan is gone, and the window has its locations again",
+                    gone && app.roots.len() == self.roots_before,
+                    format!("{} locations, were {}", app.roots.len(), self.roots_before),
+                );
+                self.check_tidy(app);
+                // and the view back in the first location, where a pass that
+                // goes on from here reads it in again
+                if let Some(node) = app.roots.first().map(|r| r.node) {
+                    app.navigate_to(Some(node));
+                }
+            }
+            _ => return None,
+        }
+        Some(step + 1)
     }
 
     /// Nothing is alive but what the locations hold, and the lists, the

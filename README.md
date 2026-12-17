@@ -218,6 +218,7 @@ greyed out: there is no such file to look at, to open, to show or to copy.
 | Show it in the Finder | `⇧⌘R` with the pointer or the keyboard on it |
 | Move to the Trash | right-click → Move to Trash…, or `⌘⌫` with the pointer or the keyboard on it — it asks first |
 | Rescan | `⌘R` |
+| Stop the scan | **Stop** in the status bar, or File → Stop Scan |
 | Rescan or remove one location | hover its row in the sidebar and click ↻ or ✕ |
 | Scan something | drop a folder anywhere on the window, or pick it in the sidebar |
 | See what a dotted block holds | hover it |

@@ -16,6 +16,11 @@ a glance whether the hits sit in one folder or are all over the disk.
 - **`Esc`** clears the search and keeps the cursor in the field, ready for the
   next one; pressed again, it leaves the field.
 
+While a scan is still reading, the list says its matches are *so far*; after
+a scan was stopped, it says they are in what was read. A search that finds
+nothing says that too, and why — and offers **Rescan** when there is more to
+read.
+
 Search looks at names, not at paths and not at what is in a file. A path of
 yours is in the results all the same — think twice before you screenshot a
 search.

@@ -441,8 +441,21 @@ fn draw_crumbs(
 
 /// Matches under the search field, largest first. Enter in the field opens
 /// the top one; a click anywhere else closes the list.
+///
+/// The list says what it was searched in. While a scan reads, and after one
+/// was stopped, that is only part of the place — and a search that found
+/// nothing says so, and why, instead of showing nothing at all: which read
+/// as a search that had stopped working.
 fn search_popup(ctx: &egui::Context, app: &mut App, field: Rect, pal: &Palette) {
-    if app.search_query.trim().is_empty() || app.search_results.is_empty() {
+    app.search_shown = None;
+    // still being typed: not searched for yet
+    if app.search_query.trim().is_empty() || app.search_query != app.search_applied {
+        return;
+    }
+    let total = app.search_total;
+    let scope = app.search_scope();
+    // nothing found in a place read whole: there is nothing to say
+    if total == 0 && scope.is_none() {
         return;
     }
     if super::dialogs::dismiss_shield(ctx, "search-shield") {
@@ -451,7 +464,40 @@ fn search_popup(ctx: &egui::Context, app: &mut App, field: Rect, pal: &Palette) 
         }
         return;
     }
-    let total = app.search_total;
+    let stopped: Vec<String> = app.stopped().map(|r| r.display_name()).collect();
+    let files: u64 = app
+        .roots
+        .iter()
+        .map(|r| app.arena.nodes[r.node as usize].files)
+        .sum();
+    let places = match stopped.as_slice() {
+        [one] => one.clone(),
+        many => format!("{} locations", many.len()),
+    };
+    let header = match (total, scope) {
+        (0, Some(super::SearchScope::Reading)) => format!(
+            "No matches yet — the scan is still reading · {} files so far",
+            crate::fmtutil::human_count(files)
+        ),
+        (0, Some(super::SearchScope::Stopped)) => {
+            format!("No matches in what was read — the scan of {places} was stopped")
+        }
+        (0, None) => "No matches".to_owned(),
+        (_, Some(super::SearchScope::Reading)) => format!(
+            "{} matches so far, largest first — the scan is still reading · Enter opens the top one",
+            crate::fmtutil::human_count(total as u64)
+        ),
+        (_, Some(super::SearchScope::Stopped)) => format!(
+            "{} matches in what was read, largest first — the scan of {places} was stopped · Enter opens the top one",
+            crate::fmtutil::human_count(total as u64)
+        ),
+        (_, None) => format!(
+            "{} matches, largest first — Enter opens the top one",
+            crate::fmtutil::human_count(total as u64)
+        ),
+    };
+    let mut again = false;
+    app.search_shown = Some(header.clone());
     // taken out for as long as the list is drawn, and put back after: a
     // copy would be made of every name and path on every frame it is open
     let rows: Vec<super::SearchHit> = std::mem::take(&mut app.search_results);
@@ -471,14 +517,26 @@ fn search_popup(ctx: &egui::Context, app: &mut App, field: Rect, pal: &Palette) 
             gfx::popup_frame(ui, 6.0).show(ui, |ui| {
                 ui.set_width(width);
                 ui.add_space(4.0);
-                ui.add(egui::Label::new(
-                    egui::RichText::new(format!(
-                        "{} matches, largest first — Enter opens the top one",
-                        crate::fmtutil::human_count(total as u64)
-                    ))
-                    .size(theme::size::SMALL)
-                    .color(pal.text_weak),
-                ));
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(header)
+                            .size(theme::size::SMALL)
+                            .color(pal.text_weak),
+                    )
+                    .wrap(),
+                );
+                if total == 0 {
+                    // found nothing, and there is more to read: the way to
+                    // read it is here too
+                    if scope == Some(super::SearchScope::Stopped) {
+                        ui.add_space(6.0);
+                        let b = gfx::push_button(ui, "Rescan", gfx::Button::Accent);
+                        super::hit("search-rescan", b.rect);
+                        again = b.clicked();
+                        ui.add_space(2.0);
+                    }
+                    return;
+                }
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical()
                     .max_height(max_h)
@@ -567,6 +625,9 @@ fn search_popup(ctx: &egui::Context, app: &mut App, field: Rect, pal: &Palette) 
             });
         });
     app.search_results = rows;
+    if again {
+        app.rescan_stopped();
+    }
     if let Some(n) = pick {
         app.search_query.clear();
         if let Some(id) = app.search_box {

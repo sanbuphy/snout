@@ -12,12 +12,13 @@ every one:
 
 ## Unit tests
 
-`cargo test --release` runs the 86 tests that live next to the code they
+`cargo test --release` runs the 94 tests that live next to the code they
 test, in the same file, under `#[cfg(test)]`: the treemap, the scanner's tree
 and its batching, the layout, the file types, the demo disk, the themes. Most
 of them need
-no disk at all — the tree is built in memory — and all but six (the
-`getattrlistbulk` parser's, which is macOS only) run on any system. One reads
+no disk at all — the tree is built in memory — and all but ten (the
+`getattrlistbulk` parser's six and the fast scanner's four, which are macOS
+only) run on any system. One reads
 the system font, and skips itself where there is none to read.
 
 A new rule in the code deserves a test beside it that would fail without the
@@ -73,7 +74,13 @@ the Contents window — `↓`, `↑`, `Tab`, `Enter` on a row, a header and
 the keys that act on what the pointer is over — `⌘↓`, `⌥⌘C`, `Space` —
 and then `Esc` clearing the search, `Space` and `⌘⌫` on the list's lit
 row, the list scrolling after the keyboard, and a sort or a filter keeping
-the keyboard on its entry. In a window it ends by closing the window as its
+the keyboard on its entry. Both end with a scan that waits — one the check
+starts, which reads nothing and never ends: left alone while somebody is at
+the window, its clock put half a minute back and still scanning; the status
+bar saying what it waits for; Stop, off screen a click on the button; the
+line that stays, with Rescan; the place's row in the sidebar; a search in
+what was read, finding nothing and saying so; and, with nobody at the window,
+the stop after 30 s. In a window it ends by closing the window as its
 red button does, and the run fails if the program is still going five seconds
 later: closing the window is what makes snout leave nothing behind.
 

@@ -105,6 +105,8 @@ which reads the location in again here.
 |---|---|
 | Scan a folder | drop it anywhere on the window, or pick one in the sidebar |
 | Rescan the location on screen | `⌘R` |
+| Stop the scan | **Stop** in the status bar, or **File → Stop Scan** |
+| Rescan a place whose scan was stopped | **Rescan** in the status bar, or under the search field |
 | Rescan or remove one location | hover its row in the sidebar, click ↻ or ✕ |
 | Show / hide the sidebar | `⌃⌘S`, the Finder's shortcut for it |
 | Full screen | `⌃⌘F`, or **View → Enter Full Screen** |

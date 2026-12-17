@@ -32,6 +32,12 @@ other users' homes. Let snout have **Full Disk Access** in *System Settings →
 Privacy & Security*, then rescan with `⌘R`. Running the binary from a terminal?
 It is the terminal that needs it. [Scanning](../guide/scanning) says more.
 
+The first scan that reaches Documents, the Desktop or Downloads may begin with
+macOS asking whether snout may access files there. **Allow** — the scan waits
+for the answer. With **Don't Allow** the folder counts as unreadable — scanned
+on its own, the map says so rather than that it is empty — and the choice can
+be changed under *Privacy & Security → Files and Folders*.
+
 ## The map adds up to less than the disk's used space
 
 Two things make up the difference.
@@ -63,14 +69,30 @@ The Finder's *Get Info* gives a folder's logical size. snout gives the blocks a
 file occupies on disk — what `du` gives, and what a disk actually fills with.
 [How sizes are counted](./sizes) says why, and when the two are far apart.
 
-## A scan is slow, or is cancelled
+## The scan is not getting anywhere
+
+The status bar says what it is waiting for — *Waiting for ~/Documents to
+answer · 12 s* — and after a while suggests the reason that is most often the
+case: macOS is asking whether snout may read the folder, and holds the scan
+until you answer. Look for its dialog, and choose **Allow**: the scan goes on
+by itself. Waiting costs nothing — snout never stops a scan on its own.
+
+If the disk really is not answering — one that was unplugged, or a server that
+went away — press **Stop** in the status bar.
+
+## A scan stopped. How do I get the rest?
+
+**Rescan** is in the status bar, beside the line that says the scan stopped;
+it is on the place's row in the sidebar when the pointer is over it; and `⌘R`
+reads the place on screen in again. Until then the map shows only what was
+read, and a search looks only there — the list under the search field says so.
+
+## A scan is slow
 
 - A disk on the network is as quick as the server that answers, which is to
   say not very.
-- A scan whose tree stops growing for 30 seconds is cancelled, and the window
-  says so — a disk that went to sleep, or was unplugged. Rescan it (`⌘R`)
-  when the disk is back.
 - The first scan of a disk is slower than the next: macOS keeps what was read.
+- A folder of very many entries takes a while, and fills the map as it is read.
 
 ## The window forgot my options
 

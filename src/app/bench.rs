@@ -93,17 +93,22 @@ pub fn windowed(opts: &super::Options) -> Result<(), eframe::Error> {
         native,
         Box::new(move |cc| {
             Ok(Box::new(InWindow {
-                app: App::new(
-                    &cc.egui_ctx,
-                    &super::Options {
-                        initial: Vec::new(),
-                        theme,
-                        style,
-                        window,
-                        selftest: false,
-                        demo: false,
-                    },
-                ),
+                app: {
+                    let mut app = App::new(
+                        &cc.egui_ctx,
+                        &super::Options {
+                            initial: Vec::new(),
+                            theme,
+                            style,
+                            window,
+                            selftest: false,
+                            demo: false,
+                        },
+                    );
+                    // nobody is at the window of a bench: nothing waits on them
+                    app.unattended = true;
+                    app
+                },
                 path,
                 last: None,
                 phase: 0,
@@ -306,6 +311,7 @@ pub fn offscreen(opts: &super::Options) -> ! {
             demo: false,
         },
     );
+    app.unattended = true;
     let built = start.elapsed();
     let dark = super::theme::is_dark(&ctx, app.theme);
     let theme = if dark { "dark" } else { "light" };
