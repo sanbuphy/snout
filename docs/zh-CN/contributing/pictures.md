@@ -49,6 +49,23 @@ python3 scripts/make-pictures.py stills dark-menu
 脚本拒绝这么做：「废纸篓」那个场景它只在演示盘上、或一棵用完就扔的树上——在临时目录或
 `/tmp` 下的——演，而且文件里除了图片本身，它什么都不留。
 
+## 应用图标
+
+图标不是一份图片文件，是 `src/icon.rs` 用软件画的，要多大画多大：一块由靛蓝渐变到紫的
+圆角方块（squircle），上面六块带釉光的色块——一幅缩小的树图，用的就是树图自己的布局
+代码。每个尺寸都是单独画的：16 px 和 32 px 时色块落在整个像素上，高光一概不画；从
+80 px 起，每块色块都有自己的高光线、侧面和投影。窗口在 macOS 之外的图标、程序坞和「关于」
+面板里的图标、应用包里的 `.icns`（十个尺寸，由 `scripts/make-app.sh` 生成）、文档自己的
+图标，都出自同一个函数：
+
+```sh
+./target/release/snout --write-icon docs/public/icon.png --icon-size 256
+```
+
+这是 README 和文档站的图标，用在标签页和页面的角上。社交预览图和「扫描」那张动图里也有
+它——那张动图是从首屏开始的，图标就立在首屏上。图标改了，这些都重做一遍；它的测试就在
+画它的那个文件里。
+
 ## 社交预览图
 
 `assets/social-preview.png` 是 GitHub 在指向本仓库的链接旁边显示的那张图——聊天里的
@@ -58,8 +75,8 @@ python3 scripts/make-pictures.py stills dark-menu
 python3 scripts/make-social-preview.py
 ```
 
-从 `docs/screenshots/dark-overview.png` 生成；那张截图变了就重新做一张。GitHub 那边
-要手动上传，在 Settings → General → Social preview：它的 API 没有这道门。
+从 `docs/screenshots/dark-overview.png` 生成；那张截图变了，或者图标变了，就重新做一张。
+GitHub 那边要手动上传，在 Settings → General → Social preview：它的 API 没有这道门。
 
 ## 一个新场景，或一张新截图
 

@@ -56,6 +56,26 @@ The script refuses to try: it plays the Trash scene nowhere but on the demo
 disk, or on a throwaway tree — one under the temp folder, or in `/tmp` — and it
 keeps nothing in a file but the picture.
 
+## The app icon
+
+The icon is not a file of pictures. `src/icon.rs` draws it, in software, at
+whatever size is asked for: a squircle that turns from indigo to violet,
+holding six glazed tiles — a treemap in miniature, laid out by the treemap's
+own code. Each size is drawn for itself: at 16 and 32 px the tiles lie on
+whole pixels and none of the highlights is drawn, from 80 px each tile has its
+specular line, its side and its shadow. One function gives the window its icon
+off macOS, the Dock and the About panel theirs, the bundle its `.icns` — ten
+sizes, by `scripts/make-app.sh` — and the documentation its own:
+
+```sh
+./target/release/snout --write-icon docs/public/icon.png --icon-size 256
+```
+
+is the icon of the README and of this site, the tab and the corner of the
+page. The social preview and the `scan` animation show it as well — the
+animation opens on the first screen, where the icon stands. When the icon
+changes, make all of these again; its tests are in the file that draws it.
+
 ## The social preview
 
 `assets/social-preview.png` is what GitHub shows beside a link to the
@@ -67,8 +87,8 @@ python3 scripts/make-social-preview.py
 ```
 
 makes it from `docs/screenshots/dark-overview.png`; make it again when that
-still changes. GitHub takes it by hand, under Settings → General → Social
-preview: its API has no door to it.
+still changes, or the icon. GitHub takes it by hand, under Settings → General →
+Social preview: its API has no door to it.
 
 ## A new scene, or a new still
 

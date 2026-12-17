@@ -48,6 +48,19 @@ All notable changes to snout are documented here. The format follows
   id depended on its panel's place among the others. The self-test walks the
   window off screen and in a window with the keys pressed on the keyboard.
 
+### Changed
+
+- **A new app icon**: a squircle that turns from indigo to violet, holding six
+  glazed tiles — a treemap in miniature, laid out by the treemap's own code,
+  largest first. The one before was a white square with six flat tiles. It is
+  drawn in software as that one was, from one function, for the window, the
+  Dock, the About panel, the Finder and the README — and each size is drawn
+  for itself: at 16 and 32 px the tiles lie on whole pixels, a pixel of the
+  body between them, and none of the highlights is drawn; from 80 px each tile
+  has its specular line, its side and its shadow. The icon of the README and
+  of the documentation, the social preview and the `scan` animation — which
+  opens on the first screen, where the icon stands — are made again from it.
+
 ### Fixed
 
 - **A click on a kind of file in the legend highlights it again.** It has done
