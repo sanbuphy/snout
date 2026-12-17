@@ -142,6 +142,13 @@ All notable changes to snout are documented here. The format follows
 
 ### Fixed
 
+- **The sizes' digits did not line up on a Mac whose system font could
+  not be read**, where the embedded Inter takes over: its digits are
+  proportional in the file, whatever a comment there said. They are made
+  one width now, as the system font's are.
+- **A font that said it wrote out no width at all** — a malformed one —
+  gave its digits a nonsense width. It is left alone now, as every font
+  that cannot be read is.
 - **The Size header of the Contents window did nothing while the list was
   sorted by name.** It sorts by size now — largest first — from whatever
   order the list was in.
@@ -192,6 +199,17 @@ All notable changes to snout are documented here. The format follows
 
 ### Security
 
+- **snout's own font reading is off `ttf-parser`**, which no one
+  maintains
+  ([RUSTSEC-2026-0192](https://rustsec.org/advisories/RUSTSEC-2026-0192)),
+  and on [`read-fonts`](https://github.com/googlefonts/fontations): the
+  parser the advisory names, and the one egui itself moves to. The crate
+  is still in the lock file through `oxifont-subset`, which instances the
+  system's font, and egui's `ab_glyph`; [#6](https://github.com/sanbuphy/snout/issues/6)
+  says when it leaves — with #2, the step of egui that is due, whose text
+  engine takes a variable font's axes itself, so the instancing goes with
+  it. The self-test now measures, as the interface lays them out, that the
+  digits of the sizes' font are all one width.
 - **The documentation site is built with Vite 6.4.6.** VitePress 1.6 asks for
   Vite 5, which carries ten advisories that its line will not see fixed — one
   of them a remote-code-execution hole in the development server. Vite 6 is

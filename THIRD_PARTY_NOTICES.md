@@ -43,7 +43,7 @@ them [egui](https://github.com/emilk/egui) (MIT OR Apache-2.0),
 [trash](https://github.com/Byron/trash-rs) (MIT),
 [aho-corasick](https://github.com/BurntSushi/aho-corasick) (MIT OR Unlicense),
 [mimalloc](https://github.com/microsoft/mimalloc) (MIT),
-[ttf-parser](https://github.com/harfbuzz/ttf-parser) (MIT OR Apache-2.0),
+[read-fonts](https://github.com/googlefonts/fontations) (MIT OR Apache-2.0),
 [oxifont-subset](https://github.com/cool-japan/oxifont) (Apache-2.0) and
 [rfd](https://github.com/PolyMeilex/rfd) (MIT). The exact versions are pinned
 in `Cargo.lock`; each crate carries its own license text in its source

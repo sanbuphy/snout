@@ -23,6 +23,15 @@ use crate::platform::Accent;
 const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter_400Regular.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter_600SemiBold.ttf");
 
+/// The embedded face with its digits made one width, for the sizes. Inter's
+/// are proportional in the file, as San Francisco's are; made once.
+pub(crate) fn inter_tabular() -> &'static [u8] {
+    static TABULAR: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    TABULAR.get_or_init(|| {
+        crate::fonts::tabular_digits(INTER_REGULAR).unwrap_or_else(|| INTER_REGULAR.to_vec())
+    })
+}
+
 pub const FAMILY_SEMIBOLD: &str = "snout-semibold";
 /// digits of one width, for columns of sizes
 pub const FAMILY_NUM: &str = "snout-num";
@@ -923,15 +932,18 @@ pub fn install_fonts(ctx: &egui::Context, needs: &ScriptNeeds, sys: Option<&crat
                 "inter-semibold".into(),
                 FontData::from_static(INTER_SEMIBOLD),
             );
+            fonts.font_data.insert(
+                "inter-tab".into(),
+                FontData::from_owned(inter_tabular().to_vec()),
+            );
             order(FontFamily::Proportional, vec!["inter".into()]);
             order(FontFamily::Monospace, vec!["Hack".into(), "inter".into()]);
             order(
                 named(FAMILY_SEMIBOLD),
                 vec!["inter-semibold".into(), "inter".into()],
             );
-            // Inter's digits are tabular already
-            order(named(FAMILY_NUM), vec!["inter".into()]);
-            order(named(FAMILY_NUM), vec!["inter".into()]);
+            // the digits of one width, as the system font's are made
+            order(named(FAMILY_NUM), vec!["inter-tab".into(), "inter".into()]);
         }
     }
 

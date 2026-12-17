@@ -13,9 +13,10 @@ version = 2
 # crate no one maintains: each fails the check. The way past one is to name
 # it here, with the reason and the issue that sees to it.
 ignore = [
-    # ttf-parser's author has stopped maintaining it. snout reads one font
-    # with it — the system's own — and so do oxifont-subset and egui's
-    # ab_glyph, which have no other parser to turn to yet.
+    # ttf-parser's author has stopped maintaining it. snout's own code reads
+    # fonts with read-fonts, its successor; oxifont-subset, which instances
+    # the system's font, and egui's ab_glyph have no other parser to turn
+    # to until #2, the step of egui that is due.
     { id = "RUSTSEC-2026-0192", reason = "the only parser oxifont-subset and ab_glyph have; #6 follows the move" },
 ]
 

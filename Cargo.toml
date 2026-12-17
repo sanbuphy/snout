@@ -28,9 +28,11 @@ rustc-hash = "2"
 # already in the dependency tree (eframe) — used to write the app icon PNG
 png = "0.18"
 
-# the system font, instanced at start-up: macOS ships it as one variable file
-ttf-parser = "0.25"
+# the system font, instanced at start-up: macOS ships it as one variable file.
+# oxifont-subset does the instancing; read-fonts — the font parser Google Fonts
+# keeps up, and the one egui moves to (#2) — reads the instance's widths
 oxifont-subset = "0.2"
+read-fonts = "0.46"
 
 # what the system knows about itself: the accent colour, its symbols, its
 # pasteboard, its Quick Look

@@ -85,8 +85,9 @@ CI 每次改动都用 `cargo deny check` 读一遍锁文件（本地运行：`ca
 二进制链接到的每个 crate，许可证都在 `deny.toml` 的清单里——只收宽松的许可，不带任何
 copyleft 条款——并且来自 crates.io；没有一个在 [RustSec](https://rustsec.org) 的数据库里
 有未关闭的通告，也没有一个是作者已撤回的版本。唯一的例外连同原因写在那里，
-[#6](https://github.com/sanbuphy/snout/issues/6) 跟进它：`oxifont-subset` 和 egui
-用的字体解析器已无人维护。
+[#6](https://github.com/sanbuphy/snout/issues/6) 跟进它：`oxifont-subset` 和 egui 的
+文字光栅器用的字体解析器已无人维护。snout 自己的代码用 `read-fonts` 读字体——
+它是得到维护的继任者，也是那次迁移最终的落点。
 
 ## 项目的规矩
 

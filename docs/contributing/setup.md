@@ -96,7 +96,9 @@ nothing copyleft — and comes from crates.io; none has an open advisory in
 [RustSec](https://rustsec.org)'s database or is a version its author has
 yanked. The one exception is named there with its reason, and
 [#6](https://github.com/sanbuphy/snout/issues/6) follows it: the font
-parser that `oxifont-subset` and egui use is unmaintained.
+parser that `oxifont-subset` and egui's text rasteriser use is unmaintained.
+snout's own code reads fonts with `read-fonts`, the maintained successor —
+the one that move ends on.
 
 ## Rules of the project
 

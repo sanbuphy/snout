@@ -652,6 +652,7 @@ impl Selftest {
             // 0: wait for the scan and the open window, report, and leave the
             // overview up for a screenshot
             0 if settled && app.shown => {
+                self.check_digits(ctx);
                 self.report(app);
                 println!("[selftest] SHOT root");
                 self.bump();
@@ -1851,6 +1852,32 @@ impl Selftest {
         }
     }
 
+    /// The digits of the font the sizes are set in are all one width, as
+    /// the interface itself lays them out — whichever face it ended up
+    /// with: the system's, made tabular at start-up, or the embedded one.
+    fn check_digits(&mut self, ctx: &egui::Context) {
+        let width = |text: &str| {
+            let id = egui::FontId::new(
+                13.0,
+                egui::FontFamily::Name(crate::theme::FAMILY_NUM.into()),
+            );
+            ctx.fonts(|f| f.layout_no_wrap(text.to_owned(), id, egui::Color32::WHITE))
+                .size()
+                .x
+        };
+        let reference = width("8888");
+        let all = [
+            "0000", "1111", "2222", "3333", "4444", "5555", "6666", "7777", "9999",
+        ]
+        .iter()
+        .all(|t| width(t) == reference);
+        self.check(
+            "the digits of the sizes' font are all one width, as the interface lays them out",
+            all && reference > 0.0,
+            format!("{reference} pt for 8888"),
+        );
+    }
+
     fn report(&mut self, app: &mut App) {
         println!(
             "[selftest] frames={} cells={} labels={} arena_nodes={}",
@@ -2173,7 +2200,8 @@ impl Selftest {
 
         match self.phase {
             // 0: wait for the scan, report
-            0 if settled => {
+            0 if settled && (self.wait(5.0) || app.sys_fonts.is_some()) => {
+                self.check_digits(ctx);
                 self.report(app);
                 self.bump();
             }

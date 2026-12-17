@@ -12,7 +12,7 @@ every one:
 
 ## Unit tests
 
-`cargo test --release` runs the 73 tests that live next to the code they
+`cargo test --release` runs the 76 tests that live next to the code they
 test, in the same file, under `#[cfg(test)]`: the treemap, the scanner's tree
 and its batching, the layout, the file types, the demo disk, the themes. Most
 of them need
@@ -40,7 +40,9 @@ app in dark and light mode, each twice:
   choose it, and the keys its items carry — each of which must change
   things once, not twice.
 
-Both go through scanning, zooming, searching, the context menu, both
+Both begin by measuring, as the interface lays them out, that the digits
+of the font the sizes are set in are all one width. Both go through
+scanning, zooming, searching, the context menu, both
 confirmation dialogs, a real move-to-Trash, the contents browser, a rescan, the
 removal of a location and the themes of the options menu, and the keyboard over
 the map — `Tab`, the arrow keys, and `⌘⌫` with its dialog answered by keys:

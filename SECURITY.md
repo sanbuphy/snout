@@ -30,7 +30,11 @@ database, is a version its author has yanked, or carries a license that is
 not on the list in [`deny.toml`](deny.toml); Dependabot's alerts are on as
 well. The one advisory that stands — `ttf-parser`, which no one maintains —
 is named there with its reason, and
-[#6](https://github.com/sanbuphy/snout/issues/6) follows it.
+[#6](https://github.com/sanbuphy/snout/issues/6) follows it. snout's own
+code no longer uses it: it reads fonts with `read-fonts`, the maintained
+successor. The crate stays in the lock file through `oxifont-subset`,
+which instances the system's font, and egui's `ab_glyph` — until #2, the
+step of egui that is due.
 
 ## What snout does on purpose
 
