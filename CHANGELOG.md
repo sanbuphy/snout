@@ -22,6 +22,14 @@ All notable changes to snout are documented here. The format follows
   or Linux takes. In English and in Chinese. It is built from `docs/` by
   VitePress, published to GitHub Pages by the Docs workflow from every push to
   `main`, and its changelog is this file.
+- **`snout.app` carries the licences of what it is made of**
+  ([#10](https://github.com/sanbuphy/snout/issues/10)): snout's own, the
+  third-party notices and the texts they point at — Inter's, Hack's, the
+  Ubuntu Font Licence, the emoji marks', and the two of the vendored
+  `getattrlistbulk` bindings — under `Contents/Resources/Licences`, in the
+  layout of the repository, so that a link in the notices finds its file.
+  A notice that points at a file the app does not carry fails the build.
+  No release before this one carried any of them.
 - **The demo disk: `snout --demo`.** A whole Mac's worth of files and folders
   — 368,033 files in 67,688 folders: Xcode, caches, a photo library, virtual
   machines, the system's own folders — made up in memory. Nothing is read from disk for it,

@@ -6,7 +6,9 @@
 #
 # The result is ad-hoc signed, which is enough to run it on the Mac that built
 # it. Copies on other Macs are held back by Gatekeeper until their user picks
-# "Open" in the right-click menu once.
+# "Open" in the right-click menu once. What the executable is made of — snout's
+# licence and the third-party notices, with the texts they point at — is in it
+# too, under Contents/Resources/Licences.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -48,6 +50,22 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/snout.icns"
 rm -rf "$(dirname "$ICONSET")"
+
+# What the executable is made of travels with it: snout's licence, the
+# third-party notices, and the texts they point at — in the layout of the
+# repository, so that a link in the notices finds its file here as well.
+LICENCES="$APP/Contents/Resources/Licences"
+for f in LICENSE THIRD_PARTY_NOTICES.md deny.toml assets/fonts/OFL-Inter.txt \
+	third_party/getattrlistbulk/LICENSE-MIT third_party/getattrlistbulk/LICENSE-APACHE \
+	third_party/egui-fonts/UBUNTU-FONT-LICENCE.txt \
+	third_party/egui-fonts/LICENSE-Hack.txt third_party/egui-fonts/LICENSE-egui-icons.txt; do
+	mkdir -p "$LICENCES/$(dirname "$f")"
+	cp "$f" "$LICENCES/$f"
+done
+# A link in the notices to a file of the repository names one more to carry
+for link in $(grep -o '](\([^):#]*\))' THIRD_PARTY_NOTICES.md | sed 's/^](//; s/)$//'); do
+	[ -f "$LICENCES/$link" ] || { echo "the notices point at $link, which the app does not carry — add it above"; exit 1; }
+done
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

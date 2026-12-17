@@ -24,6 +24,8 @@
   `/Applications` 上——不完全一致就什么都不发布；
 - 把每个构建包成 `snout.app`，折叠成 `snout-macos-arm64.zip` 或
   `snout-macos-x86_64.zip`，并检查 `unzip` 解出来的是什么；
+- 把许可放进应用——snout 自己的、第三方声明以及它们指向的文本，在
+  `Contents/Resources/Licences` 里——声明指向了应用没带上的文件，构建就失败；
 - 发布两个归档，附上 `SHA256SUMS`、一份签了名的说明（记下是哪次提交、哪次运行
   生成了它们），以及这个版本的发布说明。
 

@@ -505,7 +505,8 @@ the [code of conduct](CODE_OF_CONDUCT.md).
 ## License
 
 [MIT](LICENSE). Third-party components and their licenses are listed in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Both are in `snout.app` as
+well, under `Contents/Resources/Licences`.
 
 The idea goes back to [SpaceSniffer](https://www.uderzo.it/main_products/space_sniffer/)
 and [WinDirStat](https://windirstat.net/); snout shares no code with either.

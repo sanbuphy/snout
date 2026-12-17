@@ -29,6 +29,9 @@ On a tag, it:
 - wraps each build as `snout.app`, folds it into
   `snout-macos-arm64.zip` or `snout-macos-x86_64.zip`, and checks what `unzip`
   gets out of it;
+- puts the licences in the app — snout's own, the third-party notices and the
+  texts they point at, under `Contents/Resources/Licences` — and fails the
+  build on a notice that points at a file the app does not carry;
 - publishes both archives with `SHA256SUMS`, a signed note of which commit and
   run made them, and the release's notes.
 

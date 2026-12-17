@@ -419,6 +419,7 @@ docs/
 ## 许可
 
 [MIT](LICENSE)。第三方组件及其许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+两份文件也随 `snout.app` 一起走，在 `Contents/Resources/Licences` 里。
 
 思路来自 [SpaceSniffer](https://www.uderzo.it/main_products/space_sniffer/) 和
 [WinDirStat](https://windirstat.net/)，snout 与它们不共享任何代码。
