@@ -58,6 +58,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     // ---- 1. layout cache ---------------------------------------------------
     let opts = app.opts_key();
     if app.dirty || app.layout_rect != Some(canvas) || app.layout_opts != Some(opts) {
+        app.layouts += 1;
         let prev_cells = std::mem::take(&mut app.cells);
         app.cells = layout::build(
             &app.arena,

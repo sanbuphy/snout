@@ -530,6 +530,9 @@ pub struct App {
     pub dirty: bool,
     pub layout_rect: Option<egui::Rect>,
     layout_opts: Option<Opts>,
+    /// how many times the map has been laid out — for a check to tell
+    /// whether the map moved under a key
+    pub layouts: u32,
 
     // view options
     pub show_files: bool,
@@ -657,6 +660,7 @@ impl App {
             dirty: true,
             layout_rect: None,
             layout_opts: None,
+            layouts: 0,
             show_files: true,
             show_free: true,
             tiny_px: 8.0,
@@ -677,6 +681,11 @@ impl App {
             sys_fonts: None,
             sys_font_rx,
             selftest: if opts.selftest {
+                if opts.window.is_some() {
+                    // the gate of a run in a window stands where egui hands a
+                    // pass its input
+                    selftest::gate_frames(ctx);
+                }
                 Some(selftest::Selftest::new(
                     opts.window.is_some(),
                     opts.initial.first().cloned(),
@@ -2138,10 +2147,6 @@ impl App {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
         HITS.with(|h| h.borrow_mut().clear());
-        // a run in a window keeps the pointer and the keys of the person at the Mac out of it
-        if let Some(st) = &mut self.selftest {
-            st.gate_input(ctx);
-        }
         self.offer_map(ctx);
         self.handle_drops(ctx);
         // the theme can follow the system, so it is re-applied every frame (cheap)
@@ -2386,10 +2391,6 @@ impl App {
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         use egui::{Key, Modifiers};
-        // a run in a window reads no key but its own
-        if self.selftest.as_ref().is_some_and(|s| s.gates_keys()) {
-            return;
-        }
         let was_typing = std::mem::take(&mut self.was_typing);
         let modal = self.confirm_trash.is_some() || self.confirm_open.is_some();
         let menu_open = self.menu.is_some() || self.view_menu.is_some();

@@ -201,6 +201,33 @@ pub fn press_key(key: KeyPress, command: bool, option: bool, control: bool) -> b
 
 /// [`press_key`], with the shift key held as well.
 pub fn press_keys(key: KeyPress, command: bool, option: bool, control: bool, shift: bool) -> bool {
+    if !hand_over(key, command, option, control, shift) {
+        return false;
+    }
+    // the frames of a run in a window let this key, held like this, through — and no other
+    crate::app::selftest::key_sent(
+        key,
+        eframe::egui::Modifiers {
+            alt: option,
+            ctrl: control,
+            shift,
+            mac_cmd: command,
+            command,
+        },
+    );
+    true
+}
+
+/// A key handed to the window as [`press_keys`] hands one — but not in the
+/// name of the run: what the frames of a run in a window must keep out, as
+/// they keep out the keys of whoever is at the Mac. For the self-test.
+pub fn stray_key(key: KeyPress, command: bool) -> bool {
+    hand_over(key, command, false, false, false)
+}
+
+/// [`press_keys`] without the telling of the run: the key alone. `false`
+/// while there is no window to send it to.
+fn hand_over(key: KeyPress, command: bool, option: bool, control: bool, shift: bool) -> bool {
     let Some(main) = objc2::MainThreadMarker::new() else {
         return false;
     };
@@ -259,17 +286,6 @@ pub fn press_keys(key: KeyPress, command: bool, option: bool, control: bool, shi
         };
         app.sendEvent(&event);
     }
-    // the frames of a run in a window let this key, held like this, through — and no other
-    crate::app::selftest::key_sent(
-        key,
-        eframe::egui::Modifiers {
-            alt: option,
-            ctrl: control,
-            shift,
-            mac_cmd: command,
-            command,
-        },
-    );
     true
 }
 

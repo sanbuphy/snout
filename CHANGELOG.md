@@ -167,12 +167,24 @@ All notable changes to snout are documented here. The format follows
 - **The Contents window is 780 × 580 pt, as it was drawn to be.** On egui
   0.29 its contents ran 24 × 14 pt past that.
 - **The self-test in a window stands on its own.** It asks for its frames
-  while its window is covered, so nothing in front of it holds it up; the
-  pointer, the keys and the modifiers of whoever is at the Mac are kept out
-  of its frames, so a hand on the mouse no longer walks its checks off
-  their cells; and a key that is not seen ends the run with one failure,
-  not one for every check behind it. Off screen it runs in a debug build
-  as well.
+  while its window is covered, so nothing in front of it holds it up. What
+  whoever is at the Mac does — the pointer, the keys, the modifiers, a file
+  dropped on the window — is kept out of its frames before each frame
+  begins, so a hand on the mouse no longer walks its checks off their
+  cells, and the same key as the one the pass just pressed, pressed again
+  by someone else, is kept out as well: one press and one release of its
+  own key are let through, and nothing that repeats it. The menu bar shows
+  nothing for as long as the pass runs. The pass checks both on itself. A
+  cell it puts under the pointer for a key to act on stays there until the
+  key has come: the map forgets a pointer it sees nothing of, every frame,
+  and a key that took a frame longer found nothing. It hands its keys to
+  its own window whoever is in front; the window need not be the one with
+  the keyboard. A key that is not seen ends the run with one failure, not
+  one for every check behind it, and says what became of it: how many
+  frames passed, whether the gate let it through, what else those frames
+  held — by kind, never what was typed — where the keyboard rested, and
+  whether the map moved under it. Off screen it runs in a debug build as
+  well.
 
 ### Performance
 

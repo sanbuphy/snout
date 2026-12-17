@@ -12,7 +12,7 @@ every one:
 
 ## Unit tests
 
-`cargo test --release` runs the 76 tests that live next to the code they
+`cargo test --release` runs the 86 tests that live next to the code they
 test, in the same file, under `#[cfg(test)]`: the treemap, the scanner's tree
 and its batching, the layout, the file types, the demo disk, the themes. Most
 of them need
@@ -35,14 +35,30 @@ app in dark and light mode, each twice:
 - **In a window**, for a screenshot of every step in `target/selftest/` —
   and, at the end, with the keys pressed as the keyboard would press them:
   the events go through the system's own dispatch, the menu bar and the
-  toolkit included, and so through everything a real key goes through. The
-  menu bar is checked there: what it holds, an item chosen as a click would
-  choose it, and the keys its items carry — each of which must change
-  things once, not twice. The pass stands on its own while it runs: its
-  window asks for its frames even when another window is in front of it,
-  and the pointer, the keys and the modifiers of whoever is at the Mac are
-  kept out of its frames. A key it pressed that is not seen ends the run
-  with that one failure — not with one for every check behind it.
+  toolkit included, and so through everything a real key goes through. It
+  hands its keys to its own window, whoever is in front: the window need
+  not be the one with the keyboard. The menu bar is checked there: what it
+  holds, an item chosen as a click would choose it, and the keys its items
+  carry — each of which must change things once, not twice. The pass
+  stands on its own while it runs: its window asks for its frames even
+  when another window is in front of it, and what whoever is at the Mac
+  does — a click, a typed key, a held modifier, a file dropped on the
+  window — is kept out of its frames, before each frame begins: of the
+  key the pass itself pressed a moment before, one press and one release
+  are let through, and nothing that repeats it. A cell the pass puts
+  under the pointer for a key to act on stays there until the key has
+  come, as a resting pointer's would: the map forgets a pointer it sees
+  nothing of, every frame. The
+  menu bar shows nothing for as long as the pass lasts, for the system
+  gives its own items — dictation, the emoji picker — their keys back as
+  soon as they are taken. The pass checks both on itself: a key that is
+  not its own, handed to the window between two of its own, must reach no
+  frame and move nothing; and no item of the bar may answer a key. A key
+  it pressed that is not seen ends the run with that one failure — not
+  with one for every check behind it — and says what became of it: how
+  many frames passed, whether the gate let it through, what else those
+  frames held — by kind, never what was typed — where the keyboard
+  rested, and whether the map moved under it.
 
 Both begin by measuring, as the interface lays them out, that the digits
 of the font the sizes are set in are all one width. Both go through

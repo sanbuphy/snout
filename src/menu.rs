@@ -10,7 +10,7 @@
 //! items and the enabled state are put right from the app's own state at the
 //! end of every frame in which that state has changed.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use eframe::egui;
 use objc2::rc::{Allocated, Retained};
@@ -79,6 +79,12 @@ define_class!(
         /// kept for the next frame, which is asked for at once.
         #[unsafe(method(choose:))]
         fn choose(&self, item: &NSMenuItem) {
+            // While a check runs, an item acts when the check chooses it, as
+            // a click would — and at no other time: a key of whoever is at
+            // the Mac is not the check's
+            if crate::app::selftest::running() && !CLICKING.with(|c| c.replace(false)) {
+                return;
+            }
             let action = REGISTRY.with_borrow(|r| r.get(item.tag() as usize).copied());
             let Some(action) = action else {
                 return;
@@ -104,6 +110,14 @@ thread_local! {
     static SHOWN: RefCell<Option<State>> = const { RefCell::new(None) };
     /// the target, which the items keep without owning it
     static TARGET: RefCell<Option<Retained<Target>>> = const { RefCell::new(None) };
+    /// whether a check is choosing an item as a click would right now: the one
+    /// time an item acts while one runs
+    static CLICKING: Cell<bool> = const { Cell::new(false) };
+    /// the bar as it was built: what the application shows while no check
+    /// runs in a window, and where a check finds an item to choose
+    static BAR: RefCell<Option<Retained<NSMenu>>> = const { RefCell::new(None) };
+    /// an empty bar, for while a check runs in a window
+    static BLANK: RefCell<Option<Retained<NSMenu>>> = const { RefCell::new(None) };
 }
 
 /// What the menu bar shows of the app. Compared from frame to frame.
@@ -118,6 +132,8 @@ struct State {
     merge: usize,
     fullscreen: bool,
     located: bool,
+    /// a check is running in a window: the bar shows nothing then
+    guarded: bool,
 }
 
 /// Put the menu bar up, once — eframe may try a second renderer, and ask
@@ -393,6 +409,7 @@ unsafe fn build(mtm: MainThreadMarker) {
     ));
     top(mtm, &bar, "Help", &help);
 
+    BAR.with_borrow_mut(|built| *built = Some(bar.clone()));
     app.setMainMenu(Some(&bar));
     app.setServicesMenu(Some(&services));
     app.setWindowsMenu(Some(&window));
@@ -510,6 +527,42 @@ pub fn take() -> Vec<Action> {
     PENDING.with_borrow_mut(std::mem::take)
 }
 
+/// Every item of a menu and of the menus in it, as where it is — the titles
+/// from the bar down to it — and the item.
+fn walk(menu: &NSMenu, path: &str, of: &mut impl FnMut(&str, &NSMenuItem)) {
+    for item in menu.itemArray().iter() {
+        let title = item.title().to_string();
+        let at = if path.is_empty() {
+            title
+        } else {
+            format!("{path} > {title}")
+        };
+        match item.submenu() {
+            Some(sub) => walk(&sub, &at, of),
+            None => of(&at, &item),
+        }
+    }
+}
+
+/// The items of the menu bar the application shows that answer a key, each
+/// as where it is.
+pub fn keyed() -> Vec<String> {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return Vec::new();
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let Some(bar) = app.mainMenu() else {
+        return Vec::new();
+    };
+    let mut keyed = Vec::new();
+    walk(&bar, "", &mut |at, item| {
+        if item.keyEquivalent().length() > 0 {
+            keyed.push(at.to_owned());
+        }
+    });
+    keyed
+}
+
 /// Put the menu bar right after a frame: the ticks, the enabled state, and
 /// the one title that changes. Only when something has changed.
 pub fn sync(app: &App, ctx: &egui::Context) {
@@ -529,6 +582,7 @@ pub fn sync(app: &App, ctx: &egui::Context) {
             .unwrap_or(2),
         fullscreen: ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)),
         located: !app.roots.is_empty(),
+        guarded: crate::app::selftest::in_a_window(),
     };
     if SHOWN.with(|shown| shown.borrow().as_ref() == Some(&state)) {
         return;
@@ -557,6 +611,24 @@ pub fn sync(app: &App, ctx: &egui::Context) {
             }
         }
     });
+    // While a check runs in a window, the bar shows nothing: the check has
+    // the keyboard, and the keys of whoever is at the Mac must meet no item.
+    // An item does not act while a check runs (`Target::choose`), so a key an
+    // item answers would be taken off the window and change nothing — ⌃⌘S,
+    // for one. Taking the keys off the items instead is not enough: the
+    // system gives its own items, dictation and the emoji picker, their keys
+    // back at once, and adds more of them while the run lasts.
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let shown = if state.guarded {
+        Some(BLANK.with_borrow_mut(|blank| blank.get_or_insert_with(|| menu(mtm, "")).clone()))
+    } else {
+        BAR.with_borrow(|bar| bar.clone())
+    };
+    if let Some(shown) = shown {
+        NSApplication::sharedApplication(mtm).setMainMenu(Some(&shown));
+    }
 }
 
 /// The key an Edit item carries — while a text field has the keyboard, and
@@ -637,14 +709,11 @@ pub fn report() {
     open(ISSUES);
 }
 
-/// The titles of the menus in the bar, and of the items in each — for a
-/// check to read.
+/// The titles of the menus in the bar as it was built, and of the items in
+/// each — for a check to read: while one runs in a window, the bar the
+/// application shows is empty.
 pub fn outline() -> Vec<(String, Vec<String>)> {
-    let Some(mtm) = MainThreadMarker::new() else {
-        return Vec::new();
-    };
-    let app = NSApplication::sharedApplication(mtm);
-    let Some(bar) = app.mainMenu() else {
+    let Some(bar) = BAR.with_borrow(|bar| bar.clone()) else {
         return Vec::new();
     };
     bar.itemArray()
@@ -685,7 +754,7 @@ pub fn click(title: &str) -> bool {
         return false;
     };
     let app = NSApplication::sharedApplication(mtm);
-    let Some(bar) = app.mainMenu() else {
+    let Some(bar) = BAR.with_borrow(|bar| bar.clone()) else {
         return false;
     };
     let title = NSString::from_str(title);
@@ -698,9 +767,12 @@ pub fn click(title: &str) -> bool {
                 let Some(action) = item.action() else {
                     return false;
                 };
+                // an item acts while a check runs only when the check chooses it
+                CLICKING.with(|c| c.set(true));
                 unsafe {
                     app.sendAction_to_from(action, item.target().as_deref(), Some(&*item));
                 }
+                CLICKING.with(|c| c.set(false));
                 return true;
             }
         }
@@ -723,6 +795,7 @@ mod tests {
             merge: 2,
             fullscreen: false,
             located: true,
+            guarded: false,
         }
     }
 
