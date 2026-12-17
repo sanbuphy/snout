@@ -45,7 +45,7 @@ png = "0.18"
 # at the weights the interface sets. One copy of it gets digits of one width,
 # and read-fonts — the font parser Google Fonts keeps up, and the one the
 # engine reads fonts with — finds where the widths are in it
-read-fonts = "0.46"
+read-fonts = "0.47"
 
 # what the system knows about itself: the accent colour, its symbols, its
 # pasteboard, its Quick Look
