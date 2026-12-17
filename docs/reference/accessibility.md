@@ -44,11 +44,24 @@ its filter ([the contents browser](./shortcuts#the-contents-browser)). All
 of it is checked by the self-test, off screen and in a window with the keys
 pressed.
 
-What is still missing:
+Every other control can be reached from the keyboard as well. From nowhere,
+`Tab` — or `⇧Tab` — brings the keyboard to the map, the first stop. `Tab`
+again goes on through the window, in the order a screen reader reads it: the
+sidebar from the top, the edge of the sidebar, the toolbar from the left, the
+legend under the map — and round to the map; `⇧Tab` goes back the same way.
+The control the keyboard is on has the focus ring, and `Enter` or `Space`
+presses it. A list that is one stop — the largest files, the results of a
+search, the legend, the history — is walked with the arrow along it; on the
+edge of the sidebar `←` and `→` move it; `Esc` leaves a control without
+moving the view. The keyboard stays on its control while the window changes
+about it — the sidebar hidden or shown, a notice come up above it. The ring
+is drawn by snout itself, as everything else in the window is: none of it is
+a macOS control, so there is no ring of the system's to show.
+[*From the keyboard*](./shortcuts#from-the-keyboard) has it in a table.
 
-- **No keyboard focus ring anywhere else.** The toolbar's buttons and the
-  sidebar's rows are reached by the pointer; the text fields take the
-  keyboard with a click or `⌘F`.
+What is still missing: nothing that is known of, under the keyboard. A control
+`Tab` cannot reach, or a place where the ring is not drawn, belongs in
+[an issue](#say-what-is-missing).
 
 ## Text
 

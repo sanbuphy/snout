@@ -12,13 +12,15 @@ every one:
 
 ## Unit tests
 
-`cargo test --release` runs the 95 tests that live next to the code they
+`cargo test --release` runs the 121 tests that live next to the code they
 test, in the same file, under `#[cfg(test)]`: the treemap, the scanner's tree
-and its batching, the layout, the file types, the demo disk, the themes. Most
-of them need no disk at all — the tree is built in memory — and all but ten
-(the `getattrlistbulk` parser's six and the fast scanner's four, which are
-macOS only) run on any system. One reads the system font, and skips itself
-where there is none to read.
+and its batching, the layout, the file types, the demo disk, the themes, the
+controls drawn by hand and what macOS is given of them, and the keyboard's
+way through the window — on the demo disk, off screen. Most of them need no
+disk at all — the tree is built in memory — and all but ten (the
+`getattrlistbulk` parser's six and the fast scanner's four, which are macOS
+only) run on any system. One reads the system font, and skips itself where
+there is none to read.
 
 A new rule in the code deserves a test beside it that would fail without the
 rule.
@@ -84,8 +86,19 @@ macOS is given for VoiceOver is built and read on every frame of the pass — a
 control in it without a role or a name fails the run — and the last steps
 press controls the way VoiceOver does, with the event macOS sends: the way in
 to the list, a cell of the map, *Up One Level*, a largest file's row, an item
-of a menu, a theme, a search result, *Cancel*.
-In a window the pass ends by closing the window as its
+of a menu, a theme, a search result, *Cancel*. Then comes the keyboard's walk
+through the window: `Tab` from nowhere onto the map, and on through every
+control of the sidebar — its field, its buttons, the favourites, each
+location's row and its buttons, the largest files — then the edge of the
+sidebar, the toolbar, the legend, and round to the map; `⇧Tab` back the same
+way; each control ringed, and pressed with `Enter` or `Space` — the sidebar
+hidden and shown by its toggle, the options menu opened and closed, a kind of
+file highlighted in the legend; the arrows along the largest files and along
+the history; the edge of the sidebar moved with `←` `→`; and the legend
+clicked, which highlights a kind of file.
+In a window that walk is made with the keys pressed on the keyboard — `Tab`,
+`⇧Tab`, `Enter`, `Esc`, `←`, `→` — with a screenshot of the ring on **Scan**
+and on the legend, and the pass ends by closing the window as its
 red button does, and the run fails if the program is still going five seconds
 later: closing the window is what makes snout leave nothing behind.
 

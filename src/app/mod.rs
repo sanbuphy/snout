@@ -71,6 +71,12 @@ const SHOW_TIMEOUT: Duration = Duration::from_millis(800);
 const DRAIN_BUDGET: Duration = Duration::from_millis(3);
 /// How many files the sidebar's list of the largest ones has.
 const TOP_FILES: usize = 50;
+
+/// How wide the sidebar is until its edge is moved, and how far that edge
+/// goes: dragged, or walked with ← and → on it.
+const SIDEBAR_WIDTH: f32 = 268.0;
+const SIDEBAR_MIN: f32 = 220.0;
+const SIDEBAR_MAX: f32 = 420.0;
 /// How many hits a search keeps, largest first.
 const SEARCH_HITS: usize = 200;
 
@@ -491,6 +497,20 @@ pub struct App {
     search_stale: bool,
     /// id and rect of the search field (set by the toolbar every frame)
     pub search_box: Option<egui::Id>,
+    /// id of the field a path is typed in (set by the sidebar every frame)
+    pub path_box: Option<egui::Id>,
+    /// the sidebar's panel, and the splitter on its edge — on which ← and →
+    /// move it — or `None` while the sidebar is hidden
+    sidebar_panel: Option<egui::Id>,
+    splitter: Option<egui::Id>,
+    /// the groups the keyboard walks as one — the largest files, the hits of
+    /// a search, the legend — as the frame before laid them out: whether the
+    /// arrow along them is the horizontal one, and their ids in order
+    pub groups: Vec<(bool, Vec<egui::Id>)>,
+    /// the hit of a search Tab comes to from the search field, and the layer
+    /// the hits are drawn on
+    pub search_hit: Option<egui::Id>,
+    pub search_hits_layer: Option<egui::LayerId>,
     pub search_rect: Option<egui::Rect>,
     pub focus_search: bool,
     /// widgets to remove keyboard focus from, applied at the end of the frame
@@ -553,6 +573,9 @@ pub struct App {
     last_enter: Instant,
     /// a text field had focus on the previous frame
     was_typing: bool,
+    /// the frame before, the keyboard was on a button or a row of the toolbar
+    /// or the sidebar
+    was_on_control: bool,
     /// the time macOS gives two clicks to count as a double-click
     pub double_click: Duration,
     /// the system's *Reduce Motion*, read every frame
@@ -628,9 +651,12 @@ pub struct App {
 impl App {
     pub fn new(ctx: &egui::Context, opts: &Options) -> Self {
         // GUI apps swallow stderr; keep panics visible in the sidebar so a
-        // dying thread is never invisible (kept in memory only)
+        // dying thread is never invisible (kept in memory only). Under test
+        // the runner's stderr is where a panic is looked for: said there too.
         std::panic::set_hook(Box::new(|info| {
             let msg = format!("panic: {info}");
+            #[cfg(test)]
+            eprintln!("{msg}");
             dlog(format_args!("{msg}"));
             if let Ok(mut slot) = LAST_PANIC.lock() {
                 slot.count += 1;
@@ -679,6 +705,12 @@ impl App {
             search_edit_at: Instant::now(),
             search_stale: false,
             search_box: None,
+            path_box: None,
+            sidebar_panel: None,
+            splitter: None,
+            groups: Vec::new(),
+            search_hit: None,
+            search_hits_layer: None,
             search_rect: None,
             focus_search: false,
             focus_requests: Vec::new(),
@@ -709,6 +741,7 @@ impl App {
             last_file_click: None,
             last_enter: Instant::now(),
             was_typing: false,
+            was_on_control: false,
             double_click: crate::platform::double_click_interval(),
             reduce_motion: false,
             cells: Vec::new(),
@@ -2281,7 +2314,9 @@ impl App {
         // whether a screen reader is asking for the tree this frame
         crate::a11y::ask(ctx);
         HITS.with(|h| h.borrow_mut().clear());
-        self.offer_map(ctx);
+        // the groups as the frame before laid them out; this frame's are
+        // gathered as it is drawn
+        let groups = std::mem::take(&mut self.groups);
         self.handle_drops(ctx);
         // the theme can follow the system, so it is re-applied every frame (cheap)
         theme::set_style(self.style);
@@ -2289,19 +2324,46 @@ impl App {
         theme::apply_style(ctx, theme::is_dark(ctx, self.theme));
         self.refresh_search(ctx);
         self.refresh_lists(false);
-        self.handle_keys(ctx);
+        self.handle_keys(ctx, &groups);
+        // after the keys: from nowhere, Shift+Tab is answered here, and the
+        // toolkit must not answer it too
+        self.offer_map(ctx);
         self.update_title(ctx);
 
         self.frame(ui);
+        // the lists this frame drew: their arrows are the keys of the next
+        self.groups = gfx::take_groups();
+        // An arrow is no way on from a button or a row: Tab is. (In a list the
+        // arrow along it goes from one row to the next, `handle_keys`.) The
+        // toolkit's own way with an arrow — to whatever control lies that
+        // way — is kept off the control that has the keyboard. The map walks
+        // its cells with them, a field moves its caret, and what a menu or a
+        // dialog has is its own.
+        if self.own_keys() && !self.typing(ctx) {
+            match ctx.memory(|m| m.focused()) {
+                Some(id) if Some(id) != self.map_id => ctx.memory_mut(|m| {
+                    m.set_focus_lock_filter(
+                        id,
+                        egui::EventFilter {
+                            horizontal_arrows: true,
+                            vertical_arrows: true,
+                            ..Default::default()
+                        },
+                    );
+                }),
+                _ => {}
+            }
+        }
         // a cell the keyboard was on may have gone with the new layout
         self.settle_keyboard();
         dialogs::show(ctx, self);
+        // the ring of the keyboard, over everything drawn in the frame
+        gfx::paint_focus(ctx);
         for id in self.focus_requests.drain(..) {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
         self.tick_notices();
         self.watchdog();
-        self.offer_map(ctx);
         // the harness needs `&mut self`, so it steps outside the borrow for a moment
         if self.selftest.is_some() {
             let mut st = self.selftest.take();
@@ -2373,18 +2435,35 @@ impl App {
         // The sidebar runs the full height of the window, under the traffic
         // lights; everything else is laid out in the column next to it.
         let mut sidebar_edge: Option<f32> = None;
+        // The panel's own id, and its splitter's — the toolkit's name for it,
+        // the panel's with `__resize`: on it, ← and → move the edge
+        self.sidebar_panel = None;
+        self.splitter = None;
         if !self.sidebar_hidden {
+            let panel = ui.scope_id().with_salt(egui::IdSalt::new("sidebar"));
+            self.sidebar_panel = Some(panel);
+            self.splitter = Some(panel.with("__resize"));
             let side = egui::Panel::left("sidebar")
                 .resizable(true)
-                .default_size(268.0)
-                .size_range(220.0..=420.0)
+                .default_size(SIDEBAR_WIDTH)
+                .size_range(SIDEBAR_MIN..=SIDEBAR_MAX)
                 // the hairline between the panels is snout's own, drawn below
                 .show_separator_line(false)
                 .frame(
                     frame(pal.sidebar).inner_margin(egui::epaint::MarginF32::symmetric(10.0, 0.0)),
                 )
-                .show(ui, |ui| sidebar::show(ui, self));
+                .show(ui, |ui| {
+                    gfx::own(ui, "sidebar", |ui| sidebar::show(ui, self))
+                });
             sidebar_edge = Some(side.response.rect.right());
+            if let Some(id) = self.splitter {
+                // said to a screen reader too, which cannot drag an edge
+                ctx.accesskit_node_builder(id, |node| {
+                    node.set_description(
+                        "The edge of the sidebar: left and right arrows move it".to_owned(),
+                    );
+                });
+            }
         }
         toolbar::show(ui, self);
 
@@ -2416,7 +2495,9 @@ impl App {
                             se: corner as u8,
                         }),
                 )
-                .show(ui, |ui| sidebar::kind_legend(ui, self));
+                .show(ui, |ui| {
+                    gfx::own(ui, "legend", |ui| sidebar::kind_legend(ui, self))
+                });
             legend_rect = Some(panel.response.rect);
         }
         let map = egui::CentralPanel::default()
@@ -2432,7 +2513,7 @@ impl App {
                         se: if has_legend { 0 } else { corner as u8 },
                     }),
             )
-            .show(ui, |ui| canvas::show(ui, self));
+            .show(ui, |ui| gfx::own(ui, "map", |ui| canvas::show(ui, self)));
 
         // What the content was drawn over: the corners of its rounded panel,
         // and the hairline between the sidebar and everything else. Painted
@@ -2523,13 +2604,44 @@ impl App {
             && self.focus_at.elapsed() < Duration::from_millis(2400)
     }
 
-    fn handle_keys(&mut self, ctx: &egui::Context) {
+    fn handle_keys(&mut self, ctx: &egui::Context, groups: &[(bool, Vec<egui::Id>)]) {
         use egui::{Key, Modifiers};
         let was_typing = std::mem::take(&mut self.was_typing);
         let modal = self.confirm_trash.is_some() || self.confirm_open.is_some();
         let menu_open = self.menu.is_some() || self.view_menu.is_some();
         let typing = self.typing(ctx);
         self.was_typing = typing;
+        // The toolkit's keyboard focus: on the map, on a button or a row of the
+        // toolbar or the sidebar, or nowhere
+        let focused = ctx.memory(|m| m.focused());
+        let on_map = focused.is_some() && focused == self.map_id;
+        // The keyboard is on a button or a row of the toolbar or the sidebar
+        // — unless a menu, a dialog or the Contents window is up, whose keys
+        // are their own from here on
+        let on_control = self.own_keys() && focused.is_some() && !on_map && !typing;
+        let was_on_control = std::mem::take(&mut self.was_on_control);
+        self.was_on_control = on_control;
+        // While a menu, a dialog or the Contents window is up, its keys are
+        // its own: the toolkit's focus stays where it is, and goes back to
+        // what had it when they are gone
+        if menu_open || modal || self.list_view.is_some() {
+            if let Some(id) = focused {
+                ctx.memory_mut(|m| {
+                    m.set_focus_lock_filter(
+                        id,
+                        egui::EventFilter {
+                            tab: true,
+                            horizontal_arrows: true,
+                            vertical_arrows: true,
+                            escape: true,
+                        },
+                    )
+                });
+            }
+            // And with nothing focused, Tab would give the toolkit's focus
+            // to the first control of the window there is: it does not
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        }
 
         let (
             cmd_f,
@@ -2720,7 +2832,9 @@ impl App {
         let in_search = self
             .search_box
             .is_some_and(|id| ctx.memory(|m| m.had_focus_last_frame(id)));
-        if escape && (typing || was_typing || in_search) {
+        // Esc on a button or a row only leaves it: the toolkit has taken the
+        // focus off it before this runs, and the view stays where it is
+        if escape && (typing || was_typing || in_search || on_control || was_on_control) {
             if in_search && !self.search_query.is_empty() {
                 self.search_query.clear();
                 // egui takes the focus from a field as soon as Esc is pressed,
@@ -2811,17 +2925,80 @@ impl App {
                 return;
             }
         }
-        // The keyboard over the map. Tab brings it — onto the cell the pointer
-        // is over, or onto the largest item — and takes it away again; an
-        // arrow key walks it from cell to cell, the first one bringing it.
-        if tab {
-            if self.keyboard.is_some() {
-                self.keyboard = None;
-                if let Some(id) = self.map_id {
-                    ctx.memory_mut(|m| m.surrender_focus(id));
+        if on_control {
+            // The keyboard is on a button or a row of the toolbar or the
+            // sidebar. Tab and Shift+Tab go from it to the next one and to
+            // the one before, the toolkit's own way; Enter or the space bar
+            // presses it; Esc leaves it. Nothing here acts on a cell of the
+            // map meanwhile.
+            self.keyboard = None;
+            // The sidebar's splitter: ← and → move the edge, further with ⇧
+            if focused == self.splitter {
+                let by = i32::from(right) - i32::from(left);
+                if by != 0 {
+                    let step = if shift { 32.0 } else { 8.0 };
+                    self.resize_sidebar(ctx, by as f32 * step);
+                    ctx.input_mut(|i| {
+                        i.consume_key(Modifiers::NONE, Key::ArrowLeft);
+                        i.consume_key(Modifiers::NONE, Key::ArrowRight);
+                    });
                 }
+                return;
+            }
+            // In a list that is one stop — the largest files, the hits of a
+            // search, the legend, a segmented control — the arrow along it
+            // goes from one row to the next
+            for (horizontal, ids) in groups {
+                let Some(at) = ids.iter().position(|&id| Some(id) == focused) else {
+                    continue;
+                };
+                let step = if *horizontal {
+                    i32::from(right) - i32::from(left)
+                } else {
+                    i32::from(plain_down) - i32::from(plain_up)
+                };
+                let to = at as i32 + step;
+                if (0..ids.len() as i32).contains(&to) {
+                    let id = ids[to as usize];
+                    ctx.memory_mut(|m| m.request_focus(id));
+                }
+                ctx.input_mut(|i| {
+                    if *horizontal {
+                        i.consume_key(Modifiers::NONE, Key::ArrowLeft);
+                        i.consume_key(Modifiers::NONE, Key::ArrowRight);
+                    } else {
+                        i.consume_key(Modifiers::NONE, Key::ArrowUp);
+                        i.consume_key(Modifiers::NONE, Key::ArrowDown);
+                    }
+                });
+            }
+            ctx.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, Key::Tab);
+                i.consume_key(Modifiers::SHIFT, Key::Tab);
+            });
+            return;
+        }
+        // The keyboard over the map. From nowhere, Tab brings it — onto the
+        // cell the pointer is over, or onto the largest item. On the map, Tab
+        // takes it away: the toolkit gives the keyboard to the first control
+        // of the sidebar, and from there Tab goes on through the window. An
+        // arrow key walks the map from cell to cell, the first one bringing it.
+        if tab {
+            if on_map {
+                self.keyboard = None;
             } else {
                 self.keyboard_on();
+                if shift && focused.is_none() {
+                    // From nowhere, Shift+Tab brings the keyboard to the map
+                    // as Tab does. The toolkit would give it to the last
+                    // control instead: the map asks for it first here.
+                    if let Some(id) = self.map_id {
+                        ctx.memory_mut(|m| {
+                            m.request_focus(id);
+                            m.move_focus(egui::FocusDirection::None);
+                        });
+                    }
+                }
             }
             ctx.input_mut(|i| {
                 i.consume_key(Modifiers::NONE, Key::Tab);
@@ -2928,11 +3105,29 @@ impl App {
         }
     }
 
-    /// Whether a text field has the keyboard. The map can hold it too, for
-    /// its arrow keys, and that is not typing.
+    /// Whether the window's own keys are the map's and its controls': no
+    /// menu, no dialog and no Contents window is up over them.
+    fn own_keys(&self) -> bool {
+        self.menu.is_none()
+            && self.view_menu.is_none()
+            && self.confirm_trash.is_none()
+            && self.confirm_open.is_none()
+            && self.list_view.is_none()
+    }
+
+    /// Whether a text field has the keyboard: the search field, the one a
+    /// path is typed in, or the filter of the Contents window. The map can
+    /// hold it too, for its arrow keys, and so can a button or a row of the
+    /// toolbar or the sidebar — and neither is typing.
     pub fn typing(&self, ctx: &egui::Context) -> bool {
-        ctx.memory(|m| m.focused())
-            .is_some_and(|id| Some(id) != self.map_id)
+        ctx.memory(|m| m.focused()).is_some_and(|id| {
+            self.search_box == Some(id)
+                || self.path_box == Some(id)
+                || self
+                    .list_view
+                    .as_ref()
+                    .is_some_and(|l| l.filter_id == Some(id))
+        })
     }
 
     /// The node the keyboard rests on, while it still rests on one.
@@ -3347,13 +3542,33 @@ impl App {
         ))
     }
 
-    /// The map is the first widget Tab can bring the keyboard to, and the
-    /// last Shift+Tab can: no other widget here takes the keyboard but the
-    /// text fields, which take it with a click or ⌘F.
+    /// The map comes first in the order Tab walks the window in, and last in
+    /// the order Shift+Tab walks it: from nowhere, Tab brings the keyboard to
+    /// the map, and the controls of the sidebar and the toolbar — in the
+    /// order a screen reader reads them — come after it, each taking the
+    /// keyboard with Tab and pressing with Enter or the space bar.
     fn offer_map(&self, ctx: &egui::Context) {
+        gfx::stops_begin();
         if let Some(id) = self.map_id {
             ctx.memory_mut(|m| m.interested_in_focus(id, egui::LayerId::background()));
         }
+    }
+
+    /// Move the sidebar's edge `by` points — as far as it can be dragged.
+    fn resize_sidebar(&self, ctx: &egui::Context, by: f32) {
+        let Some(id) = self.sidebar_panel else {
+            return;
+        };
+        let Some(state) = egui::PanelState::load(ctx, id) else {
+            return;
+        };
+        let width = (state.size().x + by).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        let mut rect = state.outer_rect;
+        rect.max.x = rect.min.x + width;
+        ctx.data_mut(|d| {
+            d.insert_persisted(id, egui::PanelState { outer_rect: rect });
+        });
+        ctx.request_repaint();
     }
 
     /// Hide the sidebar, or show it again: `⌃⌘S`, and the View menu.
@@ -3955,5 +4170,645 @@ mod tests {
         std::thread::sleep(Zoom::DURATION + Duration::from_millis(20));
         assert!(z.done());
         assert_eq!(z.t(), 1.0);
+    }
+
+    /// An app on the demo disk, off screen, with the tree a screen reader is
+    /// given — so that a test can say which control has the keyboard by its
+    /// name.
+    pub(crate) struct Desk {
+        ctx: egui::Context,
+        app: App,
+        tree: Option<crate::a11y::Tree>,
+        start: Instant,
+    }
+
+    impl Desk {
+        pub(crate) fn new() -> Self {
+            // nothing a key does reaches past a check: no panel, no app
+            let _ = selftest::Selftest::new(false, None);
+            let ctx = egui::Context::default();
+            crate::fonts::system_fonts(&ctx);
+            ctx.enable_accesskit();
+            let app = App::new(
+                &ctx,
+                &Options {
+                    initial: Vec::new(),
+                    theme: ThemeMode::Dark,
+                    style: Style::System,
+                    window: None,
+                    selftest: false,
+                    demo: true,
+                },
+            );
+            let mut desk = Self {
+                ctx,
+                app,
+                tree: None,
+                start: Instant::now(),
+            };
+            // until the demo disk is read
+            for _ in 0..1200 {
+                desk.frame(vec![]);
+                if !desk.app.any_scanning() && !desk.app.roots.is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            desk.settle();
+            desk
+        }
+
+        /// One frame, with `events` coming into it.
+        pub(crate) fn frame(&mut self, events: Vec<egui::Event>) {
+            // a panic in another test, running at the same time, is not this
+            // app's: no notice of it comes up here, between the controls
+            self.app.last_panic_count = usize::MAX;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1320.0, 860.0),
+                )),
+                time: Some(self.start.elapsed().as_secs_f64()),
+                predicted_dt: 1.0 / 120.0,
+                events,
+                focused: true,
+                system_theme: Some(egui::Theme::Dark),
+                ..Default::default()
+            };
+            let mut out = self.ctx.run_ui(raw, |ui| {
+                self.app.logic(ui.ctx());
+                self.app.ui(ui);
+            });
+            // the frame's textures are the renderer's to take, and there is none here
+            out.textures_delta.clear();
+            self.tree = out
+                .platform_output
+                .accesskit_update
+                .as_ref()
+                .map(crate::a11y::Tree::of);
+        }
+
+        /// A key pressed and released, a frame apart — with the modifiers as
+        /// the window's toolkit gives them: said on their own first, and
+        /// taken back with the key.
+        pub(crate) fn key(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+            let event = |pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            };
+            self.frame(vec![egui::Event::ModifiersChanged(modifiers), event(true)]);
+            self.frame(vec![
+                event(false),
+                egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+            ]);
+            self.settle();
+        }
+
+        /// How wide the sidebar is.
+        fn sidebar_width(&self) -> Option<f32> {
+            let id = self.app.sidebar_panel?;
+            let state = egui::PanelState::load(&self.ctx, id)?;
+            Some(state.size().x)
+        }
+
+        /// A few frames more, for what a key did to settle.
+        pub(crate) fn settle(&mut self) {
+            for _ in 0..4 {
+                self.frame(vec![]);
+            }
+        }
+
+        /// What has the keyboard, by the name a screen reader is given —
+        /// `None` when nothing has it.
+        pub(crate) fn focused(&self) -> Option<String> {
+            let id = self.ctx.memory(|m| m.focused())?;
+            let node = self.tree.as_ref()?.get(id)?;
+            crate::a11y::Tree::name(node).map(str::to_owned)
+        }
+
+        /// Tab until the keyboard is on the control whose name begins with
+        /// `name` — what has the keyboard in the end, or `None` if it never
+        /// comes.
+        fn tab_to(&mut self, name: &str) -> Option<String> {
+            for _ in 0..40 {
+                if let Some(at) = self.focused().filter(|n| n.starts_with(name)) {
+                    return Some(at);
+                }
+                self.key(egui::Key::Tab, egui::Modifiers::NONE);
+            }
+            self.focused().filter(|n| n.starts_with(name))
+        }
+
+        fn tab(&mut self, shift: bool) {
+            self.key(
+                egui::Key::Tab,
+                if shift {
+                    egui::Modifiers::SHIFT
+                } else {
+                    egui::Modifiers::NONE
+                },
+            );
+        }
+
+        /// Whether the keyboard is on the control whose name begins with `name`.
+        fn on(&self, name: &str) -> bool {
+            self.focused().is_some_and(|n| n.starts_with(name))
+        }
+    }
+
+    /// The stops Tab comes to after the map, in order — by the first words of
+    /// what each is called: the sidebar from the top, then the toolbar from
+    /// the left, then the legend. The order a screen reader reads in.
+    fn stops(desk: &Desk) -> Vec<String> {
+        let app = &desk.app;
+        let place = app.roots[0].display_name();
+        let mut want: Vec<String> = [
+            "Folder to scan",
+            "Choose a Folder…",
+            "Scan",
+            "Home",
+            "Downloads",
+            "Documents",
+            "Applications",
+            "Entire Disk",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        want.push(format!("{place}, "));
+        want.push(format!("Rescan {place}"));
+        want.push(format!("Remove {place} from the window"));
+        want.push(format!("{}, ", app.top_files[0].name));
+        want.push("Resize panel".to_owned());
+        want.push(if app.sidebar_hidden {
+            "Show Sidebar".to_owned()
+        } else {
+            "Hide Sidebar".to_owned()
+        });
+        // the history is one segmented control: one stop, on the first of it
+        // that can be used
+        if app.can_back() {
+            want.push("Back".to_owned());
+        } else if app.can_forward() {
+            want.push("Forward".to_owned());
+        } else if app.current.is_some() {
+            want.push("Up One Level".to_owned());
+        }
+        if app.current.is_some() {
+            if app.roots.len() > 1 {
+                want.push("Overview".to_owned());
+            }
+            want.extend(app.breadcrumb().into_iter().map(|(_, name)| name));
+        }
+        want.push("Search".to_owned());
+        want.push("More Options".to_owned());
+        // the legend: the kind there is most of comes first
+        let first = crate::kind::ALL
+            .iter()
+            .max_by_key(|k| app.kind_bytes[k.index()])
+            .map_or(String::new(), |k| k.label().to_owned());
+        want.push(format!("{first}, "));
+        want
+    }
+
+    #[test]
+    fn tab_walks_from_the_map_through_the_sidebar_the_toolbar_and_the_legend_and_back() {
+        let mut desk = Desk::new();
+        let want = stops(&desk);
+        assert_eq!(desk.focused(), None, "nothing has the keyboard at first");
+        desk.tab(false);
+        assert!(
+            desk.on("Map of ") && desk.app.keyboard.is_some(),
+            "from nowhere, Tab brings the keyboard to the map: {:?}",
+            desk.focused()
+        );
+        for name in &want {
+            desk.tab(false);
+            let at = desk.focused().unwrap_or_default();
+            assert!(
+                at.starts_with(name.as_str()),
+                "Tab came to {at:?}, not to {name:?}"
+            );
+            assert!(desk.app.keyboard.is_none(), "and off the map");
+        }
+        desk.tab(false);
+        assert!(
+            desk.on("Map of ") && desk.app.keyboard.is_some(),
+            "round again to the map: {:?}",
+            desk.focused()
+        );
+    }
+
+    #[test]
+    fn shift_tab_walks_back_the_same_way() {
+        let mut desk = Desk::new();
+        let mut want = stops(&desk);
+        want.reverse();
+        desk.tab(true);
+        assert!(
+            desk.on("Map of "),
+            "from nowhere, Shift+Tab brings the keyboard to the map too"
+        );
+        for name in &want {
+            desk.tab(true);
+            let at = desk.focused().unwrap_or_default();
+            assert!(
+                at.starts_with(name.as_str()),
+                "Shift+Tab came to {at:?}, not back to {name:?}"
+            );
+        }
+        desk.tab(true);
+        assert!(
+            desk.on("Map of "),
+            "and back round to the map: {:?}",
+            desk.focused()
+        );
+    }
+
+    #[test]
+    fn a_control_with_the_keyboard_is_pressed_with_enter_or_the_space_bar() {
+        let mut desk = Desk::new();
+        // the sidebar's toggle, with the space bar
+        assert!(
+            desk.tab_to("Hide Sidebar").is_some(),
+            "{:?}",
+            desk.focused()
+        );
+        desk.key(egui::Key::Space, egui::Modifiers::NONE);
+        assert!(desk.app.sidebar_hidden, "the space bar hides the sidebar");
+        assert!(
+            desk.on("Show Sidebar"),
+            "and the keyboard is still on the toggle, now the other way: {:?}",
+            desk.focused()
+        );
+        // and Enter, the other way
+        desk.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert!(
+            !desk.app.sidebar_hidden,
+            "Enter shows it again — the keyboard is on {:?}",
+            desk.focused()
+        );
+        // the history is a segmented control: one stop, and → goes along it
+        assert!(desk.tab_to("Back").is_some(), "{:?}", desk.focused());
+        desk.key(egui::Key::ArrowRight, egui::Modifiers::NONE);
+        assert!(desk.on("Up One Level"), "→ came to {:?}", desk.focused());
+        desk.key(egui::Key::ArrowLeft, egui::Modifiers::NONE);
+        assert!(desk.on("Back"), "and ← back to {:?}", desk.focused());
+        // a kind in the legend: every file of that kind is highlighted
+        let first = crate::kind::ALL
+            .iter()
+            .max_by_key(|k| desk.app.kind_bytes[k.index()])
+            .copied()
+            .expect("a kind of file");
+        assert!(
+            desk.tab_to(&format!("{}, ", first.label()))
+                .is_some_and(|_| desk.app.highlight_kind.is_none()),
+            "nothing is highlighted before: {:?}",
+            desk.focused()
+        );
+        desk.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(
+            desk.app.highlight_kind,
+            Some(first),
+            "Enter highlights the kind"
+        );
+        desk.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(desk.app.highlight_kind, None, "and Enter again lets it be");
+        // the row of the largest file: Enter shows where it is on the map
+        let (top, name) = (
+            desk.app.top_files[0].node,
+            desk.app.top_files[0].name.clone(),
+        );
+        let parent = desk.app.arena.nodes[top as usize].parent.get();
+        assert!(
+            desk.tab_to(&format!("{name}, ")).is_some(),
+            "{:?}",
+            desk.focused()
+        );
+        desk.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(
+            (desk.app.focus_node, desk.app.current),
+            (Some(top), parent),
+            "Enter on the row is a click on it"
+        );
+    }
+
+    #[test]
+    fn the_arrows_walk_a_list_the_keyboard_is_in_and_go_to_the_control_beside() {
+        let mut desk = Desk::new();
+        // the largest files are one stop: ↓ and ↑ go through them
+        let (first, second) = (
+            desk.app.top_files[0].name.clone(),
+            desk.app.top_files[1].name.clone(),
+        );
+        assert!(
+            desk.tab_to(&format!("{first}, ")).is_some(),
+            "{:?}",
+            desk.focused()
+        );
+        desk.key(egui::Key::ArrowDown, egui::Modifiers::NONE);
+        assert!(
+            desk.on(&format!("{second}, ")),
+            "↓ came to {:?}",
+            desk.focused()
+        );
+        desk.key(egui::Key::ArrowUp, egui::Modifiers::NONE);
+        assert!(
+            desk.on(&format!("{first}, ")),
+            "and ↑ back to {:?}",
+            desk.focused()
+        );
+        // the legend is one stop too: → goes along it
+        let kinds = crate::kind::ALL;
+        let mut by_size: Vec<crate::kind::Kind> = kinds.to_vec();
+        by_size.sort_by_key(|k| std::cmp::Reverse(desk.app.kind_bytes[k.index()]));
+        assert!(desk.tab_to(&format!("{}, ", by_size[0].label())).is_some());
+        desk.key(egui::Key::ArrowRight, egui::Modifiers::NONE);
+        assert!(
+            desk.on(&format!("{}, ", by_size[1].label())),
+            "→ came to {:?}",
+            desk.focused()
+        );
+        // a favourite is a button of its own, not a list: the arrow stays off
+        assert!(desk.tab_to("Home").is_some(), "{:?}", desk.focused());
+        desk.key(egui::Key::ArrowDown, egui::Modifiers::NONE);
+        assert!(
+            desk.on("Home"),
+            "↓ came to {:?}: an arrow is no way on from a button",
+            desk.focused()
+        );
+        desk.key(egui::Key::ArrowRight, egui::Modifiers::NONE);
+        assert!(desk.on("Home"), "→ came to {:?}", desk.focused());
+    }
+
+    #[test]
+    fn the_arrows_move_the_sidebar_s_edge_while_the_keyboard_is_on_its_splitter() {
+        let mut desk = Desk::new();
+        let first = desk.sidebar_width().expect("the sidebar is shown");
+        assert_eq!(
+            first,
+            crate::app::SIDEBAR_WIDTH,
+            "as wide as it is until it is moved"
+        );
+        assert!(
+            desk.tab_to("Resize panel").is_some(),
+            "{:?}",
+            desk.focused()
+        );
+        desk.key(egui::Key::ArrowRight, egui::Modifiers::NONE);
+        assert_eq!(
+            desk.sidebar_width(),
+            Some(first + 8.0),
+            "→ moves the edge a little"
+        );
+        assert!(
+            desk.on("Resize panel"),
+            "and the keyboard stays on it: {:?}",
+            desk.focused()
+        );
+        desk.key(egui::Key::ArrowRight, egui::Modifiers::SHIFT);
+        assert_eq!(desk.sidebar_width(), Some(first + 40.0), "⇧→ a lot");
+        // and no further than the edge can be dragged
+        for _ in 0..20 {
+            desk.key(egui::Key::ArrowRight, egui::Modifiers::SHIFT);
+        }
+        assert_eq!(desk.sidebar_width(), Some(crate::app::SIDEBAR_MAX));
+        desk.key(egui::Key::ArrowLeft, egui::Modifiers::NONE);
+        assert_eq!(
+            desk.sidebar_width(),
+            Some(crate::app::SIDEBAR_MAX - 8.0),
+            "← moves it back"
+        );
+    }
+
+    #[test]
+    fn the_keyboard_stays_on_its_control_while_a_notice_comes_up_above_it() {
+        let mut desk = Desk::new();
+        assert!(desk.tab_to("Downloads").is_some(), "{:?}", desk.focused());
+        desk.app.show_error("A notice, come up in the sidebar");
+        desk.settle();
+        assert!(
+            desk.tree
+                .as_ref()
+                .is_some_and(|tree| tree.has(egui::Role::Button, "Dismiss")),
+            "the notice is up, with its button"
+        );
+        assert!(
+            desk.on("Downloads"),
+            "the keyboard is where it was: {:?}",
+            desk.focused()
+        );
+        // and Tab goes on from there, past the map's having moved over
+        desk.tab(false);
+        assert!(desk.on("Documents"), "Tab came to {:?}", desk.focused());
+    }
+
+    #[test]
+    fn the_ring_is_on_the_control_that_has_the_keyboard_and_leaves_with_it() {
+        let mut desk = Desk::new();
+        assert_eq!(hotspot("focus-ring", 0), None, "nothing has the keyboard");
+        assert!(desk.tab_to("Home").is_some(), "{:?}", desk.focused());
+        // round the control, exactly
+        let id = desk
+            .ctx
+            .memory(|m| m.focused())
+            .expect("a control has the keyboard");
+        let at = desk
+            .tree
+            .as_ref()
+            .and_then(|tree| {
+                tree.walk()
+                    .into_iter()
+                    .find(|(_, at, _)| *at == id.accesskit_id())
+            })
+            .and_then(|(_, _, node)| node.bounds())
+            .map(|b| {
+                egui::Rect::from_min_max(
+                    egui::pos2(b.x0 as f32, b.y0 as f32),
+                    egui::pos2(b.x1 as f32, b.y1 as f32),
+                )
+            });
+        assert_eq!(
+            hotspot("focus-ring", 0),
+            at,
+            "the ring is where the control is"
+        );
+        assert_eq!(hotspot("focus-ring", 1), None, "and there is one ring");
+        // a field shows the keyboard its own way: no ring round it
+        assert!(desk.tab_to("Folder to scan").is_some());
+        assert_eq!(hotspot("focus-ring", 0), None, "no ring round a field");
+        // Esc leaves a control, the ring goes with the keyboard, and the view stays
+        assert!(desk.tab_to("Back").is_some(), "{:?}", desk.focused());
+        let view = desk.app.current;
+        desk.key(egui::Key::Escape, egui::Modifiers::NONE);
+        assert_eq!(desk.focused(), None, "Esc leaves the control");
+        assert_eq!(hotspot("focus-ring", 0), None, "and the ring is gone");
+        assert_eq!(desk.app.current, view, "and the view did not move");
+        // Tab from nowhere brings the keyboard to the map, as before
+        desk.tab(false);
+        assert!(
+            desk.on("Map of ") && desk.app.keyboard.is_some(),
+            "{:?}",
+            desk.focused()
+        );
+    }
+
+    #[test]
+    fn a_menu_keeps_the_keyboard_where_it_was() {
+        let mut desk = Desk::new();
+        assert!(
+            desk.tab_to("More Options").is_some(),
+            "{:?}",
+            desk.focused()
+        );
+        desk.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert!(desk.app.view_menu.is_some(), "Enter opens the menu");
+        desk.tab(false);
+        desk.tab(true);
+        desk.key(egui::Key::ArrowDown, egui::Modifiers::NONE);
+        assert!(
+            desk.on("More Options") && desk.app.view_menu.is_some(),
+            "the keys are the menu's own: {:?}",
+            desk.focused()
+        );
+        desk.key(egui::Key::Escape, egui::Modifiers::NONE);
+        assert!(desk.app.view_menu.is_none(), "Esc closes the menu");
+        assert!(
+            desk.on("More Options"),
+            "the keyboard is where it was: {:?}",
+            desk.focused()
+        );
+    }
+
+    #[test]
+    fn tab_goes_from_the_search_field_into_what_it_found() {
+        let mut desk = Desk::new();
+        let q = desk.app.top_files[0]
+            .name
+            .chars()
+            .find(char::is_ascii_alphanumeric)
+            .map(|c| c.to_string())
+            .expect("a letter of a file's name");
+        desk.app.search_query = q;
+        // as typing leaves it: searched for, after the pause the field keeps
+        for _ in 0..200 {
+            desk.frame(vec![]);
+            if desk.app.search_query == desk.app.search_applied {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(desk.app.search_total > 0, "the query has hits");
+        desk.app.focus_search = true;
+        desk.settle();
+        assert!(
+            desk.on("Search"),
+            "⌘F brings the keyboard to the field: {:?}",
+            desk.focused()
+        );
+        let (one, two) = (
+            desk.app.search_results[0].name.clone(),
+            desk.app.search_results[1].name.clone(),
+        );
+        desk.tab(false);
+        assert!(
+            desk.on("Clear Search"),
+            "Tab goes to the field's clear button: {:?}",
+            desk.focused()
+        );
+        desk.tab(false);
+        assert!(
+            desk.on(&format!("{one}, ")),
+            "and then into the hits: {:?}",
+            desk.focused()
+        );
+        desk.key(egui::Key::ArrowDown, egui::Modifiers::NONE);
+        assert!(
+            desk.on(&format!("{two}, ")),
+            "↓ came to {:?}",
+            desk.focused()
+        );
+        desk.tab(false);
+        assert!(
+            desk.on("More Options"),
+            "Tab leaves them for the next control: {:?}",
+            desk.focused()
+        );
+    }
+
+    /// A folder shown on the map, with files in it.
+    fn folder_with_files(desk: &Desk) -> u32 {
+        super::canvas::spoken_cells(&desk.app)
+            .into_iter()
+            .map(|(n, _, _)| n)
+            .find(|&n| {
+                desk.app.arena.nodes[n as usize].is_dir
+                    && desk.app.arena.nodes[n as usize].first_child.is_some()
+            })
+            .expect("a folder with files")
+    }
+
+    #[test]
+    fn while_the_contents_window_is_up_tab_is_its_own_and_the_toolkit_s_focus_stays() {
+        let mut desk = Desk::new();
+        let f = folder_with_files(&desk);
+        // the folder as a list, as ⌘2 shows it (the self-test presses that)
+        desk.app.list_view = Some(ListState::new(f));
+        desk.settle();
+        let window = |desk: &Desk| {
+            desk.app
+                .list_view
+                .as_ref()
+                .map(|l| (l.on, l.keys, l.sort))
+                .expect("the window")
+        };
+        let focus = desk.ctx.memory(|m| m.focused());
+        desk.key(egui::Key::ArrowDown, egui::Modifiers::NONE);
+        assert_eq!(window(&desk).0, Some(0), "↓ lights the first row");
+        desk.key(egui::Key::Tab, egui::Modifiers::NONE);
+        let after_tab = window(&desk);
+        assert_ne!(
+            after_tab.1,
+            ListKeys::Rows,
+            "Tab moves the window's keyboard on"
+        );
+        assert_eq!(
+            desk.ctx.memory(|m| m.focused()),
+            focus,
+            "and the toolkit's focus is where it was — not on a field behind the window"
+        );
+        assert!(!desk.app.typing(&desk.ctx), "no field has the keyboard");
+        desk.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_ne!(
+            window(&desk).2,
+            after_tab.2,
+            "Enter acts where the window's keyboard is"
+        );
+    }
+
+    #[test]
+    fn a_field_shows_the_keyboard_its_own_way() {
+        let mut desk = Desk::new();
+        desk.app.focus_search = true;
+        desk.settle();
+        assert!(desk.on("Search"), "{:?}", desk.focused());
+        assert_eq!(
+            hotspot("focus-ring", 0),
+            None,
+            "no ring round a field: it glows instead"
+        );
+        assert!(
+            desk.tab_to("Folder to scan").is_some(),
+            "{:?}",
+            desk.focused()
+        );
+        assert_eq!(
+            hotspot("focus-ring", 0),
+            None,
+            "and none round the sidebar's"
+        );
     }
 }

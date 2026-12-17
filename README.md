@@ -203,7 +203,7 @@ greyed out: there is no such file to look at, to open, to show or to copy.
 | Do this | With |
 |---|---|
 | Zoom into a folder | click it, or press `Enter` or `⌘↓` with the pointer or the keyboard on it |
-| Without a mouse | `Tab` brings the keyboard to the map; `←` `→` `↑` `↓` walk it from cell to cell, and every key acts on the ringed cell. The status bar names it; the right-click menu opens with `⌃⏎` |
+| Without a mouse | `Tab` brings the keyboard to the map; `←` `→` `↑` `↓` walk it from cell to cell, and every key acts on the ringed cell. `Tab` again reaches every button and row of the sidebar, the toolbar and the legend, ringed, and `Enter` presses it. The status bar names the keyboard's cell; the right-click menu opens with `⌃⏎` |
 | Answer a dialog | `Enter` or `Space` chooses the button the keyboard is on; `Tab`, `←`, `→` move; `Esc` cancels. In the Trash dialog the keyboard starts on **Cancel** |
 | Zoom out | `Esc`, `Backspace`, `⌘↑` |
 | Back / forward | `⌘[`, `⌘]`, `⌥←`, `⌥→`, or the toolbar buttons. `⌘[` and `⌘]` also work while you type in the search field |
@@ -373,11 +373,13 @@ drop a folder on it and it says so.
 - **Intel Macs?** There is a build. It has not been confirmed on an Intel Mac
   itself yet — reports are welcome.
 - **How do I remove it?** Put `snout.app` in the Trash. That is all of it.
-- **Without a mouse, or with VoiceOver?** Partly. The map can be walked from the
-  keyboard — `Tab`, the arrow keys — the right-click menu opens with `⌃⏎`, and a
-  file can be found, looked at, opened, listed, shown in the Finder and moved to
-  the Trash without a pointer, and the Contents window is walked from the
-  keyboard too. The window is an image snout draws, and every control in it is
+- **Without a mouse, or with VoiceOver?** The map can be walked from the
+  keyboard — `Tab`, the arrow keys — and `Tab` goes on through every button and
+  row of the sidebar, the toolbar and the legend, each ringed, pressed with
+  `Enter` or `Space`; the right-click menu opens with `⌃⏎`, and a file can be
+  found, looked at, opened, listed, shown in the Finder and moved to the Trash
+  without a pointer, and the Contents window is walked from the keyboard too.
+  The window is an image snout draws, and every control in it is
   named for VoiceOver — the map as a list of the fifty largest cells, the
   status line read aloud — though nobody using VoiceOver has tried it yet.
   [Accessibility](https://sanbuphy.github.io/snout/reference/accessibility) says exactly

@@ -136,6 +136,14 @@ pub struct Selftest {
     reader_view: Option<Option<u32>>,
     reader_root: Option<u32>,
     reader_node: Option<u32>,
+    /// the keyboard's walk through the window: how many presses of Tab a
+    /// step has made so far on its way to a control, how wide the sidebar was
+    /// before its splitter moved it, the segment and the kind of file the
+    /// keyboard was on
+    walk_tries: u32,
+    walk_width: Option<f32>,
+    walk_segment: Option<String>,
+    walk_kind: Option<crate::kind::Kind>,
     roots_before: usize,
 }
 
@@ -499,6 +507,33 @@ pub fn offscreen(opts: &super::Options) -> ! {
 const READER_STEPS: u32 = 20;
 const READER_FROM: u32 = 131 + WAITING_STEPS;
 const READER_TO: u32 = READER_FROM + READER_STEPS - 1;
+
+/// How many steps the keyboard's walk through the window takes off screen —
+/// `keyboard_walk_step` — and the phases they are: after a screen reader's.
+const WALK_STEPS: u32 = 30;
+const WALK_FROM: u32 = READER_FROM + READER_STEPS;
+const WALK_TO: u32 = WALK_FROM + WALK_STEPS - 1;
+
+/// The same walk in a window, where the keys are pressed on the keyboard —
+/// `window_walk_step` — and the phases it has, after the list window's.
+const WINDOW_WALK_STEPS: u32 = 20;
+const WINDOW_WALK_FROM: u32 = 160;
+const WINDOW_WALK_TO: u32 = WINDOW_WALK_FROM + WINDOW_WALK_STEPS - 1;
+
+/// How wide the sidebar is, from what its panel keeps of itself.
+fn sidebar_width(app: &App, ctx: &egui::Context) -> Option<f32> {
+    let state = egui::PanelState::load(ctx, app.sidebar_panel?)?;
+    Some(state.size().x)
+}
+
+/// The keyboard is nowhere: off the map, and off whatever control of the
+/// toolkit had it.
+fn leave_everything(app: &mut App, ctx: &egui::Context) {
+    if let Some(id) = ctx.memory(|m| m.focused()) {
+        ctx.memory_mut(|m| m.surrender_focus(id));
+    }
+    app.keyboard = None;
+}
 
 /// Whether the search field is where the keyboard is.
 fn search_focused(app: &App, ctx: &egui::Context) -> bool {
@@ -936,6 +971,10 @@ impl Selftest {
             reader_view: None,
             reader_root: None,
             reader_node: None,
+            walk_tries: 0,
+            walk_width: None,
+            walk_segment: None,
+            walk_kind: None,
             roots_before: 0,
         }
     }
@@ -2004,11 +2043,10 @@ impl Selftest {
                 // before; no field is left holding it
                 let f = visible_file(app);
                 self.kb_file = f;
+                // no field is left holding the keyboard
+                leave_everything(app, ctx);
                 if let Some(f) = f {
                     app.keyboard_to(f);
-                }
-                if let Some(id) = app.search_box {
-                    ctx.memory_mut(|m| m.surrender_focus(id));
                 }
                 self.check(
                     "the keyboard rests on a file, for ⌘⌫",
@@ -2496,7 +2534,21 @@ impl Selftest {
                     ),
                 );
                 self.mark = Instant::now();
-                self.phase = 103;
+                // on to the keyboard's walk through the window, and after it
+                // back to the menu bar
+                self.phase = WINDOW_WALK_FROM;
+            }
+            // 160–179 (in a window only): the keyboard's walk through the
+            // window — `window_walk_step`
+            WINDOW_WALK_FROM..=WINDOW_WALK_TO if self.wait(0.4) => {
+                if let Some(next) = self.window_walk_step(ctx, app, self.phase - WINDOW_WALK_FROM) {
+                    self.mark = Instant::now();
+                    self.phase = if next >= WINDOW_WALK_STEPS {
+                        103
+                    } else {
+                        WINDOW_WALK_FROM + next
+                    };
+                }
             }
             // 150–159: a scan that waits — `waiting_scan_step` — then on to
             // the end of the run
@@ -3835,9 +3887,13 @@ impl Selftest {
             // by keyboard: ⌘F, its name, Enter
             53 if self.wait(0.4) && self.queue.is_empty() => {
                 self.check(
-                    "Tab takes the keyboard away again",
-                    app.keyboard.is_none() && ctx.memory(|m| m.focused()).is_none(),
-                    format!("{:?}", app.keyboard),
+                    "Tab takes the keyboard away again — on to the first control of the sidebar",
+                    app.keyboard.is_none() && ctx.memory(|m| m.focused()) == app.path_box,
+                    format!(
+                        "the keyboard is {:?}, the toolkit's focus on {:?}",
+                        app.keyboard,
+                        ctx.memory(|m| m.focused())
+                    ),
                 );
                 let folder = layout::stops(&app.cells)
                     .filter(|s| app.arena.nodes[s.node as usize].is_dir)
@@ -4165,14 +4221,25 @@ impl Selftest {
                 }
                 self.bump();
             }
-            // 68: the map has the focus, as it does once a dialog has been
-            // answered by Tab. The pointer goes onto another cell next; where
-            // the view has none — one file alone in its folder — out of it
-            // first, to where there are
+            // 68: the dialog is gone, and no control behind it has the
+            // toolkit's focus — Tab in a dialog is the dialog's own. The map
+            // is given it, as Tab gives it, for the checks that follow: the
+            // pointer goes onto another cell next — where the view has none,
+            // one file alone in its folder, out of it first, to where there
+            // are — and must take the keyboard, not the focus
             68 if self.wait(0.4) && self.queue.is_empty() => {
+                let focus = ctx.memory(|m| m.focused());
+                self.check(
+                    "a dialog answered from the keyboard leaves the toolkit's focus nowhere else",
+                    focus.is_none() || focus == app.map_id,
+                    format!("focus {focus:?}, map {:?}", app.map_id),
+                );
                 if another_cell(app).is_none() {
                     println!("[selftest] VIEW back out, to where other cells are");
                     app.go_back();
+                }
+                if let Some(id) = app.map_id {
+                    ctx.memory_mut(|m| m.request_focus(id));
                 }
                 self.bump();
             }
@@ -5244,10 +5311,23 @@ impl Selftest {
             READER_FROM..=READER_TO if self.queue.is_empty() => {
                 if let Some(next) = self.screen_reader_step(ctx, app, self.phase - READER_FROM) {
                     self.mark = Instant::now();
-                    if next >= READER_STEPS {
+                    // off screen the keyboard's walk through the window comes after
+                    self.phase = if next >= READER_STEPS {
+                        WALK_FROM
+                    } else {
+                        READER_FROM + next
+                    };
+                }
+            }
+            // 161–190: the keyboard's walk through the window —
+            // `keyboard_walk_step`
+            WALK_FROM..=WALK_TO if self.queue.is_empty() => {
+                if let Some(next) = self.keyboard_walk_step(ctx, app, self.phase - WALK_FROM) {
+                    self.mark = Instant::now();
+                    if next >= WALK_STEPS {
                         self.conclude();
                     }
-                    self.phase = READER_FROM + next;
+                    self.phase = WALK_FROM + next;
                 }
             }
             _ => {}
@@ -5394,6 +5474,879 @@ impl Selftest {
             }
         }
         out
+    }
+
+    /// What has the keyboard, by the name a screen reader is given — from
+    /// the tree of the frame before — and where it is drawn.
+    fn keyboard_at(&self, ctx: &egui::Context) -> Option<(String, egui::Rect)> {
+        let id = ctx.memory(|m| m.focused())?;
+        let node = self.tree.as_ref()?.get(id)?;
+        let name = crate::a11y::Tree::name(node)?;
+        let b = node.bounds()?;
+        Some((
+            name.to_owned(),
+            egui::Rect::from_min_max(
+                egui::pos2(b.x0 as f32, b.y0 as f32),
+                egui::pos2(b.x1 as f32, b.y1 as f32),
+            ),
+        ))
+    }
+
+    /// The keyboard's walk through the window, off screen — the last steps of
+    /// the pass: from nowhere onto the map, on through the sidebar, the
+    /// toolbar and the legend, and round to the map again; and the click on
+    /// the legend, which highlights a kind of file. Returns the step to go on
+    /// with — the same one, while Tab is still bringing the keyboard
+    /// somewhere — and `None` until the step's time has come.
+    fn keyboard_walk_step(&mut self, ctx: &egui::Context, app: &mut App, step: u32) -> Option<u32> {
+        let none = egui::Modifiers::NONE;
+        let tab = egui::Key::Tab;
+        let focused = |ctx: &egui::Context| ctx.memory(|m| m.focused());
+        let name = |test: &Self, ctx: &egui::Context| test.keyboard_at(ctx).map(|(n, _)| n);
+        let on = |test: &Self, ctx: &egui::Context, starts: &str| {
+            name(test, ctx).is_some_and(|n| n.starts_with(starts))
+        };
+        // the keyboard's ring round what has it, and the only one
+        let ringed = |test: &Self, ctx: &egui::Context| {
+            test.keyboard_at(ctx).is_some_and(|(_, at)| {
+                super::hotspot("focus-ring", 0) == Some(at)
+                    && super::hotspot("focus-ring", 1).is_none()
+            })
+        };
+        let ready = self.wait(0.3) && self.queue.is_empty();
+        // on the map: the toolkit's focus on its widget, and the keyboard on it
+        let on_map = |app: &App, ctx: &egui::Context| {
+            app.map_id.is_some() && focused(ctx) == app.map_id && app.keyboard.is_some()
+        };
+        let first = app
+            .roots
+            .first()
+            .map(|r| r.display_name())
+            .unwrap_or_default();
+        let top: Vec<String> = app
+            .top_files
+            .iter()
+            .take(2)
+            .map(|t| format!("{}, ", t.name))
+            .collect();
+        let largest = crate::kind::ALL
+            .iter()
+            .max_by_key(|k| app.kind_bytes[k.index()])
+            .copied();
+        let largest_label = largest
+            .map(|k| format!("{}, ", k.label()))
+            .unwrap_or_default();
+        match step {
+            // 0: the window as the walk needs it — the sidebar shown, nothing
+            // up over it, the keyboard nowhere — then Tab
+            0 if ready => {
+                app.sidebar_hidden = false;
+                app.menu = None;
+                app.view_menu = None;
+                app.list_view = None;
+                app.highlight_kind = None;
+                leave_everything(app, ctx);
+                self.walk_tries = 0;
+                self.check(
+                    "before the walk, nothing has the keyboard",
+                    focused(ctx).is_none() && app.keyboard.is_none(),
+                    format!("{:?}", name(self, ctx)),
+                );
+                println!("[selftest] KEY Tab (from nowhere, for the walk)");
+                self.key(tab, none);
+            }
+            // 1: on the map, the first stop; Tab
+            1 if ready => {
+                self.check(
+                    "from nowhere, Tab brings the keyboard to the map — the first stop",
+                    on_map(app, ctx),
+                    format!("{:?}", name(self, ctx)),
+                );
+                println!("[selftest] KEY Tab (off the map)");
+                self.key(tab, none);
+            }
+            // 2: the sidebar's field, which shows the keyboard its own way;
+            // Tab, Tab — past the way to a folder, onto Scan
+            2 if ready => {
+                self.check(
+                    "Tab takes the keyboard from the map to the first control of the sidebar, the field a path is typed in — and off the map",
+                    app.path_box.is_some()
+                        && focused(ctx) == app.path_box
+                        && app.keyboard.is_none()
+                        && super::hotspot("focus-ring", 0).is_none(),
+                    format!(
+                        "{:?}, the field {:?}, the focus {:?}, the keyboard {:?}, a ring {:?}",
+                        name(self, ctx),
+                        app.path_box,
+                        focused(ctx),
+                        app.keyboard,
+                        super::hotspot("focus-ring", 0)
+                    ),
+                );
+                self.key_later(0, tab, none);
+                self.key_later(3, tab, none);
+            }
+            // 3: on Scan, the ring round it; Tab
+            3 if ready => {
+                self.check(
+                    "and on past the way to a folder dialog onto Scan — the keyboard's ring round it, and the only one",
+                    on(self, ctx, "Scan") && ringed(self, ctx),
+                    format!(
+                        "{:?}, the ring at {:?}",
+                        name(self, ctx),
+                        super::hotspot("focus-ring", 0)
+                    ),
+                );
+                self.key(tab, none);
+            }
+            // 4: on the first of the favourites, each a button of its own;
+            // Tab ×4
+            4 if ready => {
+                self.check(
+                    "a favourite is a stop of its own: Home",
+                    on(self, ctx, "Home"),
+                    format!("{:?}", name(self, ctx)),
+                );
+                for wait in [0, 3, 6, 9] {
+                    self.key_later(wait, tab, none);
+                }
+            }
+            // 5: on the last of them; Tab — onto the row of a location
+            5 if ready => {
+                self.check(
+                    "and so is the last: Entire Disk",
+                    on(self, ctx, "Entire Disk"),
+                    format!("{:?}", name(self, ctx)),
+                );
+                println!("[selftest] KEY Tab (onto the locations)");
+                self.key(tab, none);
+                self.walk_tries = 0;
+            }
+            // 6: on a location's row; Tab until the largest files, one stop
+            6 if ready => {
+                if self.walk_tries == 0 {
+                    self.check(
+                        "Tab comes to the row of a location",
+                        on(self, ctx, &format!("{first}, ")),
+                        format!("{:?}", name(self, ctx)),
+                    );
+                }
+                if top.first().is_some_and(|t| on(self, ctx, t)) {
+                    let presses = self.walk_tries;
+                    self.walk_tries = 0;
+                    self.check(
+                        "and on past each location's row and its two buttons to the largest files — one stop for all of them",
+                        true,
+                        format!("{} more presses of Tab", presses),
+                    );
+                } else if self.walk_tries < 16 {
+                    self.walk_tries += 1;
+                    println!("[selftest] KEY Tab (past a location's rows)");
+                    self.key(tab, none);
+                    return Some(step);
+                } else {
+                    self.check(
+                        "and on past each location's row and its two buttons to the largest files — one stop for all of them",
+                        false,
+                        format!("{:?} after {} presses", name(self, ctx), self.walk_tries),
+                    );
+                    self.walk_tries = 0;
+                }
+            }
+            // 7: on the first of the largest files, the ring round it; ↓
+            7 if ready => {
+                self.check(
+                    "Tab comes to the largest files with the keyboard on the first, the ring round it",
+                    top.first().is_some_and(|t| on(self, ctx, t)) && ringed(self, ctx),
+                    format!("{:?}", name(self, ctx)),
+                );
+                println!("[selftest] KEY ↓ (along the largest files)");
+                self.key(egui::Key::ArrowDown, none);
+            }
+            // 8: on the second; ↑
+            8 if ready => {
+                self.check(
+                    "↓ goes to the second",
+                    top.get(1).is_some_and(|t| on(self, ctx, t)),
+                    format!("{:?}", name(self, ctx)),
+                );
+                println!("[selftest] KEY ↑ (back up them)");
+                self.key(egui::Key::ArrowUp, none);
+            }
+            // 9: on the first again; ↑ once more
+            9 if ready => {
+                self.check(
+                    "↑ back to the first",
+                    top.first().is_some_and(|t| on(self, ctx, t)) && app.keyboard.is_none(),
+                    format!("{:?}", name(self, ctx)),
+                );
+                println!("[selftest] KEY ↑ (at the top of them)");
+                self.key(egui::Key::ArrowUp, none);
+            }
+            // 10: still on the first: the list does not let the keyboard go
+            // at its top; Tab
+            10 if ready => {
+                self.check(
+                    "and ↑ once more stays: the top of the list is where the keyboard stops",
+                    top.first().is_some_and(|t| on(self, ctx, t)),
+                    format!("{:?}", name(self, ctx)),
+                );
+                println!("[selftest] KEY Tab (onto the sidebar's splitter)");
+                self.key(tab, none);
+            }
+            // 11: on the splitter, the ring round it; →
+            11 if ready => {
+                self.walk_width = sidebar_width(app, ctx);
+                self.check(
+                    "Tab comes to the splitter of the sidebar, the ring round it",
+                    on(self, ctx, "Resize panel") && ringed(self, ctx) && self.walk_width.is_some(),
+                    format!(
+                        "{:?}, the ring at {:?}, the sidebar {:?} wide",
+                        name(self, ctx),
+                        super::hotspot("focus-ring", 0),
+                        self.walk_width
+                    ),
+                );
+                println!("[selftest] KEY → (on the splitter)");
+                self.key(egui::Key::ArrowRight, none);
+            }
+            // 12: the sidebar is the wider for it; ←
+            12 if ready => {
+                self.check(
+                    "→ on the splitter moves the edge of the sidebar",
+                    sidebar_width(app, ctx) == self.walk_width.map(|w| w + 8.0),
+                    format!(
+                        "{:?} wide, was {:?}",
+                        sidebar_width(app, ctx),
+                        self.walk_width
+                    ),
+                );
+                println!("[selftest] KEY ← (on the splitter)");
+                self.key(egui::Key::ArrowLeft, none);
+            }
+            // 13: and back; Tab — onto the toolbar
+            13 if ready => {
+                self.check(
+                    "← moves it back, the keyboard still on the splitter",
+                    sidebar_width(app, ctx) == self.walk_width && on(self, ctx, "Resize panel"),
+                    format!("{:?} wide", sidebar_width(app, ctx)),
+                );
+                println!("[selftest] KEY Tab (onto the toolbar)");
+                self.key(tab, none);
+            }
+            // 14: on the sidebar's toggle; Space
+            14 if ready => {
+                self.check(
+                    "Tab goes on from the splitter to the first button of the toolbar",
+                    matches!(
+                        name(self, ctx).as_deref(),
+                        Some("Hide Sidebar" | "Show Sidebar")
+                    ) && ringed(self, ctx),
+                    format!("{:?}", name(self, ctx)),
+                );
+                println!("[selftest] KEY Space (on the sidebar's toggle)");
+                self.key(egui::Key::Space, none);
+            }
+            // 15: hidden, the keyboard still on the toggle, now the other
+            // way — though the window changed about it; Enter
+            15 if ready => {
+                self.check(
+                    "the space bar hides the sidebar, and the keyboard stays on its toggle",
+                    app.sidebar_hidden && on(self, ctx, "Show Sidebar") && ringed(self, ctx),
+                    format!(
+                        "hidden: {}, the keyboard on {:?}",
+                        app.sidebar_hidden,
+                        name(self, ctx)
+                    ),
+                );
+                println!("[selftest] KEY Enter (on the toggle)");
+                self.key(egui::Key::Enter, none);
+            }
+            // 16: shown again; Tab — onto the history, one segmented control
+            16 if ready => {
+                self.check(
+                    "Enter shows the sidebar again, the keyboard on the toggle still",
+                    !app.sidebar_hidden && on(self, ctx, "Hide Sidebar"),
+                    format!("{:?}", name(self, ctx)),
+                );
+                println!("[selftest] KEY Tab (onto the history)");
+                self.key(tab, none);
+            }
+            // 17: on the first segment that can be used; →
+            17 if ready => {
+                self.walk_segment = name(self, ctx);
+                self.check(
+                    "Tab comes to the history — one stop for the whole segmented control, the keyboard on the first segment that can be used",
+                    matches!(
+                        self.walk_segment.as_deref(),
+                        Some("Back" | "Forward" | "Up One Level")
+                    ) && ringed(self, ctx),
+                    format!("{:?}", self.walk_segment),
+                );
+                println!("[selftest] KEY → (along the history)");
+                self.key(egui::Key::ArrowRight, none);
+            }
+            // 18: on the next along, or the same where it is the last; Tab
+            // until More Options, past the crumbs of the path
+            18 if ready => {
+                let history: Vec<&str> = [
+                    app.can_back().then_some("Back"),
+                    app.can_forward().then_some("Forward"),
+                    app.current.is_some().then_some("Up One Level"),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                let was = self.walk_segment.clone().unwrap_or_default();
+                let at = history.iter().position(|n| *n == was).unwrap_or(0);
+                let want = history.get(at + 1).or(history.get(at)).copied();
+                if self.walk_tries == 0 {
+                    self.check(
+                        "→ goes along the segments of the history — and stays on the last",
+                        name(self, ctx).as_deref() == want,
+                        format!("on {:?}, was {was:?}", name(self, ctx)),
+                    );
+                    self.walk_tries = 1;
+                    println!("[selftest] KEY Tab (on through the path)");
+                    self.key(tab, none);
+                    return Some(step);
+                }
+                if on(self, ctx, "More Options") {
+                    self.walk_tries = 0;
+                    self.check(
+                        "and on past the path to More Options, the ring round it",
+                        ringed(self, ctx),
+                        format!("{:?}", name(self, ctx)),
+                    );
+                    println!("[selftest] KEY Enter (on More Options)");
+                    self.key(egui::Key::Enter, none);
+                } else if self.walk_tries < 12 {
+                    self.walk_tries += 1;
+                    println!("[selftest] KEY Tab (on through the path)");
+                    self.key(tab, none);
+                    return Some(step);
+                } else {
+                    self.check(
+                        "and on past the path to More Options, the ring round it",
+                        false,
+                        format!("{:?} after {} presses", name(self, ctx), self.walk_tries),
+                    );
+                    self.walk_tries = 0;
+                }
+            }
+            // 19: the menu is open, the keyboard where it was; Esc
+            19 if ready => {
+                self.check(
+                    "Enter opens the options menu, and the keyboard stays on its button",
+                    app.view_menu.is_some() && on(self, ctx, "More Options"),
+                    format!(
+                        "the menu is {:?}, the keyboard on {:?}",
+                        app.view_menu,
+                        name(self, ctx)
+                    ),
+                );
+                println!("[selftest] KEY Escape (closing the menu)");
+                self.key(egui::Key::Escape, none);
+            }
+            // 20: closed; Tab — onto the legend
+            20 if ready => {
+                self.check(
+                    "Esc closes the menu, the keyboard where it was",
+                    app.view_menu.is_none() && on(self, ctx, "More Options"),
+                    format!("{:?}", name(self, ctx)),
+                );
+                println!("[selftest] KEY Tab (onto the legend)");
+                self.key(tab, none);
+            }
+            // 21: on the kind there is most of, the ring round its chip; Enter
+            21 if ready => {
+                self.walk_kind = largest;
+                self.check(
+                    "Tab comes to the legend — one stop for it, the ring round the kind there is most of",
+                    largest.is_some() && on(self, ctx, &largest_label) && ringed(self, ctx),
+                    format!(
+                        "{:?}, the ring at {:?}",
+                        name(self, ctx),
+                        super::hotspot("focus-ring", 0)
+                    ),
+                );
+                println!("[selftest] KEY Enter (on a kind of file)");
+                self.key(egui::Key::Enter, none);
+            }
+            // 22: every file of that kind is highlighted; Enter
+            22 if ready => {
+                self.check(
+                    "Enter on a kind of file highlights every file of it on the map",
+                    app.highlight_kind == self.walk_kind && self.walk_kind.is_some(),
+                    format!("{:?}", app.highlight_kind),
+                );
+                println!("[selftest] KEY Enter (on the kind again)");
+                self.key(egui::Key::Enter, none);
+            }
+            // 23: not any more; Tab
+            23 if ready => {
+                self.check(
+                    "and Enter again lets it be",
+                    app.highlight_kind.is_none(),
+                    format!("{:?}", app.highlight_kind),
+                );
+                println!("[selftest] KEY Tab (round to the map)");
+                self.key(tab, none);
+            }
+            // 24: round to the map
+            24 if ready => {
+                self.check(
+                    "and Tab rounds to the map, the keyboard on it",
+                    on_map(app, ctx),
+                    format!("{:?}", name(self, ctx)),
+                );
+                // the pointer next: on the legend, with the keyboard nowhere
+                leave_everything(app, ctx);
+            }
+            // 25: nothing has the keyboard; click a kind in the legend
+            25 if ready => {
+                self.check(
+                    "with the pointer next, the keyboard is nowhere",
+                    focused(ctx).is_none() && app.keyboard.is_none(),
+                    format!("{:?}", name(self, ctx)),
+                );
+                println!("[selftest] CLICK a kind in the legend");
+                if let Some(k) = self.walk_kind {
+                    self.click_hotspot(k.label());
+                }
+            }
+            // 26: highlighted by the click; click it again
+            26 if ready => {
+                self.check(
+                    "a click on a kind in the legend highlights every file of it on the map",
+                    app.highlight_kind == self.walk_kind && self.walk_kind.is_some(),
+                    format!("{:?}", app.highlight_kind),
+                );
+                println!("[selftest] CLICK the kind again");
+                if let Some(k) = self.walk_kind {
+                    self.click_hotspot(k.label());
+                }
+            }
+            // 27: off again; the keyboard nowhere, and ⇧Tab from nowhere
+            27 if ready => {
+                self.check(
+                    "and a click on it again lets it be",
+                    app.highlight_kind.is_none(),
+                    format!("{:?}", app.highlight_kind),
+                );
+                leave_everything(app, ctx);
+                println!("[selftest] KEY ⇧Tab (from nowhere)");
+                self.key(tab, egui::Modifiers::SHIFT);
+            }
+            // 28: on the map, as from Tab
+            28 if ready => {
+                self.check(
+                    "from nowhere, ⇧Tab brings the keyboard to the map too",
+                    on_map(app, ctx),
+                    format!("{:?}", name(self, ctx)),
+                );
+                println!("[selftest] KEY ⇧Tab (off the map, the other way)");
+                self.key(tab, egui::Modifiers::SHIFT);
+            }
+            // 29: round the other way: the last stop is the legend
+            29 if ready => {
+                self.check(
+                    "and ⇧Tab from the map goes back round to the last stop, the legend",
+                    largest.is_some() && on(self, ctx, &largest_label) && app.keyboard.is_none(),
+                    format!("{:?}", name(self, ctx)),
+                );
+            }
+            _ => return None,
+        }
+        Some(step + 1)
+    }
+
+    /// The keyboard's walk through the window, in a window — the keys pressed
+    /// on the keyboard. What has it is told without the tree a screen reader
+    /// is given, which a window builds only when it is asked for: by the
+    /// widget ids `App` keeps, and by where the controls are drawn.
+    fn window_walk_step(&mut self, ctx: &egui::Context, app: &mut App, step: u32) -> Option<u32> {
+        use crate::platform::{press_key, press_keys};
+        let focused = |ctx: &egui::Context| ctx.memory(|m| m.focused());
+        // the keyboard is on the control drawn where the hotspot `name` is
+        let on = |ctx: &egui::Context, name: &str| {
+            focused(ctx).is_some_and(|id| {
+                ctx.read_response(id)
+                    .is_some_and(|r| Some(r.rect) == super::hotspot(name, 0))
+            })
+        };
+        // and the ring is round it, the only one
+        let ringed = |name: &str| {
+            super::hotspot(name, 0).is_some()
+                && super::hotspot("focus-ring", 0) == super::hotspot(name, 0)
+                && super::hotspot("focus-ring", 1).is_none()
+        };
+        let tab = || press_key(Key::Tab, false, false, false);
+        let enter = || press_key(Key::Enter, false, false, false);
+        let on_map = |app: &App, ctx: &egui::Context| {
+            app.map_id.is_some() && focused(ctx) == app.map_id && app.keyboard.is_some()
+        };
+        if !self.wait(0.5) {
+            return None;
+        }
+        match step {
+            // 0: the window as the walk needs it — the sidebar shown, nothing
+            // up over it, the keyboard nowhere — then Tab
+            0 => {
+                app.sidebar_hidden = false;
+                app.menu = None;
+                app.view_menu = None;
+                app.list_view = None;
+                app.highlight_kind = None;
+                leave_everything(app, ctx);
+                self.walk_tries = 0;
+                self.check(
+                    "before the walk, nothing has the keyboard",
+                    focused(ctx).is_none() && app.keyboard.is_none(),
+                    format!("{:?}", app.keyboard),
+                );
+                println!("[selftest] KEY Tab (from nowhere, for the walk)");
+                self.check(
+                    "Tab is pressed on the keyboard",
+                    tab(),
+                    "no window to send it to",
+                );
+            }
+            // 1: on the map, the first stop; Tab
+            1 => {
+                self.check(
+                    "Tab, on the keyboard, brings it from nowhere to the map — the first stop",
+                    on_map(app, ctx),
+                    format!("{:?}", app.keyboard),
+                );
+                println!("[selftest] KEY Tab (off the map)");
+                self.check(
+                    "Tab is pressed on the keyboard once more",
+                    tab(),
+                    "no window to send it to",
+                );
+            }
+            // 2: the sidebar's field; Tab
+            2 => {
+                self.check(
+                    "and from the map to the first control of the sidebar — and off the map",
+                    app.path_box.is_some()
+                        && focused(ctx) == app.path_box
+                        && app.keyboard.is_none(),
+                    format!("{:?}", app.keyboard),
+                );
+                println!("[selftest] KEY Tab (on to the way to a folder)");
+                self.check(
+                    "Tab is pressed on the keyboard",
+                    tab(),
+                    "no window to send it to",
+                );
+            }
+            // 3: on the way to a folder — which a check never presses; Tab
+            3 => {
+                self.check(
+                    "on to the button that opens the way to a folder — which a check never presses",
+                    on(ctx, "choose-folder"),
+                    format!(
+                        "the ring at {:?}, the button at {:?}",
+                        super::hotspot("focus-ring", 0),
+                        super::hotspot("choose-folder", 0)
+                    ),
+                );
+                println!("[selftest] KEY Tab (on to Scan)");
+                self.check(
+                    "Tab is pressed on the keyboard",
+                    tab(),
+                    "no window to send it to",
+                );
+            }
+            // 4: on Scan, the ring round it — a picture of it
+            4 => {
+                self.check(
+                    "and on to Scan, the keyboard's ring round it",
+                    ringed("scan"),
+                    format!(
+                        "the ring at {:?}, Scan at {:?}",
+                        super::hotspot("focus-ring", 0),
+                        super::hotspot("scan", 0)
+                    ),
+                );
+                println!("[selftest] SHOT walk-scan");
+            }
+            // 5: the picture taken; Tab, on through the sidebar
+            5 if self.wait(1.6) => {
+                self.check("the keyboard rests on Scan", on(ctx, "scan"), "");
+                println!("[selftest] KEY Tab (on through the sidebar)");
+                self.check(
+                    "Tab is pressed on the keyboard",
+                    tab(),
+                    "no window to send it to",
+                );
+                self.walk_tries = 1;
+            }
+            // 6: Tab until the sidebar's toggle — past the favourites, the
+            // rows of the locations and their buttons, the largest files and
+            // the splitter; Enter there
+            6 => {
+                if on(ctx, "sidebar-toggle") {
+                    self.check(
+                        "Tab comes on through the rows of the sidebar to the toolbar's first button",
+                        true,
+                        format!("{} presses", self.walk_tries),
+                    );
+                    println!("[selftest] KEY Enter (on the sidebar's toggle)");
+                    self.check(
+                        "Enter is pressed on the keyboard",
+                        enter(),
+                        "no window to send it to",
+                    );
+                } else if self.walk_tries < 40 {
+                    self.walk_tries += 1;
+                    println!("[selftest] KEY Tab (on through the sidebar)");
+                    self.check(
+                        "Tab is pressed on the keyboard",
+                        tab(),
+                        "no window to send it to",
+                    );
+                    return Some(step);
+                } else {
+                    self.check(
+                        "Tab comes on through the rows of the sidebar to the toolbar's first button",
+                        false,
+                        "forty presses did not bring it there",
+                    );
+                }
+            }
+            // 7: hidden, the keyboard still on the toggle; Enter
+            7 => {
+                self.check(
+                    "Enter hides the sidebar, and the keyboard stays on its toggle",
+                    app.sidebar_hidden && on(ctx, "sidebar-toggle"),
+                    format!(
+                        "hidden: {}, the ring at {:?}",
+                        app.sidebar_hidden,
+                        super::hotspot("focus-ring", 0)
+                    ),
+                );
+                println!("[selftest] KEY Enter (on the toggle again)");
+                self.check(
+                    "Enter is pressed on the keyboard",
+                    enter(),
+                    "no window to send it to",
+                );
+            }
+            // 8: shown again; ⇧Tab — back onto the splitter
+            8 => {
+                self.check(
+                    "and Enter shows the sidebar again, the keyboard on the toggle still",
+                    !app.sidebar_hidden && on(ctx, "sidebar-toggle"),
+                    format!("hidden: {}", app.sidebar_hidden),
+                );
+                println!("[selftest] KEY ⇧Tab (back onto the splitter)");
+                self.check(
+                    "⇧Tab is pressed on the keyboard",
+                    press_keys(Key::Tab, false, false, false, true),
+                    "no window to send it to",
+                );
+            }
+            // 9: on the splitter, the ring round it; →
+            9 => {
+                self.walk_width = sidebar_width(app, ctx);
+                self.check(
+                    "⇧Tab goes back onto the splitter of the sidebar, the ring round it",
+                    app.splitter.is_some()
+                        && focused(ctx) == app.splitter
+                        && super::hotspot("focus-ring", 0).is_some()
+                        && super::hotspot("focus-ring", 1).is_none(),
+                    format!(
+                        "the ring at {:?}, the sidebar {:?} wide",
+                        super::hotspot("focus-ring", 0),
+                        self.walk_width
+                    ),
+                );
+                println!("[selftest] KEY → (on the splitter)");
+                self.check(
+                    "→ is pressed on the keyboard",
+                    press_key(Key::Right, false, false, false),
+                    "no window to send it to",
+                );
+            }
+            // 10: the sidebar is the wider for it; ←
+            10 => {
+                self.check(
+                    "→, on the keyboard, moves the edge of the sidebar",
+                    sidebar_width(app, ctx) == self.walk_width.map(|w| w + 8.0),
+                    format!(
+                        "{:?} wide, was {:?}",
+                        sidebar_width(app, ctx),
+                        self.walk_width
+                    ),
+                );
+                println!("[selftest] KEY ← (on the splitter)");
+                self.check(
+                    "← is pressed on the keyboard",
+                    press_key(Key::Left, false, false, false),
+                    "no window to send it to",
+                );
+            }
+            // 11: and back; Tab — onto the toolbar
+            11 => {
+                self.check(
+                    "← moves it back, the keyboard still on the splitter",
+                    sidebar_width(app, ctx) == self.walk_width && focused(ctx) == app.splitter,
+                    format!("{:?} wide", sidebar_width(app, ctx)),
+                );
+                println!("[selftest] KEY Tab (on to the toolbar)");
+                self.check(
+                    "Tab is pressed on the keyboard",
+                    tab(),
+                    "no window to send it to",
+                );
+                self.walk_tries = 0;
+            }
+            // 12: on the toggle; Tab until More Options
+            12 => {
+                if self.walk_tries == 0 {
+                    self.walk_tries = 1;
+                    self.check(
+                        "Tab goes on from the splitter to the sidebar's toggle",
+                        on(ctx, "sidebar-toggle") && ringed("sidebar-toggle"),
+                        format!("the ring at {:?}", super::hotspot("focus-ring", 0)),
+                    );
+                    println!("[selftest] KEY Tab (on through the toolbar)");
+                    self.check(
+                        "Tab is pressed on the keyboard",
+                        tab(),
+                        "no window to send it to",
+                    );
+                    return Some(step);
+                }
+                if on(ctx, "more") {
+                    self.check(
+                        "and on through the history and the path to More Options",
+                        true,
+                        format!("{} presses", self.walk_tries),
+                    );
+                    println!("[selftest] KEY Enter (on More Options)");
+                    self.check(
+                        "Enter is pressed on the keyboard",
+                        enter(),
+                        "no window to send it to",
+                    );
+                } else if self.walk_tries < 20 {
+                    self.walk_tries += 1;
+                    println!("[selftest] KEY Tab (on through the toolbar)");
+                    self.check(
+                        "Tab is pressed on the keyboard",
+                        tab(),
+                        "no window to send it to",
+                    );
+                    return Some(step);
+                } else {
+                    self.check(
+                        "and on through the history and the path to More Options",
+                        false,
+                        "twenty presses did not bring it there",
+                    );
+                }
+            }
+            // 13: the menu is open, the keyboard where it was; Esc
+            13 => {
+                self.check(
+                    "Enter opens the options menu, and the keyboard stays on its button",
+                    app.view_menu.is_some() && on(ctx, "more"),
+                    format!(
+                        "the menu is {:?}, the ring at {:?}",
+                        app.view_menu,
+                        super::hotspot("focus-ring", 0)
+                    ),
+                );
+                println!("[selftest] KEY Escape (closing the menu)");
+                self.check(
+                    "Escape is pressed on the keyboard",
+                    press_key(Key::Escape, false, false, false),
+                    "no window to send it to",
+                );
+            }
+            // 14: closed; Tab — onto the legend
+            14 => {
+                self.check(
+                    "Esc closes the menu, the keyboard where it was",
+                    app.view_menu.is_none() && on(ctx, "more"),
+                    format!("the menu is {:?}", app.view_menu),
+                );
+                println!("[selftest] KEY Tab (onto the legend)");
+                self.check(
+                    "Tab is pressed on the keyboard",
+                    tab(),
+                    "no window to send it to",
+                );
+            }
+            // 15: the ring round a kind of file — a picture of it
+            15 => {
+                let ring = super::hotspot("focus-ring", 0);
+                self.walk_kind = crate::kind::ALL
+                    .iter()
+                    .find(|k| {
+                        super::hotspot(k.label(), 0).is_some()
+                            && super::hotspot(k.label(), 0) == ring
+                    })
+                    .copied();
+                self.check(
+                    "Tab comes to the legend, the keyboard's ring round a kind of file",
+                    self.walk_kind.is_some() && super::hotspot("focus-ring", 1).is_none(),
+                    format!("the ring at {ring:?}"),
+                );
+                println!("[selftest] SHOT walk-legend");
+            }
+            // 16: the picture taken; Enter
+            16 if self.wait(1.6) => {
+                println!("[selftest] KEY Enter (on a kind of file)");
+                self.check(
+                    "Enter is pressed on the keyboard",
+                    enter(),
+                    "no window to send it to",
+                );
+            }
+            // 17: every file of that kind is highlighted; Enter
+            17 => {
+                self.check(
+                    "Enter, on the keyboard, highlights every file of that kind on the map",
+                    app.highlight_kind == self.walk_kind && self.walk_kind.is_some(),
+                    format!("{:?}", app.highlight_kind),
+                );
+                println!("[selftest] KEY Enter (on the kind again)");
+                self.check(
+                    "Enter is pressed on the keyboard",
+                    enter(),
+                    "no window to send it to",
+                );
+            }
+            // 18: let be; Tab
+            18 => {
+                self.check(
+                    "and Enter again lets it be",
+                    app.highlight_kind.is_none(),
+                    format!("{:?}", app.highlight_kind),
+                );
+                println!("[selftest] KEY Tab (round to the map)");
+                self.check(
+                    "Tab is pressed on the keyboard",
+                    tab(),
+                    "no window to send it to",
+                );
+            }
+            // 19: round to the map
+            19 => {
+                self.check(
+                    "Tab rounds to the map, the keyboard on it",
+                    on_map(app, ctx),
+                    format!("{:?}", app.keyboard),
+                );
+            }
+            _ => return None,
+        }
+        Some(step + 1)
     }
 
     /// Print the verdict and exit: 0 when every check passed, 1 otherwise.

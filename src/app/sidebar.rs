@@ -92,6 +92,7 @@ fn scan_row(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
             "~/path/to/folder",
             "Folder to scan",
         );
+        app.path_box = Some(resp.id);
         a11y::described(ui, &resp, "Type a path and press Enter, or click Scan");
         let browse_at = Pos2::new(field.rect.right() - 12.0, field.rect.center().y);
         let pick = ui.interact(
@@ -100,6 +101,8 @@ fn scan_row(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
             Sense::click(),
         );
         a11y::named(&pick, Role::Button, "Choose a Folder…");
+        gfx::focus_ring(ui, &pick, metrics::CORNER);
+        super::hit("choose-folder", pick.rect);
         if ui.is_rect_visible(field.rect) {
             gfx::icon(
                 &ui.painter_at(field.rect),
@@ -121,7 +124,12 @@ fn scan_row(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
             browse = true;
         }
         let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if enter || gfx::push_button(ui, "Scan", Button::Accent).clicked() {
+        // an id of its own: a notice above must not change what the keyboard holds
+        let button = ui
+            .push_id("scan", |ui| gfx::push_button(ui, "Scan", Button::Accent))
+            .inner;
+        super::hit("scan", button.rect);
+        if enter || button.clicked() {
             scan = true;
         }
     });
@@ -164,7 +172,9 @@ fn notice(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
                     node.set_live(egui::accesskit::Live::Assertive);
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                    if gfx::icon_button(ui, Icon::Close, "Dismiss", true, "Dismiss").clicked() {
+                    if gfx::icon_button(ui, "dismiss", Icon::Close, "Dismiss", true, "Dismiss")
+                        .clicked()
+                    {
                         dismiss = true;
                     }
                 });
@@ -307,7 +317,12 @@ fn place_row(
     tint: Color32,
     pal: &Palette,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
+    // called by its name, so that the keyboard stays on a row when a notice
+    // comes up above it
+    let id = ui.make_persistent_id(("favourite", label));
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::hover());
+    let resp = ui.interact(rect, id, Sense::click());
+    gfx::focus_ring(ui, &resp, metrics::CORNER);
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
         if gfx::hovered(&resp) {
@@ -388,30 +403,29 @@ struct RowButton {
     tip: &'static str,
 }
 
-/// A small square target with a symbol in it, inside a row: shown only while
-/// the row is under the pointer — but a button to a screen reader all the
-/// while, since a screen reader cannot hover.
+/// A small square target with a symbol in it, inside a row: drawn only while
+/// the row is under the pointer, or the keyboard is on it — and a button all
+/// the while, for a screen reader and for Tab, neither of which can hover.
 fn row_button(
     ui: &mut egui::Ui,
     id: egui::Id,
     at: Pos2,
     what: RowButton,
     pal: &Palette,
-    shown: bool,
+    hovered: bool,
 ) -> bool {
     let RowButton { icon, name, tip } = what;
     let resp = ui.interact(
         Rect::from_center_size(at, Vec2::splat(20.0)),
         id,
-        if shown {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
+        Sense::click(),
     );
     a11y::named(&resp, Role::Button, name);
     a11y::described(ui, &resp, tip);
     a11y::pressable(ui, &resp);
+    let focused = ui.ctx().memory(|m| m.has_focus(id));
+    let shown = hovered || focused;
+    gfx::focus_ring(ui, &resp, 5.0);
     if shown && ui.is_rect_visible(resp.rect) {
         let p = ui.painter_at(resp.rect);
         if gfx::hovered(&resp) {
@@ -465,8 +479,9 @@ fn location_row(
         .map(|v| (v.total.saturating_sub(v.free), v.total, v.free));
 
     let height = if volume.is_some() { 62.0 } else { ROW2 };
-    let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    let resp = ui.interact(rect, ui.scope_id().with(("location", rid)), Sense::click());
+    gfx::focus_ring(ui, &resp, metrics::CORNER);
     // The pointer over the row, over its two buttons included. `hovered()`
     // alone is false there — the button on top is what is hovered — and the
     // buttons are only made while the row is hovered: on `hovered()` alone
@@ -693,8 +708,19 @@ fn largest_files(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
         .collect();
     let mut jump: Vec<u32> = Vec::new();
     let mut menu: Option<MenuState> = None;
+    // One stop for the keyboard, as a list is: Tab comes to the first file —
+    // or to the one the keyboard is on — and ↑ and ↓ go through them
+    let ids: Vec<egui::Id> = (0..rows.len())
+        .map(|i| ui.make_persistent_id(("largest", i)))
+        .collect();
     for (i, (node, name, path, size, kind)) in rows.iter().enumerate() {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click());
+        let stop = gfx::is_stop(ui.ctx(), &ids, i);
+        let sense = if stop { Sense::click() } else { Sense::CLICK };
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::hover());
+        let resp = ui.interact(rect, ids[i], sense);
+        if stop {
+            gfx::focus_ring(ui, &resp, metrics::CORNER);
+        }
         if ui.is_rect_visible(rect) {
             let p = ui.painter_at(rect);
             let lit = app.focus_node == Some(*node) || gfx::hovered(&resp);
@@ -780,6 +806,7 @@ fn largest_files(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
             menu = Some(MenuState { node: *node, pos });
         }
     }
+    gfx::one_stop(&ids, false);
     if let Some(n) = jump.pop() {
         app.jump_to(n);
     }
@@ -807,7 +834,13 @@ pub fn kind_legend(ui: &mut egui::Ui, app: &mut App) {
     ui.add_space(5.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
-        for (k, bytes) in kinds {
+        // One stop for the keyboard, as a row of chips is: Tab comes to the
+        // first — or to the one the keyboard is on — and ← and → go along them
+        let ids: Vec<egui::Id> = kinds
+            .iter()
+            .map(|(k, _)| ui.make_persistent_id(("chip", k.index())))
+            .collect();
+        for (i, (k, bytes)) in kinds.into_iter().enumerate() {
             let active = app.highlight_kind == Some(k);
             let label_font = FontId::new(theme::size::SMALL, egui::FontFamily::Proportional);
             let num_font = FontId::new(theme::size::SMALL, num());
@@ -824,7 +857,16 @@ pub fn kind_legend(ui: &mut egui::Ui, app: &mut App) {
                 },
             );
             let size = Vec2::new(22.0 + name_g.size().x + 5.0 + size_g.size().x, 22.0);
-            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            let stop = gfx::is_stop(ui.ctx(), &ids, i);
+            let resp = ui.interact(
+                rect,
+                ids[i],
+                if stop { Sense::click() } else { Sense::CLICK },
+            );
+            if stop {
+                gfx::focus_ring(ui, &resp, 11.0);
+            }
             super::hit(k.label(), rect);
             if ui.is_rect_visible(rect) {
                 let p = ui.painter_at(rect);
@@ -904,7 +946,12 @@ pub fn kind_legend(ui: &mut egui::Ui, app: &mut App) {
                 toggle = Some(if active { None } else { Some(k) });
             }
         }
+        gfx::one_stop(&ids, true);
     });
+    if let Some(t) = toggle {
+        app.highlight_kind = t;
+        app.dirty = true;
+    }
     ui.add_space(4.0);
 }
 

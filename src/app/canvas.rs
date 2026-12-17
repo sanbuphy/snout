@@ -33,7 +33,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let canvas = ui.available_rect_before_wrap();
     let ctx = ui.ctx().clone();
     let pal = palette_for(ctx.global_style().visuals.dark_mode);
+    // A stop for the keyboard, and the first one: it is registered as the
+    // frame begins (`App::offer_map`), before any other control is drawn.
+    // Drawn after all of them, it is registered again here as the last one —
+    // and the last control takes that place back at once (`gfx::last_stop`),
+    // or Shift+Tab from the map would come back to the map.
     let resp = ui.allocate_rect(canvas, Sense::click());
+    gfx::last_stop(ui.ctx());
     // the map is the widget Tab brings the keyboard to (`App::offer_map`);
     // while it has it, Tab and the arrow keys are its own
     app.map_id = Some(resp.id);
@@ -46,7 +52,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             m.set_focus_lock_filter(
                 resp.id,
                 egui::EventFilter {
-                    tab: true,
+                    // Tab goes on to the controls of the toolbar and the
+                    // sidebar — unless a menu, a dialog or the Contents
+                    // window is up, whose keys are their own
+                    tab: !app.own_keys(),
                     horizontal_arrows: true,
                     vertical_arrows: true,
                     escape: true,
@@ -56,6 +65,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     }
     let painter = ui.painter_at(canvas);
     painter.rect_filled(canvas, 0.0, pal.canvas);
+    // the map shows the keyboard its own way — the ringed cell — or was
+    // clicked into focus, and shows nothing
+    if ui.ctx().memory(|m| m.has_focus(resp.id)) {
+        gfx::focus_shown();
+    }
 
     // ---- 1. layout cache ---------------------------------------------------
     let opts = app.opts_key();
@@ -107,6 +121,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         app.keyboard = None;
     }
     app.hovered = hovered;
+    // Given the keyboard by `Tab`, the ring comes with it; a click of the
+    // pointer brings none
+    if resp.gained_focus() && !resp.clicked_by(egui::PointerButton::Primary) {
+        app.keyboard_on();
+    }
     let h: Option<HoverInfo> = app.hovered.map(|i| {
         let c = &app.cells[i];
         HoverInfo {

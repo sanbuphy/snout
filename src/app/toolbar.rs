@@ -58,7 +58,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 }),
         )
         .exact_size(metrics::TITLE_BAR)
-        .show(ui, |ui| bar(ui, app));
+        .show(ui, |ui| gfx::own(ui, "toolbar", |ui| bar(ui, app)));
     if let Some(pos) = app.view_menu {
         options_menu(ctx, app, pos, &pal);
     } else if let Some(rect) = app.search_rect {
@@ -74,7 +74,8 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
 
     // the empty strip drags the window; a double click on it zooms the window
     let band = ui.available_rect_before_wrap();
-    let drag = ui.interact(band, ui.scope_id().with("band"), Sense::drag());
+    // a drag, and no stop for Tab: there is nothing to press there
+    let drag = ui.interact(band, ui.scope_id().with("band"), Sense::DRAG);
     // nothing for a screen reader here: it drags the window, that is all
     a11y::silent(ui, &drag);
     if drag.drag_started() {
@@ -99,8 +100,9 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
         } else {
             ("Show Sidebar", "Hide Sidebar")
         };
-        if gfx::toolbar_item(
+        let toggle = gfx::toolbar_item(
             ui,
+            "sidebar",
             Icon::Sidebar,
             if app.sidebar_hidden {
                 "Show Sidebar"
@@ -114,9 +116,9 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
             } else {
                 hide_tip
             },
-        )
-        .clicked()
-        {
+        );
+        super::hit("sidebar-toggle", toggle.rect);
+        if toggle.clicked() {
             app.sidebar_hidden = !app.sidebar_hidden;
         }
         ui.add_space(6.0);
@@ -224,6 +226,7 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
                     Sense::click(),
                 );
                 a11y::named(&clear, Role::Button, "Clear Search");
+                gfx::focus_ring(ui, &clear, metrics::CORNER);
                 if ui.is_rect_visible(field.rect) {
                     let p = ui.painter_at(field.rect);
                     gfx::icon(
@@ -248,6 +251,11 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
             }
             app.search_box = Some(resp.id);
             app.search_rect = Some(field.rect);
+            // Tab goes from the field into what it found: the hit comes next
+            // in the order, though it is drawn at the end of the frame
+            if let (Some(id), Some(layer)) = (app.search_hit, app.search_hits_layer) {
+                ui.ctx().memory_mut(|m| m.interested_in_focus(id, layer));
+            }
             super::hit("search", field.rect);
             // Enter in the field opens the top match. A single-line field gives
             // the keyboard up as soon as Enter is pressed, in this same frame:
@@ -264,6 +272,7 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
 
             let more = gfx::toolbar_item(
                 ui,
+                "more",
                 Icon::More,
                 "More Options",
                 16.0,
@@ -409,6 +418,7 @@ fn draw_crumbs(
         };
         a11y::named(&resp, Role::Button, name);
         a11y::described(ui, &resp, leads);
+        gfx::focus_ring(ui, &resp, metrics::CORNER);
         let resp = if gfx::hovered(&resp) {
             hovered.push(seg.rect);
             resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -484,6 +494,7 @@ fn draw_crumbs(
 /// as a search that had stopped working.
 fn search_popup(ctx: &egui::Context, app: &mut App, field: Rect, pal: &Palette) {
     app.search_shown = None;
+    app.search_hit = None;
     // still being typed: not searched for yet
     if app.search_query.trim().is_empty() || app.search_query != app.search_applied {
         return;
@@ -582,11 +593,34 @@ fn search_popup(ctx: &egui::Context, app: &mut App, field: Rect, pal: &Palette) 
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        for hit in &rows {
-                            let (rect, resp) = ui.allocate_exact_size(
+                        // One stop for the keyboard, as a list is: Tab comes
+                        // to the first hit — or to the one the keyboard is on
+                        // — and ↑ and ↓ go through them
+                        let ids: Vec<egui::Id> = (0..rows.len())
+                            .map(|i| ui.make_persistent_id(("hit", i)))
+                            .collect();
+                        let on = |id: egui::Id| ui.ctx().memory(|m| m.has_focus(id));
+                        let stop = ids.iter().position(|&id| on(id)).unwrap_or(0);
+                        app.search_hit = Some(ids[stop]);
+                        app.search_hits_layer = Some(ui.layer_id());
+                        gfx::one_stop(&ids, false);
+                        for (i, hit) in rows.iter().enumerate() {
+                            let (rect, _) = ui.allocate_exact_size(
                                 Vec2::new(ui.available_width(), 44.0),
-                                egui::Sense::click(),
+                                egui::Sense::hover(),
                             );
+                            let resp = ui.interact(
+                                rect,
+                                ids[i],
+                                if i == stop {
+                                    egui::Sense::click()
+                                } else {
+                                    egui::Sense::CLICK
+                                },
+                            );
+                            if i == stop {
+                                gfx::focus_ring(ui, &resp, metrics::CORNER);
+                            }
                             if a11y::asking() {
                                 a11y::named(
                                     &resp,

@@ -31,8 +31,8 @@ pub fn dismiss_shield(ctx: &egui::Context, id: &'static str) -> bool {
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
-            let r = ui.allocate_rect(screen, Sense::click());
-            // nothing for a screen reader here: it only catches the click that dismisses
+            let r = ui.allocate_rect(screen, Sense::CLICK);
+            // nothing for a screen reader or for Tab here: it only catches the click that dismisses
             a11y::silent(ui, &r);
             r.clicked() || r.secondary_clicked()
         })
@@ -53,7 +53,7 @@ fn modal(
         .order(egui::Order::Middle)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
-            let sheet = ui.allocate_rect(screen, Sense::click());
+            let sheet = ui.allocate_rect(screen, Sense::CLICK);
             a11y::silent(ui, &sheet);
             ui.painter()
                 .rect_filled(screen, 0.0, theme::black(if pal.dark { 96 } else { 44 }));
@@ -173,17 +173,6 @@ fn subject(ui: &mut egui::Ui, pal: &Palette, n: &crate::scan::Node, path: &str) 
         });
 }
 
-/// The system's focus ring: a little outside the control the keyboard is
-/// on, off its border.
-fn focus_ring(ui: &egui::Ui, r: Rect, pal: &Palette) {
-    ui.painter().rect_stroke(
-        r.expand(3.0),
-        metrics::CORNER + 3.0,
-        Stroke::new(3.0_f32, pal.focus_ring),
-        egui::StrokeKind::Middle,
-    );
-}
-
 /// The two buttons of a dialog, at the bottom right, as wide as the wider one.
 /// Returns (the way forward, Cancel).
 ///
@@ -198,7 +187,6 @@ fn buttons(
     kind: Button,
     default_yes: bool,
     on: Option<bool>,
-    pal: &Palette,
 ) -> (egui::Response, egui::Response) {
     let font = FontId::new(theme::size::BODY, egui::FontFamily::Proportional);
     let width = [yes, no]
@@ -228,10 +216,14 @@ fn buttons(
             )
         })
         .inner;
+    // no stop for Tab: a dialog's keys are its own (`App::handle_keys`)
+    gfx::no_stop(ui.ctx(), &yes);
+    gfx::no_stop(ui.ctx(), &no);
     // the system's focus ring: outside the button, a little off its border
     match on {
-        Some(true) => focus_ring(ui, yes.rect, pal),
-        Some(false) => focus_ring(ui, no.rect, pal),
+        // the system's focus ring: outside the button, a little off its border
+        Some(true) => gfx::ring(yes.rect, metrics::CORNER),
+        Some(false) => gfx::ring(no.rect, metrics::CORNER),
         None => {}
     }
     (yes, no)
@@ -287,7 +279,6 @@ fn trash_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
             Button::Destructive,
             false,
             app.answer,
-            pal,
         );
         super::hit("trash-confirm", yes.rect);
         super::hit("trash-cancel", no.rect);
@@ -329,7 +320,7 @@ fn open_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
             ui.add_space(16.0);
             subject(ui, pal, &n, &path);
             ui.add_space(20.0);
-            let (yes, no) = buttons(ui, "Open", "Cancel", Button::Regular, true, app.answer, pal);
+            let (yes, no) = buttons(ui, "Open", "Cancel", Button::Regular, true, app.answer);
             super::hit("open-confirm", yes.rect);
             super::hit("open-cancel", no.rect);
             if yes.clicked() {
@@ -451,8 +442,9 @@ fn menu_item(ui: &mut egui::Ui, entry: Entry, lit: bool, pal: &Palette) -> (bool
     } = entry;
     let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), metrics::ROW),
+        // no stop for Tab: a menu's keys are its own (`App::handle_keys`)
         if enabled {
-            Sense::click()
+            Sense::CLICK
         } else {
             Sense::hover()
         },
@@ -787,7 +779,7 @@ fn list_header(ui: &mut egui::Ui, row: Rect, h: Header, pal: &Palette) -> bool {
             );
         }
         if lit {
-            focus_ring(ui, r, pal);
+            gfx::ring(r, metrics::CORNER);
         }
     }
     sortable
@@ -920,15 +912,18 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                         resp.request_focus();
                     }
                     filter_id = Some(resp.id);
-                    if gfx::push_button_if(ui, "Locate in Map", Button::Regular, true, 0.0)
-                        .clicked()
-                    {
+                    // no stops for Tab: the window's keyboard is its own (`ListKeys`)
+                    let locate_button =
+                        gfx::push_button_if(ui, "Locate in Map", Button::Regular, true, 0.0);
+                    gfx::no_stop(ui.ctx(), &locate_button);
+                    if locate_button.clicked() {
                         locate = true;
                     }
                     let back_button =
                         gfx::push_button_if(ui, "Back", Button::Regular, nav_len > 0, 0.0);
+                    gfx::no_stop(ui.ctx(), &back_button);
                     if keys == ListKeys::Back && nav_len > 0 {
-                        focus_ring(ui, back_button.rect, pal);
+                        gfx::ring(back_button.rect, metrics::CORNER);
                     }
                     if back_button.clicked() {
                         back = true;

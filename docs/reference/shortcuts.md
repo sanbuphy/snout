@@ -23,7 +23,7 @@ the one the keyboard is on, wherever the pointer is.
 
 | Do this | With |
 |---|---|
-| Bring the keyboard to the map | `Tab`: onto the largest item, or onto the cell the pointer is over. `Tab` again takes it away |
+| Bring the keyboard to the map | `Tab`, or `⇧Tab`: onto the largest item, or onto the cell the pointer is over. `Tab` again goes on to the rest of the window — [below](#the-rest-of-the-window) |
 | Move from cell to cell | `←` `→` `↑` `↓`: the nearest cell in that direction, from a folder into its neighbour as from one file to the next. The first arrow key brings the keyboard, as `Tab` does; at an edge it stays |
 | Enter the ringed folder | `Enter` or `⌘↓`; the keyboard is then on its largest item |
 | Open the ringed file | `Enter` — it asks first, with the keyboard on **Open**. [Dialogs](#dialogs) |
@@ -43,6 +43,28 @@ nothing to act on in them. Everything the `…` menu does is in the menu
 bar's **View** menu too, which the keyboard reaches as it does any Mac
 menu. The Contents window has keys of its own — [the contents
 browser](#the-contents-browser). In a text field the arrow keys are the field's own.
+
+### The rest of the window
+
+`Tab` reaches every control, in the order a screen reader reads the window:
+from the map to the sidebar — from the top: its field, its buttons, the
+favourites, each location's row with its two buttons, the largest files —
+then the edge of the sidebar, then the toolbar from the left, then the legend
+under the map, and round to the map. The control the keyboard is on is ringed.
+
+| Do this | With |
+|---|---|
+| Go on to the next control, or back to the one before | `Tab`, `⇧Tab` |
+| Press the control the keyboard is on | `Enter` or `Space`: a favourite is scanned, **Scan** scans the path in the field, the sidebar is hidden or shown, **More Options** opens its menu, a kind in the legend is highlighted |
+| Walk a list that is one stop | `↑` `↓` through the largest files and through the results of a search; `←` `→` along the legend, and along the history's *Back*, *Forward* and *Up One Level*. At either end the keyboard stays |
+| Move the edge of the sidebar | with the keyboard on it — it comes between the sidebar and the toolbar: `←` `→`, further with `⇧` |
+| Leave a control | `Esc`: the view does not move, and `Tab` brings the keyboard to the map again |
+| Type a path, or search | `Tab` to the field; `Enter` in it scans, or goes to the largest match |
+
+The arrow keys do not go from control to control: on a button or a row they
+do nothing, and `Tab` is the way on. The keyboard stays on its control while
+the window changes about it — the sidebar shown or hidden, a notice come up
+in the sidebar.
 
 ## Dialogs
 
@@ -109,6 +131,7 @@ which reads the location in again here.
 | Rescan a place whose scan was stopped | **Rescan** in the status bar, or under the search field |
 | Rescan or remove one location | hover its row in the sidebar, click ↻ or ✕ |
 | Show / hide the sidebar | `⌃⌘S`, the Finder's shortcut for it |
+| Resize the sidebar | drag its edge; or, with the keyboard on the edge, `←` `→` |
 | Full screen | `⌃⌘F`, or **View → Enter Full Screen** |
 | Open the view options | the toolbar's `…` |
 | Close a menu, a dialog or the contents window | `Esc` — a dialog closes as Cancel |

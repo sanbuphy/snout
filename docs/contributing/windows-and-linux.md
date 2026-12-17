@@ -17,7 +17,7 @@ first; and sizes that match what that system's own `du` reports.
 Written to be, and compiling as is:
 
 - **The treemap, the layout, the search, the demo disk, the scanner's tree and
-  batching** — pure Rust. All but six of the 59 unit tests run anywhere.
+  batching** — pure Rust. All but ten of the 121 unit tests run anywhere.
 - **The scanner's other engine.** `SNOUT_WALKER=jwalk` reads the tree with the
   `jwalk` crate on any system, at about a third of the speed. On a system that
   is not macOS it is the only engine: `spawn()` in `src/scan.rs` chooses it

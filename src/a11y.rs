@@ -381,13 +381,16 @@ pub fn press(id: accesskit::NodeId) -> egui::Event {
 }
 
 /// What only the tests read of a tree.
-#[cfg(test)]
 impl Tree {
-    /// The node of the widget `id`, if it has one.
+    /// The node of the widget `id`, if it has one — for the self-test, which
+    /// says which control has the keyboard by the name it is given here.
     pub fn get(&self, id: egui::Id) -> Option<&accesskit::Node> {
         self.nodes.get(&id.accesskit_id())
     }
+}
 
+#[cfg(test)]
+impl Tree {
     /// Every name in the tree, from the root down, in reading order.
     pub fn names(&self) -> Vec<String> {
         self.walk()

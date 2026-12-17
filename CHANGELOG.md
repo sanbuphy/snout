@@ -26,8 +26,40 @@ All notable changes to snout are documented here. The format follows
   control without a role or a name fails the run — and its last steps press
   controls the way VoiceOver does. Nobody using VoiceOver has tried it yet:
   [#5](https://github.com/sanbuphy/snout/issues/5) stays open for that.
+- **The rest of the window from the keyboard.** `Tab` brought the keyboard to
+  the map, and to nothing else: the toolbar's buttons and the sidebar's rows
+  were the pointer's. From nowhere `Tab` — or `⇧Tab` — still brings it to the
+  map, the first stop; `Tab` again goes on through the window, in the order a
+  screen reader reads it: the sidebar from the top, the edge of the sidebar,
+  the toolbar from the left, the legend under the map — and round to the map;
+  `⇧Tab` goes back the same way. **The control the keyboard is on has the
+  focus ring**, and `Enter` or `Space` presses it: a favourite, *Scan*, the
+  sidebar's toggle, a location's row and its *Rescan* and *Remove*, the
+  history's *Back*, *Forward* and *Up One Level*, the path, the search field,
+  *More Options*, a kind of file in the legend. A list that would be many
+  stops is one — the largest files, the results of a search, the legend, the
+  history — walked with the arrow along it: `↑` `↓` through a column, `←` `→`
+  along a row; on the other controls the arrows do nothing, as on macOS. The
+  **edge of the sidebar moves with `←` and `→`**, further with `⇧`, where
+  before it could only be dragged. `Esc` leaves a control without moving the
+  view. The keyboard stays on its control while the window changes about it —
+  the sidebar hidden or shown by its own toggle, a notice come up in the
+  sidebar, the legend's coming back — which it would not before: a control's
+  id depended on its panel's place among the others. The self-test walks the
+  window off screen and in a window with the keys pressed on the keyboard.
 
 ### Fixed
+
+- **A click on a kind of file in the legend highlights it again.** It has done
+  nothing since 0.2.0: the highlight was worked out and never applied, and no
+  check clicked the legend. It is applied — from the pointer and from the
+  keyboard — and a check clicks it.
+- **A text field shows that it has the keyboard.** The accent glow round the
+  search field, the path field and the Contents window's filter has never
+  been drawn: the frame asked for the keyboard by an id of its own, which the
+  field inside it did not have, so only the caret said where the keyboard
+  was. The field has that id now, and glows while it has the keyboard — and
+  when `Tab` brings the keyboard to it.
 
 - **A scan was cancelled after 30 seconds in which the map did not grow — and
   its notice, *Use Rescan to retry*, said nothing of where to find one.** Three

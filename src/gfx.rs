@@ -20,6 +20,158 @@ thread_local! {
     static DEMO_POINTER: std::cell::Cell<Option<Pos2>> = const { std::cell::Cell::new(None) };
 }
 
+thread_local! {
+    /// The rings of the keyboard drawn this frame: where the control that has
+    /// it lies, and the rounding of its corners. They are painted over
+    /// everything once the frame is drawn (`paint_focus`).
+    static RINGS: std::cell::RefCell<Vec<(Rect, f32)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// whether the control that has the keyboard shows it its own way
+    static RINGS_SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+thread_local! {
+    /// The last stop Tab comes to, as the frame is drawn: its id and the layer
+    /// it is on. None until the first one is drawn (`stops_begin`).
+    static LAST_STOP: std::cell::Cell<Option<(egui::Id, egui::LayerId)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The frame begins, and no stop has been drawn yet (`App::offer_map`, just
+/// before the map is registered as the first).
+pub fn stops_begin() {
+    LAST_STOP.set(None);
+}
+
+/// `id` is a stop Tab comes to: the last one drawn is the last in the window.
+fn stop(ui: &egui::Ui, id: egui::Id) {
+    LAST_STOP.set(Some((id, ui.layer_id())));
+}
+
+/// The last stop drawn is registered again as the last one. The map is the
+/// first stop, registered as the frame begins (`App::offer_map`), but its
+/// widget is drawn after everything else and registers it again there, as the
+/// last: so Shift+Tab from the map would come back to the map. This is called
+/// right after that, and puts the last control back where it was.
+pub fn last_stop(ctx: &egui::Context) {
+    if let Some((id, layer)) = LAST_STOP.get() {
+        ctx.memory_mut(|m| m.interested_in_focus(id, layer));
+    }
+}
+
+/// `resp` is a stop Tab comes to. While the keyboard is on it, the system's
+/// focus ring goes round it — a little outside it, off its border — and as the
+/// keyboard comes to it, it is scrolled into view. Where the ring is, is said
+/// for a check. A control that is no stop (one that cannot be used now, a row
+/// of a list the keyboard is not on) does not call this.
+pub fn focus_ring(ui: &egui::Ui, resp: &Response, radius: f32) {
+    stop(ui, resp.id);
+    if !ui.ctx().memory(|m| m.has_focus(resp.id)) {
+        return;
+    }
+    if resp.gained_focus() {
+        resp.scroll_to_me(Some(egui::Align::Center));
+    }
+    crate::app::hit("focus-ring", resp.rect);
+    RINGS.with(|r| r.borrow_mut().push((resp.rect, radius)));
+}
+
+/// The same ring round a rectangle — for a button of a dialog, which keeps
+/// its own place for the keyboard.
+pub fn ring(rect: Rect, radius: f32) {
+    RINGS.with(|r| r.borrow_mut().push((rect, radius)));
+}
+
+/// The control that has the keyboard shows it its own way — a field with a
+/// glow, the map with its ringed cell: no ring is drawn round it, and none is
+/// drawn in its place.
+pub fn focus_shown() {
+    RINGS_SHOWN.with(|s| s.set(true));
+}
+
+/// The rings of the keyboard, over everything drawn in the frame. A control
+/// that has the keyboard and shows it in no way of its own — the toolkit's
+/// own, a splitter — gets the ring there.
+pub fn paint_focus(ctx: &egui::Context) {
+    let rings: Vec<(Rect, f32)> = RINGS.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    let mut rings: Vec<(Rect, f32)> = rings
+        .into_iter()
+        .filter(|(r, _)| *r != Rect::NOTHING)
+        .collect();
+    if rings.is_empty() && RINGS_SHOWN.with(|s| !s.get()) {
+        let focused = ctx.memory(|m| m.focused());
+        if let Some(resp) = focused.and_then(|id| ctx.read_response(id)) {
+            crate::app::hit("focus-ring", resp.rect);
+            rings.push((resp.rect, metrics::CORNER));
+        }
+    }
+    RINGS_SHOWN.with(|s| s.set(false));
+    if rings.is_empty() {
+        return;
+    }
+    let pal = palette_for(ctx.global_style().visuals.dark_mode);
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("focus-ring"));
+    let p = egui::Painter::new(ctx.clone(), layer, ctx.content_rect());
+    for (rect, radius) in rings {
+        p.rect_stroke(
+            rect.expand(3.0),
+            radius + 3.0,
+            Stroke::new(3.0_f32, pal.focus_ring),
+            egui::StrokeKind::Middle,
+        );
+    }
+}
+
+/// Whether `ids[k]` is the stop the keyboard comes to among `ids` — a list of
+/// rows, a row of chips: the one the keyboard is on, or else the first.
+pub fn is_stop(ctx: &egui::Context, ids: &[egui::Id], k: usize) -> bool {
+    let on = |id: egui::Id| ctx.memory(|m| m.has_focus(id));
+    ids.get(k).is_some_and(|&id| on(id)) || (k == 0 && !ids.iter().any(|&id| on(id)))
+}
+
+thread_local! {
+    /// The lists drawn this frame that are one stop for the keyboard — the
+    /// rows of a list, the chips of a row of them — as `one_stop` is told of
+    /// them: whether the arrow along them is the horizontal one, and their
+    /// ids in order. `App` takes them when the frame is drawn.
+    static GROUPS: std::cell::RefCell<Vec<(bool, Vec<egui::Id>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// One stop for the keyboard among many controls — the rows of a list, the
+/// chips of a row of them, the segments of a segmented control — made with
+/// `is_stop`. Tab comes to the first, or to the one the keyboard is on, and
+/// goes on from there. The arrow along them is `App`'s, which takes the
+/// keyboard from one to the next (`App::handle_keys`).
+pub fn one_stop(ids: &[egui::Id], horizontal: bool) {
+    GROUPS.with(|g| g.borrow_mut().push((horizontal, ids.to_vec())));
+}
+
+/// The lists the frame drew, in the order it drew them — and none left for
+/// the next.
+pub fn take_groups() -> Vec<(bool, Vec<egui::Id>)> {
+    GROUPS.with(|g| std::mem::take(&mut *g.borrow_mut()))
+}
+
+/// What a panel shows, in a `Ui` with an id of its own. The toolkit makes a
+/// widget's id from its panel's place among the others in the window: hiding
+/// the sidebar, or the legend's coming back, would change the id of every
+/// control after it — and the keyboard is kept by id. With this a control is
+/// the same control wherever its panel is drawn.
+pub fn own(ui: &mut egui::Ui, id: &'static str, contents: impl FnOnce(&mut egui::Ui)) {
+    ui.scope_builder(
+        egui::UiBuilder::new().scope_id(egui::Id::unique(id)),
+        contents,
+    );
+}
+
+/// No stop for the keyboard: a thing that only the pointer or the toolkit's
+/// own keys reach — the sheet under a popup, an item of a menu, a row of the
+/// contents browser.
+pub fn no_stop(ctx: &egui::Context, resp: &Response) {
+    ctx.memory_mut(|m| m.ignore_focus(resp.id));
+}
+
 /// Move the pointer a recording works with; `None` leaves the real one in
 /// charge.
 pub fn set_demo_pointer(pos: Option<Pos2>) {
@@ -298,6 +450,7 @@ fn button(
         },
         text,
     );
+    focus_ring(ui, &resp, metrics::CORNER);
     if !ui.is_rect_visible(rect) {
         return resp;
     }
@@ -401,53 +554,69 @@ pub fn hover_fill(pal: &Palette) -> Color32 {
 }
 
 /// A toolbar item: a 32 × 28 pt target around a symbol, lit only under the
-/// pointer, as the system's toolbar items are.
+/// pointer, as the system's toolbar items are. `id` tells it apart from the
+/// others where it is — it does not change when its name does, so that the
+/// keyboard stays on it.
 pub fn icon_button(
     ui: &mut egui::Ui,
+    id: &'static str,
     icon: Icon,
     name: &str,
     enabled: bool,
     tooltip: &str,
 ) -> Response {
-    toolbar_item(ui, icon, name, 15.0, enabled, tooltip)
+    toolbar_item(ui, id, icon, name, 15.0, enabled, tooltip)
 }
 
 pub fn toolbar_item(
     ui: &mut egui::Ui,
+    id: &'static str,
     symbol: Icon,
     name: &str,
     points: f32,
     enabled: bool,
     tooltip: &str,
 ) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(32.0, 28.0), Sense::click());
-    // to a screen reader: a button called `name`, with the tip for what else
-    // there is to say of it
-    if enabled {
-        a11y::named(&resp, Role::Button, name);
-    } else {
-        a11y::disabled(&resp, Role::Button, name);
-    }
-    a11y::described(ui, &resp, tooltip);
-    if ui.is_rect_visible(rect) {
-        let pal = palette_for(ui.visuals().dark_mode);
-        let p = ui.painter_at(rect);
+    ui.push_id(id, |ui| {
+        // one that cannot be used now is no stop for the keyboard either
+        let sense = if enabled {
+            Sense::click()
+        } else {
+            Sense::CLICK
+        };
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(32.0, 28.0), sense);
+        // to a screen reader: a button called `name`, with the tip for what
+        // else there is to say of it
         if enabled {
-            if resp.is_pointer_button_down_on() {
-                p.rect_filled(rect, metrics::CORNER, pal.card_hover);
-            } else if hovered(&resp) {
-                p.rect_filled(rect, metrics::CORNER, pal.card);
-            }
+            a11y::named(&resp, Role::Button, name);
+        } else {
+            a11y::disabled(&resp, Role::Button, name);
         }
-        let color = if enabled { pal.text } else { pal.text_faint };
-        icon(&p, symbol, rect.center(), points, color);
-    }
-    let resp = resp.on_hover_text(tooltip);
-    if enabled {
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        resp
-    }
+        a11y::described(ui, &resp, tooltip);
+        if enabled {
+            focus_ring(ui, &resp, metrics::CORNER);
+        }
+        if ui.is_rect_visible(rect) {
+            let pal = palette_for(ui.visuals().dark_mode);
+            let p = ui.painter_at(rect);
+            if enabled {
+                if resp.is_pointer_button_down_on() {
+                    p.rect_filled(rect, metrics::CORNER, pal.card_hover);
+                } else if hovered(&resp) {
+                    p.rect_filled(rect, metrics::CORNER, pal.card);
+                }
+            }
+            let color = if enabled { pal.text } else { pal.text_faint };
+            icon(&p, symbol, rect.center(), points, color);
+        }
+        let resp = resp.on_hover_text(tooltip);
+        if enabled {
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            resp
+        }
+    })
+    .inner
 }
 
 /// What a segment of a segmented control shows: a symbol, or a word.
@@ -553,6 +722,13 @@ fn segment_control(
     let mut clicked = None;
     let inner_h = height - 4.0;
     let base = ui.scope_id().with(id_salt);
+    // One stop for the keyboard, as a segmented control is: Tab comes to the
+    // first segment that can be used — or to the one the keyboard is on —
+    // and ← and → go along them
+    let ids: Vec<egui::Id> = (0..segments.len())
+        .filter(|&k| segments[k].enabled)
+        .map(|k| base.with(k))
+        .collect();
     // the control itself is a node, and the segments hang under it
     a11y::named(
         &frame,
@@ -576,7 +752,11 @@ fn segment_control(
             Vec2::new(widths[k], inner_h),
         );
         x += widths[k];
-        let resp = row.interact(inner, base.with(k), Sense::click());
+        // one that cannot be used now is no stop for the keyboard either
+        let at = ids.iter().position(|&id| id == base.with(k));
+        let stop = seg.enabled && at.is_some_and(|at| is_stop(ui.ctx(), &ids, at));
+        let sense = if stop { Sense::click() } else { Sense::CLICK };
+        let resp = row.interact(inner, base.with(k), sense);
         // to a screen reader: a button, or one of the choices where the
         // control is one of several
         a11y::control(
@@ -622,6 +802,10 @@ fn segment_control(
             }
         }
         let resp = resp.on_hover_text(seg.tooltip);
+        // the keyboard's ring round the segment it is on
+        if stop {
+            focus_ring(ui, &resp, inner_h / 2.0);
+        }
         if resp.clicked() && seg.enabled {
             clicked = Some(k);
         }
@@ -629,6 +813,7 @@ fn segment_control(
             resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         }
     }
+    one_stop(&ids, true);
     clicked
 }
 
@@ -675,8 +860,13 @@ pub enum Lead {
 /// round it while it has the focus.
 pub fn field_frame(ui: &mut egui::Ui, id: egui::Id, size: Vec2, lead: Lead) -> Field {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    stop(ui, id);
     let pal = palette_for(ui.visuals().dark_mode);
     let focused = ui.memory(|m| m.has_focus(id));
+    if focused {
+        // the glow is how a field shows the keyboard is on it
+        focus_shown();
+    }
     let capsule = size.y / 2.0;
     let (rounding, lead_icon) = match lead {
         Lead::Search => (capsule, Some(Icon::Search)),
@@ -760,6 +950,8 @@ fn text_edit_built(
     );
     let resp = child.add(
         egui::TextEdit::singleline(text)
+            // the id it was given: `field_frame` asks for the keyboard by it
+            .id(id)
             // no box of its own: `field_frame` draws it; the text keeps
             // the field's inset
             .frame(egui::Frame::NONE.inner_margin(egui::epaint::Margin::symmetric(4, 2)))
