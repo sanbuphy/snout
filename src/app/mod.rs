@@ -2082,9 +2082,36 @@ fn shown_path_from(home: Option<&Path>, p: &Path, max: usize) -> String {
     shorten(&s, max)
 }
 
-fn shown_path(p: &Path) -> String {
+/// What a scan that reads nothing is waiting for: the folders its walkers
+/// are in, as the window shows paths — one by name, more as the first of
+/// them and how many more. A scan of the home folder is held by macOS on
+/// Documents, on the Desktop and on Downloads at once; the one folder they
+/// have in common would say no more than the home folder itself.
+fn waiting_on_from(home: Option<&Path>, busy: &[PathBuf]) -> Option<String> {
+    let mut busy: Vec<&Path> = busy.iter().map(PathBuf::as_path).collect();
+    busy.sort_unstable();
+    busy.dedup();
+    // the one nearest the top is named first
+    busy.sort_by_key(|p| p.components().count());
+    // and a folder with another of them above it says nothing that one did not
+    let mut kept: Vec<&Path> = Vec::new();
+    for p in &busy {
+        if kept.iter().all(|k| !p.starts_with(k)) {
+            kept.push(p);
+        }
+    }
+    let mut text = shown_path_from(home, kept.first()?, 64);
+    match kept.len() - 1 {
+        0 => {}
+        1 => text.push_str(" and 1 other folder"),
+        n => text.push_str(&format!(" and {n} other folders")),
+    }
+    Some(text)
+}
+
+fn waiting_on(busy: &[PathBuf]) -> Option<String> {
     let home = std::env::var_os("HOME");
-    shown_path_from(home.as_deref().map(Path::new), p, 64)
+    waiting_on_from(home.as_deref().map(Path::new), busy)
 }
 
 fn is_under(nodes: &scan::Nodes, node: Option<u32>, ancestor: u32) -> bool {
@@ -3453,18 +3480,11 @@ impl App {
         (waited >= self.wait_show).then_some(waited)
     }
 
-    /// What the scans are reading now, for the status bar: the one folder
-    /// they are all in, as the window shows paths.
+    /// What the scans are reading now, for the status bar — `waiting_on`
+    /// says it.
     fn scan_waiting_on(&self) -> Option<String> {
-        let mut busy: Vec<PathBuf> = self.scanners.values().flat_map(|h| h.busy()).collect();
-        let first = busy.pop()?;
-        let mut common = first;
-        for p in &busy {
-            while !p.starts_with(&common) {
-                common = common.parent()?.to_path_buf();
-            }
-        }
-        Some(shown_path(&common))
+        let busy: Vec<PathBuf> = self.scanners.values().flat_map(|h| h.busy()).collect();
+        waiting_on(&busy)
     }
 
     /// Stop the scans that `pick` chooses, before they are done. What was
@@ -3832,6 +3852,43 @@ mod tests {
         assert_eq!(
             shown_path_from(home, Path::new("/home/sam/Documents/Long Folder Name"), 20),
             "~/Documents/Long Fo…"
+        );
+    }
+
+    #[test]
+    fn a_waiting_scan_is_said_to_wait_for_the_folders_it_is_in() {
+        // a home folder, as the window shows one
+        let x = Path::new("/Users").join("x");
+        let home = Some(x.as_path());
+        let said = |paths: &[&str]| {
+            let busy: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+            waiting_on_from(home, &busy)
+        };
+        assert_eq!(said(&[]), None);
+        assert_eq!(said(&["/Users/x/Documents"]), Some("~/Documents".into()));
+        // a scan of the home folder: all three at once, in whatever order
+        assert_eq!(
+            said(&[
+                "/Users/x/Downloads",
+                "/Users/x/Desktop",
+                "/Users/x/Documents"
+            ]),
+            Some("~/Desktop and 2 other folders".into())
+        );
+        // the first of them by name, whichever came first
+        assert_eq!(
+            said(&["/Volumes/This", "/Volumes/That"]),
+            Some("/Volumes/That and 1 other folder".into())
+        );
+        // read by two scans, a folder is one; under another of them, it says
+        // nothing that one did not
+        assert_eq!(
+            said(&["/Volumes/Disk/a", "/Volumes/Disk/a"]),
+            Some("/Volumes/Disk/a".into())
+        );
+        assert_eq!(
+            said(&["/Volumes/Disk/a/b", "/Volumes/Disk"]),
+            Some("/Volumes/Disk".into())
         );
     }
 

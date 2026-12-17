@@ -12,14 +12,13 @@ every one:
 
 ## Unit tests
 
-`cargo test --release` runs the 94 tests that live next to the code they
+`cargo test --release` runs the 95 tests that live next to the code they
 test, in the same file, under `#[cfg(test)]`: the treemap, the scanner's tree
 and its batching, the layout, the file types, the demo disk, the themes. Most
-of them need
-no disk at all — the tree is built in memory — and all but ten (the
-`getattrlistbulk` parser's six and the fast scanner's four, which are macOS
-only) run on any system. One reads
-the system font, and skips itself where there is none to read.
+of them need no disk at all — the tree is built in memory — and all but ten
+(the `getattrlistbulk` parser's six and the fast scanner's four, which are
+macOS only) run on any system. One reads the system font, and skips itself
+where there is none to read.
 
 A new rule in the code deserves a test beside it that would fail without the
 rule.
