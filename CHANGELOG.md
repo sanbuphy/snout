@@ -44,8 +44,8 @@ memory, to try snout on.
   its Favorites lead into it. For trying snout out, and for every picture in
   this repository: a recording or a screenshot of the demo disk cannot show
   anyone's files.
-- **The README shows the features in motion.** Six animated pictures and seventeen
-  stills, all recordings of the real interface on the demo disk.
+- **The README shows the features in motion.** Six animated pictures and
+  eight stills, all recordings of the real interface on the demo disk.
   `snout --showcase SCENE --demo` replays one feature in a window, with a
   pointer, click rings and key caps of its own; `scripts/make-pictures.py`
   records that window, and nothing else on screen. None of it is in the way
@@ -302,12 +302,14 @@ memory, to try snout on.
 - **`url` 2.5.9**, where a nested `blob:` URL overflowed the stack of
   `Url::origin()`
   ([RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592)).
-  It comes with egui. `cargo deny` found it — and three yanked versions,
-  moved on from since: `yoke-derive` 0.8.4, `owned_ttf_parser` 0.25.3 (with
-  `ab_glyph` 0.2.33, which is built for it) and `pin-project-lite` 0.2.19.
-  The one advisory that stayed open — `ttf-parser`, which no one maintains
-  ([#6](https://github.com/sanbuphy/snout/issues/6)) — left with egui
-  0.38; nothing is excepted in `deny.toml` now.
+  It comes with egui. `cargo deny` found it — and three yanked versions the
+  lock file held: `yoke-derive` 0.8.3, `owned_ttf_parser` 0.25.1 (with
+  `ab_glyph` 0.2.32, which is built for it) and `pin-project-lite` 0.2.17.
+  They moved on to 0.8.4, 0.25.3 (with `ab_glyph` 0.2.33) and 0.2.19, none
+  of them yanked. `owned_ttf_parser` and `ab_glyph` have since left with
+  egui 0.38 — as has the one advisory that stayed open, `ttf-parser`, which
+  no one maintains ([#6](https://github.com/sanbuphy/snout/issues/6));
+  nothing is excepted in `deny.toml` now.
 
 ## [0.2.3] — 2026-12-16
 
