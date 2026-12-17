@@ -201,6 +201,17 @@ All notable changes to snout are documented here. The format follows
 
 ### Fixed
 
+- **`←` took the keyboard off the map when the window was not the key
+  one.** The map keeps the arrow keys to itself with a filter it hands the
+  interface library — but it handed it over only while the map reported
+  having the focus, which the library defines as *the widget has the
+  focus and the window has the keyboard*. In a window without the
+  keyboard the filter never came, and `←` moved the focus on to the
+  sidebar, which takes the keyboard off the map. Nobody types into a
+  window that is not key, so no one met it but the self-test, which hands
+  its keys to its own window whoever is in front: whenever another app was
+  in front, its own `←` failed. The filter follows the library's focus
+  alone now.
 - **The sizes' digits did not line up on a Mac whose system font could
   not be read**, where the embedded Inter takes over: its digits are
   proportional in the file, whatever a comment there said. They are made

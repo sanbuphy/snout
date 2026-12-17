@@ -35,7 +35,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     // the map is the widget Tab brings the keyboard to (`App::offer_map`);
     // while it has it, Tab and the arrow keys are its own
     app.map_id = Some(resp.id);
-    if resp.has_focus() {
+    // It is egui's focus that counts, not `resp.has_focus()`: that is false
+    // while the window is not the key one — as when a check hands keys to a
+    // window that is not in front — and egui would then walk the focus off
+    // the map on `←`, to the sidebar
+    if ui.memory(|m| m.has_focus(resp.id)) {
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 resp.id,
