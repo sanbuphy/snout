@@ -20,7 +20,7 @@ use eframe::egui;
 use egui::{PointerButton, Pos2, Rect, Shape, Stroke, Vec2};
 
 use super::selftest::{cell_point, now_ms, root_under_temp, take_back, FileId};
-use super::{App, ListSort, ListState, Options};
+use super::{App, ListKeys, ListSort, ListState, Options};
 use crate::gfx;
 use crate::kind::Kind;
 use crate::theme;
@@ -169,6 +169,13 @@ fn stills() -> &'static [Still] {
             set: list,
         },
         Still {
+            name: "dark-list-keys",
+            theme: DARK,
+            style: SYSTEM,
+            prepare: |_| {},
+            set: list_keys,
+        },
+        Still {
             name: "light-overview",
             theme: LIGHT,
             style: SYSTEM,
@@ -188,6 +195,13 @@ fn stills() -> &'static [Still] {
             style: SYSTEM,
             prepare: |_| {},
             set: list,
+        },
+        Still {
+            name: "light-list-keys",
+            theme: LIGHT,
+            style: SYSTEM,
+            prepare: |_| {},
+            set: list_keys,
         },
         Still {
             name: "dark-ocean",
@@ -292,6 +306,16 @@ fn trash_dialog(app: &mut App) {
 
 fn list(app: &mut App) {
     app.list_view = folder_with_most_files(app).map(ListState::new);
+}
+
+/// The Contents window from the keyboard: the keyboard on its third row,
+/// lit.
+fn list_keys(app: &mut App) {
+    list(app);
+    if let Some(l) = app.list_view.as_mut() {
+        l.keys = ListKeys::Rows;
+        l.on = Some(2);
+    }
 }
 
 /// What a scene plays on: the demo disk, or a tree given on the command line.

@@ -41,8 +41,8 @@ the one the keyboard is on, wherever the pointer is.
 The merged small items and the free space are not stopped at: there is
 nothing to act on in them. Everything the `…` menu does is in the menu
 bar's **View** menu too, which the keyboard reaches as it does any Mac
-menu. The Contents window still takes the mouse — [#8](https://github.com/sanbuphy/snout/issues/8) is where
-that is tracked. In a text field the arrow keys are the field's own.
+menu. The Contents window has keys of its own — [the contents
+browser](#the-contents-browser). In a text field the arrow keys are the field's own.
 
 ## Dialogs
 
@@ -117,12 +117,29 @@ which reads the location in again here.
 
 ## The contents browser
 
+The Contents window can be used without a mouse. Nothing is lit when it
+opens; the first `↓` or `Tab` brings the keyboard to its rows, and from then
+on one thing in it is lit at a time — a row, a sort header or *Back* — and
+the keys act on what is lit.
+
 | Do this | With |
 |---|---|
 | Open it | `⌘2` with the pointer or the keyboard on a folder, or right-click it → **List contents…** |
-| Sort | click the **Name** or the **Size** header; again to reverse |
-| Filter | type in **Filter** |
-| Go into a folder | click its row |
-| Come back out | **Back** |
-| See the folder on the map alone | **Locate in Map** |
+| Bring the keyboard to its rows | `↓` lights the first row, `↑` the last, `Tab` the first |
+| Walk the rows | `↓` `↑`, a row at a time. At either end the keyboard stays, and the list scrolls after it |
+| Go into the lit folder | `Enter`: the map goes in too, and the folder's first row is lit |
+| Mark the lit file on the map | `Enter`: the map goes to its folder and marks it |
+| Sort by name or by size | `Tab` until **Name** or **Size** is lit, then `Enter`. By size is largest first; `Enter` again reverses it. The keyboard stays on its row |
+| Come back out | `Tab` until **Back** is lit, then `Enter`: the keyboard is on the folder's row again |
+| Filter | `⌘F`, then type. `↓` or `Enter` leaves the filter for the rows; `Tab` goes on to the headers |
+| Clear the filter | `Esc` in the filter: the filter is emptied and the window stays |
+| Act on the lit row | `Space`, `⌘⌫`, `⌘C`, `⌥⌘C`, `⇧⌘R`, `⌘2`, `⌃⏎` — as on a ringed cell |
+| With the pointer | click a row, a header, **Back** or **Locate in Map**; click **Name** or **Size** to sort; type in **Filter** |
 | Close it | `Esc` |
+
+`Tab` walks round the window — rows, **Name**, **Size**, *Back* — and `⇧Tab`
+walks back; *Back* is passed over while there is nowhere to go back to, and
+the rows while a filter leaves none. `←` and `→` do nothing there, and no key
+reaches the map behind the window while it is open. A click takes the
+keyboard off the window: the next `↓` or `Tab` brings it back. `Esc` outside
+the filter closes the window at once, and nothing else moves.

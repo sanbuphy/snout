@@ -12,7 +12,7 @@ use crate::kind::Kind;
 use crate::theme::{self, metrics, num, palette_for, semibold, Palette};
 use crate::util::shorten;
 
-use super::{App, ListSort, ListState, MenuState};
+use super::{App, ListKeys, ListSort, ListState, MenuState};
 
 pub fn show(ctx: &egui::Context, app: &mut App) {
     let pal = palette_for(ctx.style().visuals.dark_mode);
@@ -155,6 +155,16 @@ fn subject(ui: &mut egui::Ui, pal: &Palette, n: &crate::scan::Node, path: &str) 
         });
 }
 
+/// The system's focus ring: a little outside the control the keyboard is
+/// on, off its border.
+fn focus_ring(ui: &egui::Ui, r: Rect, pal: &Palette) {
+    ui.painter().rect_stroke(
+        r.expand(3.0),
+        metrics::CORNER + 3.0,
+        Stroke::new(3.0_f32, pal.focus_ring),
+    );
+}
+
 /// The two buttons of a dialog, at the bottom right, as wide as the wider one.
 /// Returns (the way forward, Cancel).
 ///
@@ -200,16 +210,10 @@ fn buttons(
         })
         .inner;
     // the system's focus ring: outside the button, a little off its border
-    if let Some(r) = match on {
-        Some(true) => Some(yes.rect),
-        Some(false) => Some(no.rect),
-        None => None,
-    } {
-        ui.painter().rect_stroke(
-            r.expand(3.0),
-            metrics::CORNER + 3.0,
-            Stroke::new(3.0_f32, pal.focus_ring),
-        );
+    match on {
+        Some(true) => focus_ring(ui, yes.rect, pal),
+        Some(false) => focus_ring(ui, no.rect, pal),
+        None => {}
     }
     (yes, no)
 }
@@ -606,6 +610,15 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
 // ---------------------------------------------------------------------------
 // "Contents" list browser
 
+/// Clickable, and not a stop of the toolkit's own `Tab` order: the
+/// keyboard of this window is `ListKeys` — one thing lit at a time — never
+/// a focus nothing shows.
+const CLICK_NO_FOCUS: Sense = Sense {
+    click: true,
+    drag: false,
+    focusable: false,
+};
+
 /// The strip at the top of the Contents window: a close control where a
 /// window's traffic lights are, and the title in the middle of it.
 fn title_strip(ui: &mut egui::Ui, title: &str, pal: &Palette) -> bool {
@@ -614,7 +627,7 @@ fn title_strip(ui: &mut egui::Ui, title: &str, pal: &Palette) -> bool {
         Pos2::new(rect.left() + 8.0, rect.center().y),
         Vec2::splat(13.0),
     );
-    let resp = ui.interact(button, ui.id().with("close"), Sense::click());
+    let resp = ui.interact(button, ui.id().with("close"), CLICK_NO_FOCUS);
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
         p.circle_filled(button.center(), 6.5, Color32::from_rgb(0xFF, 0x5F, 0x57));
@@ -638,22 +651,38 @@ fn title_strip(ui: &mut egui::Ui, title: &str, pal: &Palette) -> bool {
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Close  (Esc)")
-        .clicked()
+        .clicked_by(egui::PointerButton::Primary)
+}
+
+/// A column header as it stands this frame.
+struct Header {
+    label: &'static str,
+    /// where the title starts — or, from the right edge in (`right`), ends
+    x: f32,
+    right: bool,
+    /// Some(ascending) while the table is sorted by this column
+    order: Option<bool>,
+    /// one the table can be sorted by: it takes the pointer's click and the
+    /// keyboard
+    sortable: bool,
+    /// the keyboard is on it
+    lit: bool,
 }
 
 /// A column header: its title, and the arrow of the column the table is
-/// sorted by (`order`: Some(true) ascending). `x` is where the title starts,
-/// or where it ends when `right` is set. Returns true when it was clicked.
-fn list_header(
-    ui: &mut egui::Ui,
-    row: Rect,
-    x: f32,
-    right: bool,
-    label: &'static str,
-    order: Option<bool>,
-    pal: &Palette,
-) -> bool {
-    let color = if order.is_some() {
+/// sorted by. Returns true when a sortable one was clicked.
+fn list_header(ui: &mut egui::Ui, row: Rect, h: Header, pal: &Palette) -> bool {
+    let Header {
+        label,
+        x,
+        right,
+        order,
+        sortable,
+        lit,
+    } = h;
+    let color = if lit {
+        pal.on_accent
+    } else if order.is_some() {
         pal.text
     } else {
         pal.text_weak
@@ -679,10 +708,21 @@ fn list_header(
         Vec2::new(w + 14.0, row.height()),
     );
     super::hit("list-sort", r);
-    let resp = ui.interact(r, ui.id().with(("list-sort", label)), Sense::click());
+    let resp = ui.interact(
+        r,
+        ui.id().with(("list-sort", label)),
+        if sortable {
+            CLICK_NO_FOCUS
+        } else {
+            Sense::hover()
+        },
+    );
+    let hovered = sortable && gfx::hovered(&resp);
     if ui.is_rect_visible(r) {
         let p = ui.painter_at(r);
-        if gfx::hovered(&resp) {
+        if lit {
+            p.rect_filled(r, 5.0, pal.accent);
+        } else if hovered {
             p.rect_filled(r, 5.0, gfx::quiet_fill(pal));
         }
         p.galley(
@@ -696,12 +736,17 @@ fn list_header(
                 arrow,
                 Pos2::new(r.right() - 7.5, r.center().y),
                 8.5,
-                pal.text,
+                color,
             );
         }
+        if lit {
+            focus_ring(ui, r, pal);
+        }
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    sortable
+        && resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked_by(egui::PointerButton::Primary)
 }
 
 /// The width kept for the Size and the % columns, from the right edge in.
@@ -718,7 +763,7 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     }
     let n = app.arena.nodes[node as usize].clone();
     let path = app.node_path(node);
-    let (mut filter, mut sort, nav_len) = {
+    let (mut filter, sort, nav_len) = {
         let l = app.list_view.as_ref().expect("checked above");
         (l.filter.clone(), l.sort, l.nav.len())
     };
@@ -728,14 +773,26 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         let l = app.list_view.as_mut().expect("checked above");
         l.rows(&app.arena, app.tree_version)
     };
+    // The keyboard's row, kept to the rows there are: a filter that leaves
+    // fewer drops it. A row the keyboard just moved to is scrolled after.
+    let (on, keys, follow, focus_filter) = {
+        let l = app.list_view.as_mut().expect("checked above");
+        if l.on.is_some_and(|i| i >= rows.len()) {
+            l.on = None;
+            l.keys = ListKeys::Nowhere;
+        }
+        let follow = std::mem::take(&mut l.follow);
+        (l.on, l.keys, follow, l.focus_filter)
+    };
 
     let mut open = true;
     let mut close = false;
     let mut back = false;
-    let mut go: Option<u32> = None;
     let mut locate = false;
     let mut clicked: Option<u32> = None;
     let mut menu: Option<MenuState> = None;
+    let mut sort_by: Option<ListKeys> = None;
+    let mut filter_id = None;
     let total = n.size.max(1);
     let title = format!("Contents of {}", shorten(&n.name, 36));
     let summary = format!(
@@ -801,14 +858,23 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                         Vec2::new(160.0, metrics::CONTROL),
                         gfx::Lead::Search,
                     );
-                    gfx::text_edit(ui, field.inner, id, &mut filter, "Filter");
+                    let resp = gfx::text_edit_tab_kept(ui, field.inner, id, &mut filter, "Filter");
+                    if focus_filter {
+                        // ⌘F: the keyboard goes to the window's own filter
+                        resp.request_focus();
+                    }
+                    filter_id = Some(resp.id);
                     if gfx::push_button_if(ui, "Locate in Map", Button::Regular, true, 0.0)
                         .clicked()
                     {
                         locate = true;
                     }
-                    if gfx::push_button_if(ui, "Back", Button::Regular, nav_len > 0, 0.0).clicked()
-                    {
+                    let back_button =
+                        gfx::push_button_if(ui, "Back", Button::Regular, nav_len > 0, 0.0);
+                    if keys == ListKeys::Back && nav_len > 0 {
+                        focus_ring(ui, back_button.rect, pal);
+                    }
+                    if back_button.clicked() {
                         back = true;
                     }
                 });
@@ -819,34 +885,49 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
             // column headers (click to sort): Name, then Size and % from the right edge in
             let w = ui.available_width();
             let (hrect, _) = ui.allocate_exact_size(Vec2::new(w, metrics::ROW), Sense::hover());
-            let by_size = sort != ListSort::Name;
             let by_name = list_header(
                 ui,
                 hrect,
-                hrect.left() + 24.0,
-                false,
-                "Name",
-                (sort == ListSort::Name).then_some(true),
+                Header {
+                    label: "Name",
+                    x: hrect.left() + 24.0,
+                    right: false,
+                    order: (sort == ListSort::Name).then_some(true),
+                    sortable: true,
+                    lit: keys == ListKeys::Name,
+                },
                 pal,
             );
-            let size_clicked = list_header(
+            let by_size = list_header(
                 ui,
                 hrect,
-                hrect.right() - COL_PCT - 12.0,
-                true,
-                "Size",
-                Some(by_size && sort == ListSort::SizeAsc),
+                Header {
+                    label: "Size",
+                    x: hrect.right() - COL_PCT - 12.0,
+                    right: true,
+                    order: Some(sort != ListSort::Name && sort == ListSort::SizeAsc),
+                    sortable: true,
+                    lit: keys == ListKeys::Size,
+                },
                 pal,
             );
-            list_header(ui, hrect, hrect.right() - 12.0, true, "%", None, pal);
-            if by_name && sort != ListSort::Name {
-                sort = ListSort::Name;
-            } else if size_clicked && by_size {
-                sort = if sort == ListSort::SizeDesc {
-                    ListSort::SizeAsc
-                } else {
-                    ListSort::SizeDesc
-                };
+            list_header(
+                ui,
+                hrect,
+                Header {
+                    label: "%",
+                    x: hrect.right() - 12.0,
+                    right: true,
+                    order: None,
+                    sortable: false,
+                    lit: false,
+                },
+                pal,
+            );
+            if by_name {
+                sort_by = Some(ListKeys::Name);
+            } else if by_size {
+                sort_by = Some(ListKeys::Size);
             }
             gfx::separator(ui);
 
@@ -857,128 +938,161 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
             };
             // the table stops short of the window's bottom edge
             let table_h = (ui.available_height() - 12.0).max(60.0);
+            let row_h = metrics::ROW;
+            super::hit(
+                "list-table",
+                Rect::from_min_size(ui.available_rect_before_wrap().min, Vec2::new(w, table_h)),
+            );
+            // Only the rows in view are laid out — as `ScrollArea::show_rows`
+            // does it, and with the view told apart, so that a row the keyboard
+            // moved to can be scrolled to before the rows are placed
             egui::ScrollArea::vertical()
                 .max_height(table_h)
                 .auto_shrink([false, false])
-                .show_rows(ui, metrics::ROW, rows.len(), |ui, range| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    for (i, &k) in rows[range].iter().enumerate() {
-                        let kn = &app.arena.nodes[k as usize];
-                        let (k_size, k_is_dir) = (kn.size, kn.is_dir);
-                        let kind = kind_of(kn);
-                        let (rect, resp) = ui.allocate_exact_size(
-                            Vec2::new(ui.available_width(), metrics::ROW),
-                            Sense::click(),
-                        );
-                        super::hit("list-row", rect);
-                        let selected = app.focus_node == Some(k);
-                        if ui.is_rect_visible(rect) {
-                            let p = ui.painter_at(rect);
-                            let hovered = gfx::hovered(&resp);
-                            if selected {
-                                p.rect_filled(rect, 5.0, pal.selected);
-                            } else if hovered {
-                                p.rect_filled(rect, 5.0, gfx::hover_fill(pal));
-                            } else if i % 2 == 1 {
-                                p.rect_filled(rect, 0.0, alt);
+                .show_viewport(ui, |ui, viewport| {
+                    ui.set_height(row_h * rows.len() as f32);
+                    if follow {
+                        if let Some(i) = on {
+                            let (top, bottom) = (i as f32 * row_h, (i + 1) as f32 * row_h);
+                            if top < viewport.min.y {
+                                ui.scroll_with_delta(Vec2::new(0.0, viewport.min.y - top));
+                            } else if bottom > viewport.max.y {
+                                ui.scroll_with_delta(Vec2::new(0.0, viewport.max.y - bottom));
                             }
-                            let fg = if selected { pal.on_accent } else { pal.text };
-                            let dim = if selected {
-                                pal.on_accent
-                            } else {
-                                pal.text_weak
-                            };
-                            let cy = rect.center().y;
-                            p.circle_filled(
-                                Pos2::new(rect.left() + 12.0, cy),
-                                3.5,
-                                if selected {
-                                    pal.on_accent
-                                } else {
-                                    pal.kind_color(kind)
-                                },
-                            );
-                            let size_g =
-                                gfx::text_galley(ui.ctx(), &human_size(k_size), &num_font, dim);
-                            let name_w = rect.width() - 38.0 - COL_SIZE - COL_PCT;
-                            let label = if k_is_dir {
-                                format!("{}/", kn.name)
-                            } else {
-                                kn.name.clone()
-                            };
-                            if let Some(g) = gfx::fit_text(
-                                ui.ctx(),
-                                &label,
-                                if k_is_dir {
-                                    dir_font.clone()
-                                } else {
-                                    name_font.clone()
-                                },
-                                fg,
-                                name_w,
-                            ) {
-                                p.galley(
-                                    Pos2::new(rect.left() + 24.0, cy - g.size().y / 2.0),
-                                    g,
-                                    fg,
-                                );
-                            }
-                            p.galley(
-                                Pos2::new(
-                                    rect.right() - COL_PCT - 12.0 - size_g.size().x,
-                                    cy - size_g.size().y / 2.0,
-                                ),
-                                size_g,
-                                dim,
-                            );
-                            let pct_g = gfx::text_galley(
-                                ui.ctx(),
-                                &format!("{:.1}%", k_size as f64 / total as f64 * 100.0),
-                                &num_font,
-                                dim,
-                            );
-                            p.galley(
-                                Pos2::new(
-                                    rect.right() - 12.0 - pct_g.size().x,
-                                    cy - pct_g.size().y / 2.0,
-                                ),
-                                pct_g,
-                                dim,
-                            );
-                            // share of the folder, as a thin bar under the row
-                            let bar_w =
-                                (rect.width() - 16.0) * (k_size as f64 / total as f64) as f32;
-                            if bar_w > 1.0 {
-                                let bar = Rect::from_min_size(
-                                    Pos2::new(rect.left() + 8.0, rect.bottom() - 2.0),
-                                    Vec2::new(bar_w.min(rect.width() - 16.0), 1.5),
-                                );
-                                p.rect_filled(
-                                    bar,
-                                    0.0,
-                                    if selected {
-                                        theme::white(140)
-                                    } else {
-                                        pal.kind_color(kind).linear_multiply(0.5)
-                                    },
-                                );
-                            }
-                        }
-                        let resp = if gfx::hovered(&resp) {
-                            resp.on_hover_text(app.node_path(k))
-                        } else {
-                            resp
-                        };
-                        if resp.clicked() {
-                            clicked = Some(k);
-                        }
-                        if resp.secondary_clicked() {
-                            menu = Some(MenuState {
-                                node: k,
-                                pos: gfx::hover_pos(&resp).unwrap_or(rect.center()),
-                            });
                         }
                     }
+                    let first = (viewport.min.y / row_h).floor() as usize;
+                    let last = (((viewport.max.y / row_h).ceil() as usize) + 1).min(rows.len());
+                    let first = first.min(last);
+                    let y_min = ui.max_rect().top() + first as f32 * row_h;
+                    let y_max = ui.max_rect().top() + last as f32 * row_h;
+                    let table = Rect::from_x_y_ranges(ui.max_rect().x_range(), y_min..=y_max);
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(table), |ui| {
+                        ui.skip_ahead_auto_ids(first);
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (i, &k) in rows[first..last].iter().enumerate() {
+                            let at = first + i;
+                            let kn = &app.arena.nodes[k as usize];
+                            let (k_size, k_is_dir) = (kn.size, kn.is_dir);
+                            let kind = kind_of(kn);
+                            let (rect, resp) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), metrics::ROW),
+                                CLICK_NO_FOCUS,
+                            );
+                            // the file located on the map, and the row the keyboard is on
+                            let lit = keys == ListKeys::Rows && on == Some(at);
+                            super::hit("list-row", rect);
+                            if lit {
+                                super::hit("list-row-lit", rect);
+                            }
+                            let selected = app.focus_node == Some(k);
+                            if ui.is_rect_visible(rect) {
+                                let p = ui.painter_at(rect);
+                                let hovered = gfx::hovered(&resp);
+                                if lit {
+                                    p.rect_filled(rect, 5.0, pal.accent);
+                                } else if selected {
+                                    p.rect_filled(rect, 5.0, pal.selected);
+                                } else if hovered {
+                                    p.rect_filled(rect, 5.0, gfx::hover_fill(pal));
+                                } else if at % 2 == 1 {
+                                    p.rect_filled(rect, 0.0, alt);
+                                }
+                                let hot = lit || selected;
+                                let fg = if hot { pal.on_accent } else { pal.text };
+                                let dim = if hot { pal.on_accent } else { pal.text_weak };
+                                let cy = rect.center().y;
+                                p.circle_filled(
+                                    Pos2::new(rect.left() + 12.0, cy),
+                                    3.5,
+                                    if hot {
+                                        pal.on_accent
+                                    } else {
+                                        pal.kind_color(kind)
+                                    },
+                                );
+                                let size_g =
+                                    gfx::text_galley(ui.ctx(), &human_size(k_size), &num_font, dim);
+                                let name_w = rect.width() - 38.0 - COL_SIZE - COL_PCT;
+                                let label = if k_is_dir {
+                                    format!("{}/", kn.name)
+                                } else {
+                                    kn.name.clone()
+                                };
+                                if let Some(g) = gfx::fit_text(
+                                    ui.ctx(),
+                                    &label,
+                                    if k_is_dir {
+                                        dir_font.clone()
+                                    } else {
+                                        name_font.clone()
+                                    },
+                                    fg,
+                                    name_w,
+                                ) {
+                                    p.galley(
+                                        Pos2::new(rect.left() + 24.0, cy - g.size().y / 2.0),
+                                        g,
+                                        fg,
+                                    );
+                                }
+                                p.galley(
+                                    Pos2::new(
+                                        rect.right() - COL_PCT - 12.0 - size_g.size().x,
+                                        cy - size_g.size().y / 2.0,
+                                    ),
+                                    size_g,
+                                    dim,
+                                );
+                                let pct_g = gfx::text_galley(
+                                    ui.ctx(),
+                                    &format!("{:.1}%", k_size as f64 / total as f64 * 100.0),
+                                    &num_font,
+                                    dim,
+                                );
+                                p.galley(
+                                    Pos2::new(
+                                        rect.right() - 12.0 - pct_g.size().x,
+                                        cy - pct_g.size().y / 2.0,
+                                    ),
+                                    pct_g,
+                                    dim,
+                                );
+                                // share of the folder, as a thin bar under the row
+                                let bar_w =
+                                    (rect.width() - 16.0) * (k_size as f64 / total as f64) as f32;
+                                if bar_w > 1.0 {
+                                    let bar = Rect::from_min_size(
+                                        Pos2::new(rect.left() + 8.0, rect.bottom() - 2.0),
+                                        Vec2::new(bar_w.min(rect.width() - 16.0), 1.5),
+                                    );
+                                    p.rect_filled(
+                                        bar,
+                                        0.0,
+                                        if hot {
+                                            theme::white(140)
+                                        } else {
+                                            pal.kind_color(kind).linear_multiply(0.5)
+                                        },
+                                    );
+                                }
+                            }
+                            let resp = if gfx::hovered(&resp) {
+                                resp.on_hover_text(app.node_path(k))
+                            } else {
+                                resp
+                            };
+                            if resp.clicked_by(egui::PointerButton::Primary) {
+                                clicked = Some(k);
+                            }
+                            if resp.secondary_clicked() {
+                                menu = Some(MenuState {
+                                    node: k,
+                                    pos: gfx::hover_pos(&resp).unwrap_or(rect.center()),
+                                });
+                            }
+                        }
+                    });
                 });
         });
 
@@ -988,17 +1102,24 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     }
     if let Some(k) = clicked {
         app.list_row_clicked(k);
+        app.list_unlit();
     }
     if let Some(l) = app.list_view.as_mut() {
-        l.filter = filter;
-        l.sort = sort;
-        if back {
-            go = l.nav.pop();
+        l.filter_id = filter_id;
+        l.focus_filter = false;
+        if filter != l.filter {
+            l.filter = filter;
+            // other rows are listed now: the keyboard stays on its entry
+            // while it is still among them
+            app.list_keep_lit();
         }
-        if let Some(g) = go {
-            l.node = g;
-            l.filter.clear();
-        }
+    }
+    if let Some(by) = sort_by {
+        app.list_sort(by);
+    }
+    if back {
+        app.list_back();
+        app.list_unlit();
     }
     if locate {
         app.list_view = None;

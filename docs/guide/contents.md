@@ -21,3 +21,16 @@ items it has.
 
 The order to begin with is largest first. Right-clicking a row gives the same
 menu as right-clicking it on the map.
+
+## From the keyboard
+
+![The Contents window with its third row lit: the keyboard is on it](../screenshots/dark-list-keys.png)
+
+The window can be used without a mouse. Nothing is lit when it opens; `↓` or
+`Tab` lights the first row, and `↓` `↑` walk the rows from there, the list
+scrolling after them. `Enter` on a lit folder goes into it — the map too —
+and on a file marks it on the map. `Tab` goes on to the headers, where `Enter`
+sorts, and to *Back*; `⌘F` brings the keyboard to the filter, which `↓`
+leaves again and `Esc` clears. The keys that act on a ringed cell act on the
+lit row: `Space`, `⌘⌫`, `⌘C`, `⇧⌘R` and the rest.
+[Keyboard and mouse](../reference/shortcuts#the-contents-browser) has every key.

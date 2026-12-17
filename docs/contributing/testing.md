@@ -45,10 +45,14 @@ confirmation dialogs, a real move-to-Trash, the contents browser, a rescan, the
 removal of a location and the themes of the options menu, and the keyboard over
 the map — `Tab`, the arrow keys, and `⌘⌫` with its dialog answered by keys:
 `Enter` for Cancel, `Tab` onto *Move to Trash*, `Enter` or `Space` to confirm;
-and the right-click menu — `⌃⏎`, `↓`, `Enter` — with `⌘2` and `⇧⌘R`.
-Off screen also the keys that act on what the pointer is over — `⌘↓`, `⌥⌘C`,
-`Space` — and `Esc` clearing the search. In a window it ends by closing the window as its red
-button does, and the run fails if the program is still going five seconds
+and the right-click menu — `⌃⏎`, `↓`, `Enter` — with `⌘2` and `⇧⌘R`; and
+the Contents window — `↓`, `↑`, `Tab`, `Enter` on a row, a header and
+*Back*, `⌘F` with a filter typed and `Esc` clearing it. Off screen also
+the keys that act on what the pointer is over — `⌘↓`, `⌥⌘C`, `Space` —
+and then `Esc` clearing the search, `Space` and `⌘⌫` on the list's lit
+row, the list scrolling after the keyboard, and a sort or a filter keeping
+the keyboard on its entry. In a window it ends by closing the window as its
+red button does, and the run fails if the program is still going five seconds
 later: closing the window is what makes snout leave nothing behind.
 
 One thing to know: every pass moves **two files of the throwaway tree** to your

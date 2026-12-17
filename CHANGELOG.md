@@ -31,7 +31,7 @@ All notable changes to snout are documented here. The format follows
   its Favorites lead into it. For trying snout out, and for every picture in
   this repository: a recording or a screenshot of the demo disk cannot show
   anyone's files.
-- **The README shows the features in motion.** Six animated pictures and fifteen
+- **The README shows the features in motion.** Six animated pictures and seventeen
   stills, all recordings of the real interface on the demo disk.
   `snout --showcase SCENE --demo` replays one feature in a window, with a
   pointer, click rings and key caps of its own; `scripts/make-pictures.py`
@@ -109,6 +109,18 @@ All notable changes to snout are documented here. The format follows
   [#7](https://github.com/sanbuphy/snout/issues/7); what it still left
   open, the Contents window, is
   [#8](https://github.com/sanbuphy/snout/issues/8).
+- **The Contents window from the keyboard.** `↓` and `↑` walk its rows and
+  light one at a time — the list scrolls after the keyboard — `Enter` goes
+  into the lit folder or marks the lit file on the map, `Tab` walks round
+  to the sort headers and *Back*, and `⌘F` gives the keyboard to the
+  window's own filter, which `↓`, `Enter` or `Tab` leave again and `Esc`
+  clears before it closes the window. `Space`, `⌘⌫`, `⌘C`, `⇧⌘R` and
+  `⌃⏎` act on the lit row, as on a ringed cell. A new sort or filter keeps
+  the keyboard on the entry it was on. That closes
+  [#8](https://github.com/sanbuphy/snout/issues/8): the map, the dialogs,
+  the right-click menu and the Contents window are all reached from the
+  keyboard now; what is left is in
+  [the accessibility page](https://sanbuphy.github.io/snout/reference/accessibility).
 - **`rust-version` in `Cargo.toml`: 1.92**, the oldest Rust that builds
   snout. CI builds the crate with exactly that version on every run, so a
   dependency that needs a newer one fails there, with the update that
@@ -130,6 +142,11 @@ All notable changes to snout are documented here. The format follows
 
 ### Fixed
 
+- **The Size header of the Contents window did nothing while the list was
+  sorted by name.** It sorts by size now — largest first — from whatever
+  order the list was in.
+- **`Esc` with a question over the Contents window closed both.** It cancels
+  the question, and only the question; the next `Esc` closes the window.
 - **`Space` with the keyboard on the map also clicked the cell under the
   pointer.** The interface library reports `Space` and `Enter` as a click
   on whatever widget has the focus — the map, once `Tab` brought the

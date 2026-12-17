@@ -316,7 +316,7 @@ pub struct MenuState {
     pub pos: egui::Pos2,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListSort {
     SizeDesc,
     SizeAsc,
@@ -330,10 +330,35 @@ pub struct ListState {
     pub nav: Vec<u32>,
     pub filter: String,
     pub sort: ListSort,
+    /// the row the keyboard is on — its index among the rows as shown —
+    /// and where else in the window the keyboard may be (`ListKeys`)
+    pub on: Option<usize>,
+    pub keys: ListKeys,
+    /// the keyboard moved the row: the list is to scroll after it
+    pub follow: bool,
+    /// the filter field is to take the keyboard (`⌘F`)
+    pub focus_filter: bool,
+    /// the filter field, once it has been drawn
+    pub filter_id: Option<egui::Id>,
     /// the rows as last sorted, and what they were made from: a folder of a
     /// hundred thousand entries is not to be sorted again on every frame the
     /// window stays open
     rows: ListRows,
+}
+
+/// Where the keyboard is in the Contents window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListKeys {
+    /// on nothing: the pointer opened the window, a filter changed the
+    /// rows, or the filter field has the keyboard
+    Nowhere,
+    /// a row — the one `ListState::on` names
+    Rows,
+    /// the headers to sort by
+    Name,
+    Size,
+    /// the *Back* button
+    Back,
 }
 
 #[derive(Default)]
@@ -354,6 +379,11 @@ impl ListState {
             nav: Vec::new(),
             filter: String::new(),
             sort: ListSort::SizeDesc,
+            on: None,
+            keys: ListKeys::Nowhere,
+            follow: false,
+            focus_filter: false,
+            filter_id: None,
             rows: ListRows::default(),
         }
     }
@@ -378,6 +408,11 @@ impl ListState {
             self.rows.shown_of = Some((self.filter.clone(), self.sort));
         }
         Arc::clone(&self.rows.shown)
+    }
+
+    /// The rows as last sorted — what the keyboard's row is an index into.
+    pub fn shown(&self) -> &[u32] {
+        &self.rows.shown
     }
 }
 
@@ -2414,17 +2449,45 @@ impl App {
             )
         });
         let alt = ctx.input(|i| i.modifiers.alt);
+        let shift = ctx.input(|i| i.modifiers.shift);
 
         if cmd_f {
-            self.focus_search = true;
+            if let Some(l) = self.list_view.as_mut() {
+                // the window's own filter, while the Contents window is open
+                l.focus_filter = true;
+            } else {
+                self.focus_search = true;
+            }
         }
         if sidebar {
             self.toggle_sidebar();
             ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::COMMAND, Key::S));
         }
-        // Esc closes the Contents window first, as it closes a sheet — and
-        // does only that: the map stays where it is
-        let closed_list = escape && self.list_view.is_some() && !menu_open;
+        // In the filter of the Contents window, Esc clears the filter first,
+        // as it does in the search field — the window closes on the next Esc
+        let in_list_filter =
+            self.list_view.is_some() && self.list_in_filter(ctx) && !menu_open && !modal;
+        if escape
+            && in_list_filter
+            && self
+                .list_view
+                .as_ref()
+                .is_some_and(|l| !l.filter.is_empty())
+        {
+            if let Some(l) = self.list_view.as_mut() {
+                l.filter.clear();
+                if let Some(id) = l.filter_id {
+                    // egui has just taken the field's focus away: given back
+                    ctx.memory_mut(|m| m.request_focus(id));
+                }
+            }
+            ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+            return;
+        }
+        // Esc closes the Contents window, as it closes a sheet — and does
+        // only that: the map stays where it is. Not while a question is up
+        // over it: that Esc answers the question, and nothing else
+        let closed_list = escape && self.list_view.is_some() && !menu_open && !modal;
         if closed_list {
             self.list_view = None;
             ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
@@ -2538,7 +2601,63 @@ impl App {
             {
                 self.go_forward();
             }
+            if in_list_filter && tab {
+                // Tab leaves the filter for the window's own order: on from
+                // its first row, back from its last stop
+                self.list_leave_filter(ctx);
+                self.list_tab(!shift);
+                ctx.input_mut(|i| {
+                    i.consume_key(Modifiers::NONE, Key::Tab);
+                    i.consume_key(Modifiers::SHIFT, Key::Tab);
+                });
+                return;
+            }
+            if in_list_filter && (plain_down || plain_up || enter) {
+                // Out of the filter, into the rows: ↓ and Enter from the top,
+                // ↑ from the bottom
+                self.list_leave_filter(ctx);
+                self.list_step(!plain_up);
+                ctx.input_mut(|i| {
+                    i.consume_key(Modifiers::NONE, Key::Enter);
+                    i.consume_key(Modifiers::NONE, Key::ArrowDown);
+                    i.consume_key(Modifiers::NONE, Key::ArrowUp);
+                });
+                return;
+            }
             return;
+        }
+        // The Contents window is the front one while it is open: the arrows
+        // walk its rows, lit one at a time; Tab brings the keyboard to them
+        // and goes on to the headers and *Back*; Enter takes what is lit.
+        if self.list_view.is_some() {
+            if plain_down || plain_up {
+                self.list_step(plain_down);
+                ctx.input_mut(|i| {
+                    i.consume_key(Modifiers::NONE, Key::ArrowDown);
+                    i.consume_key(Modifiers::NONE, Key::ArrowUp);
+                });
+                return;
+            }
+            if left || right {
+                // ← and → walk nothing in the window, and not the map behind it
+                ctx.input_mut(|i| {
+                    i.consume_key(Modifiers::NONE, Key::ArrowLeft);
+                    i.consume_key(Modifiers::NONE, Key::ArrowRight);
+                });
+                return;
+            }
+            if tab {
+                self.list_tab(!shift);
+                ctx.input_mut(|i| {
+                    i.consume_key(Modifiers::NONE, Key::Tab);
+                    i.consume_key(Modifiers::SHIFT, Key::Tab);
+                });
+                return;
+            }
+            if enter && self.list_choose() {
+                ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+                return;
+            }
         }
         // The keyboard over the map. Tab brings it — onto the cell the pointer
         // is over, or onto the largest item — and takes it away again; an
@@ -2757,6 +2876,186 @@ impl App {
         }
     }
 
+    /// `↑` and `↓` in the Contents window: on to the next row — from the top
+    /// for `↓` and from the bottom for `↑` where the keyboard was on none. At
+    /// either end it stays, as it does in the Finder.
+    fn list_step(&mut self, down: bool) {
+        let Some(l) = self.list_view.as_mut() else {
+            return;
+        };
+        let n = l.rows(&self.arena, self.tree_version).len();
+        if n == 0 {
+            return;
+        }
+        l.on = Some(match l.on {
+            None if down => 0,
+            None => n - 1,
+            Some(i) if down => (i + 1).min(n - 1),
+            Some(i) => i.saturating_sub(1),
+        });
+        l.keys = ListKeys::Rows;
+        l.follow = true;
+    }
+
+    /// `Tab` in the Contents window: from the rows on to the headers and
+    /// *Back*, and round to the rows again — past *Back* while there is
+    /// nowhere to go back to, and past the rows while a filter leaves none.
+    /// `⇧Tab` goes the other way.
+    fn list_tab(&mut self, forward: bool) {
+        let Some(l) = self.list_view.as_mut() else {
+            return;
+        };
+        let has_rows = !l.rows(&self.arena, self.tree_version).is_empty();
+        let mut stops = Vec::with_capacity(4);
+        if has_rows {
+            stops.push(ListKeys::Rows);
+        }
+        stops.push(ListKeys::Name);
+        stops.push(ListKeys::Size);
+        if !l.nav.is_empty() {
+            stops.push(ListKeys::Back);
+        }
+        let at = stops.iter().position(|s| *s == l.keys);
+        let next = match at {
+            None if forward => 0,
+            None => stops.len() - 1,
+            Some(i) => (i as isize + if forward { 1 } else { -1 }).rem_euclid(stops.len() as isize)
+                as usize,
+        };
+        l.keys = stops[next];
+        if l.keys == ListKeys::Rows && l.on.is_none() {
+            l.on = Some(0);
+            l.follow = true;
+        }
+    }
+
+    /// `Enter` in the Contents window: the row the keyboard is on — into a
+    /// folder, or a file marked on the map — or the header to sort by, or
+    /// *Back*. False where the keyboard is on none of them.
+    fn list_choose(&mut self) -> bool {
+        let Some(l) = self.list_view.as_mut() else {
+            return false;
+        };
+        match l.keys {
+            ListKeys::Rows => {
+                let Some(k) =
+                    l.on.and_then(|i| l.rows(&self.arena, self.tree_version).get(i).copied())
+                else {
+                    return false;
+                };
+                self.list_row_clicked(k);
+                if let Some(l) = self.list_view.as_mut() {
+                    if l.node == k {
+                        // a folder come into starts on its first row, as in the Finder
+                        l.on = Some(0);
+                        l.follow = true;
+                    }
+                }
+                true
+            }
+            ListKeys::Name => {
+                self.list_sort(ListKeys::Name);
+                true
+            }
+            ListKeys::Size => {
+                self.list_sort(ListKeys::Size);
+                true
+            }
+            ListKeys::Back => {
+                self.list_back();
+                true
+            }
+            ListKeys::Nowhere => false,
+        }
+    }
+
+    /// Sort the Contents window by a header, as clicking it does: by name,
+    /// or by size — largest first where the list was by name, and the other
+    /// way round where it was by size already.
+    fn list_sort(&mut self, by: ListKeys) {
+        let Some(l) = self.list_view.as_mut() else {
+            return;
+        };
+        l.sort = match by {
+            ListKeys::Name => ListSort::Name,
+            _ => match l.sort {
+                ListSort::SizeDesc => ListSort::SizeAsc,
+                _ => ListSort::SizeDesc,
+            },
+        };
+        // the keyboard stays on the entry it is on, wherever it has moved to
+        self.list_keep_lit();
+    }
+
+    /// The keyboard stays on the entry it is on — or was on, before it went
+    /// on to a header or to Back — wherever among the rows a new sort or
+    /// filter has moved it. On none where it is gone, and the keyboard was on
+    /// the rows.
+    fn list_keep_lit(&mut self) {
+        let Some(l) = self.list_view.as_mut() else {
+            return;
+        };
+        let lit = l.on.and_then(|i| l.shown().get(i).copied());
+        l.on = lit.and_then(|k| {
+            l.rows(&self.arena, self.tree_version)
+                .iter()
+                .position(|&x| x == k)
+        });
+        if l.on.is_none() && l.keys == ListKeys::Rows {
+            l.keys = ListKeys::Nowhere;
+        }
+    }
+
+    /// The pointer has acted in the Contents window: the keyboard is on
+    /// none of it until a key brings it back.
+    fn list_unlit(&mut self) {
+        if let Some(l) = self.list_view.as_mut() {
+            l.on = None;
+            l.keys = ListKeys::Nowhere;
+        }
+    }
+
+    /// The window's filter gives up the keyboard.
+    fn list_leave_filter(&mut self, ctx: &egui::Context) {
+        if let Some(id) = self.list_view.as_ref().and_then(|l| l.filter_id) {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+    }
+
+    /// *Back* in the Contents window: out of the folder, the keyboard on the
+    /// row it was come into by.
+    fn list_back(&mut self) {
+        let Some(l) = self.list_view.as_mut() else {
+            return;
+        };
+        let Some(from) = l.nav.pop() else {
+            return;
+        };
+        let left = l.node;
+        l.node = from;
+        l.filter.clear();
+        l.on = l
+            .rows(&self.arena, self.tree_version)
+            .iter()
+            .position(|&k| k == left);
+        l.keys = if l.on.is_some() {
+            ListKeys::Rows
+        } else {
+            ListKeys::Nowhere
+        };
+        l.follow = true;
+    }
+
+    /// The filter field of the Contents window has the keyboard — this
+    /// frame, or the one before: egui takes a field's focus away as soon as
+    /// Esc is pressed, before that key is read here.
+    fn list_in_filter(&self, ctx: &egui::Context) -> bool {
+        let Some(id) = self.list_view.as_ref().and_then(|l| l.filter_id) else {
+            return false;
+        };
+        ctx.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id))
+    }
+
     /// Enter, or the context menu walked to *Open*, on a file: it asks, and
     /// the keyboard starts on Open.
     fn ask_open_from_keyboard(&mut self, node: u32) {
@@ -2868,11 +3167,18 @@ impl App {
     /// only while the keyboard is not on the map — the cell under the
     /// pointer.
     fn key_target(&self) -> Option<u32> {
-        self.keyboard_node().or_else(|| {
-            self.hovered
-                .and_then(|h| self.cells.get(h))
-                .and_then(|c| c.node)
-        })
+        // the lit row of the Contents window first, while the keyboard is on it
+        self.list_view
+            .as_ref()
+            .filter(|l| l.keys == ListKeys::Rows)
+            .and_then(|l| l.on.and_then(|i| l.shown().get(i).copied()))
+            .filter(|&k| !self.arena.nodes[k as usize].dead)
+            .or_else(|| self.keyboard_node())
+            .or_else(|| {
+                self.hovered
+                    .and_then(|h| self.cells.get(h))
+                    .and_then(|c| c.node)
+            })
     }
 
     /// The keyboard's cell for the status bar: its name, its size and its

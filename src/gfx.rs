@@ -595,6 +595,30 @@ pub fn text_edit(
     text: &mut String,
     hint: &str,
 ) -> Response {
+    text_edit_built(ui, rect, id, text, hint, false)
+}
+
+/// The same editor with `Tab` kept out of the toolkit's own focus order:
+/// the window around the field reads that key itself and moves its own
+/// keyboard on.
+pub fn text_edit_tab_kept(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    id: egui::Id,
+    text: &mut String,
+    hint: &str,
+) -> Response {
+    text_edit_built(ui, rect, id, text, hint, true)
+}
+
+fn text_edit_built(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    id: egui::Id,
+    text: &mut String,
+    hint: &str,
+    keep_tab: bool,
+) -> Response {
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .id_salt(id)
@@ -614,7 +638,8 @@ pub fn text_edit(
                     .size(theme::size::BODY)
                     .color(palette_for(ui.visuals().dark_mode).text_faint),
             )
-            .vertical_align(egui::Align::Center),
+            .vertical_align(egui::Align::Center)
+            .lock_focus(keep_tab),
     );
     resp
 }

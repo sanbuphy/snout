@@ -214,7 +214,7 @@ greyed out: there is no such file to look at, to open, to show or to copy.
 | Menu bar | **snout** · **File** · **Edit** · **View** · **Window** · **Help** — the view options are in View too |
 | Open a file | double-click, or `Enter` with the pointer or the keyboard on it — it asks first |
 | Actions | right-click, or `⌃⏎` with the pointer or the keyboard on it: Quick Look, Open, Reveal in Finder, Copy, Copy path, Move to Trash… |
-| List what a folder holds | `⌘2` with the pointer or the keyboard on it |
+| List what a folder holds | `⌘2` with the pointer or the keyboard on it; then `↓` `↑` walk its rows, `Enter` goes in, `Tab` reaches sorting and *Back* |
 | Show it in the Finder | `⇧⌘R` with the pointer or the keyboard on it |
 | Move to the Trash | right-click → Move to Trash…, or `⌘⌫` with the pointer or the keyboard on it — it asks first |
 | Rescan | `⌘R` |
@@ -367,9 +367,9 @@ drop a folder on it and it says so.
 - **Without a mouse, or with VoiceOver?** Partly. The map can be walked from the
   keyboard — `Tab`, the arrow keys — the right-click menu opens with `⌃⏎`, and a
   file can be found, looked at, opened, listed, shown in the Finder and moved to
-  the Trash without a pointer; the Contents window still takes one. And the
-  window is an image snout draws, of which VoiceOver gets the text fields and
-  little else.
+  the Trash without a pointer, and the Contents window is walked from the
+  keyboard too. And the window is an image snout draws, of which VoiceOver gets
+  the text fields and little else.
   [Accessibility](https://sanbuphy.github.io/snout/reference/accessibility) says exactly
   what there is, and tracks the rest.
 

@@ -24,7 +24,7 @@ use crate::theme::Style;
 use crate::util::shorten;
 
 use super::layout::{self, Dir, Stop};
-use super::{App, ListState, RootStatus};
+use super::{App, ListKeys, ListSort, ListState, RootStatus};
 
 /// One piece of input on its way into a frame, and the keys held while it
 /// comes.
@@ -67,6 +67,14 @@ pub struct Selftest {
     /// (view before the last click, folder clicked): the click must move the view
     clicked: Option<(Option<u32>, u32)>,
     list_node: Option<u32>,
+    /// the folder whose rows the keyboard walks: the view it was opened
+    /// from, its rows, the folder row gone into and the file row reached
+    list_view0: Option<u32>,
+    list_total: usize,
+    list_dir: Option<u32>,
+    list_file: Option<u32>,
+    /// the entry that was the first row when the list was by size
+    list_first: Option<u32>,
     under_temp: bool,
     /// the file in the Trash, to put it back: its identity on disk, and the
     /// time the move happened between (epoch ms)
@@ -298,6 +306,81 @@ fn folder_for_menu(app: &App) -> Option<u32> {
         .copied()
 }
 
+/// A folder with rows to walk: a dozen to a few hundred entries, files among
+/// them and folders that hold something. The home folder's *Documents*
+/// where it is one, as on the demo disk; else the largest that is — the one
+/// whose cell on the map is sure to be a stop for the keyboard.
+fn folder_for_list(app: &App) -> Option<u32> {
+    let root = app.roots.first()?.node;
+    let mut seen = 0;
+    // (folder, its size, it is a Documents)
+    let mut best: Option<(u32, u64, bool)> = None;
+    let mut queue = std::collections::VecDeque::from([(root, 0usize)]);
+    while let Some((n, depth)) = queue.pop_front() {
+        seen += 1;
+        if seen > 20_000 {
+            break;
+        }
+        for c in app.arena.child_list(n) {
+            let k = &app.arena.nodes[c as usize];
+            if !k.is_dir {
+                continue;
+            }
+            let kids = app.arena.child_list(c);
+            let files = kids.iter().any(|&g| !app.arena.nodes[g as usize].is_dir);
+            let folders = kids.iter().any(|&g| {
+                let g = &app.arena.nodes[g as usize];
+                g.is_dir && g.first_child.is_some()
+            });
+            let documents = k.name == "Documents";
+            let better =
+                |size: u64, doc: bool| (documents && !doc) || (documents == doc && k.size > size);
+            if (12..=400).contains(&kids.len())
+                && files
+                && folders
+                && best.is_none_or(|(_, size, doc)| better(size, doc))
+            {
+                best = Some((c, k.size, documents));
+            }
+            if depth < 4 {
+                queue.push_back((c, depth + 1));
+            }
+        }
+    }
+    best.map(|(c, _, _)| c)
+}
+
+/// Whether the lit row is on screen — inside the table's rectangle, as a
+/// user sees it. The list scrolls after the keyboard in a short animation,
+/// so this is what a phase waits for before it looks for the row.
+fn list_lit_on_screen() -> bool {
+    matches!((super::hotspot("list-table", 0), super::hotspot("list-row-lit", 0)), (Some(t), Some(r)) if r.top() >= t.top() - 0.5 && r.bottom() <= t.bottom() + 0.5)
+}
+
+/// The keyboard's place in the Contents window: the row lit, where else in
+/// the window the keyboard is, how many rows there are, and how far *Back*
+/// goes.
+fn list_keys(app: &App) -> (Option<usize>, ListKeys, usize, usize) {
+    match app.list_view.as_ref() {
+        Some(l) => (l.on, l.keys, l.shown().len(), l.nav.len()),
+        None => (None, ListKeys::Nowhere, 0, 0),
+    }
+}
+
+/// The order the Contents window lists in: its sort, and the sizes down the
+/// list.
+fn list_sizes(app: &App) -> (Option<ListSort>, Vec<u64>) {
+    app.list_view.as_ref().map_or((None, Vec::new()), |l| {
+        (
+            Some(l.sort),
+            l.shown()
+                .iter()
+                .map(|&k| app.arena.nodes[k as usize].size)
+                .collect(),
+        )
+    })
+}
+
 /// A cell of the view other than the one the pointer is on — a folder
 /// where the view has one — big enough to aim at.
 fn another_cell(app: &App) -> Option<egui::Rect> {
@@ -500,6 +583,11 @@ impl Selftest {
             path: Vec::new(),
             clicked: None,
             list_node: None,
+            list_view0: None,
+            list_total: 0,
+            list_dir: None,
+            list_file: None,
+            list_first: None,
             under_temp: false,
             trash_facts: None,
             settled_at: None,
@@ -1534,6 +1622,213 @@ impl Selftest {
                         "menu for {:?}, keyboard {:?}",
                         app.menu.as_ref().map(|m| m.node),
                         app.keyboard_node()
+                    ),
+                );
+                self.bump();
+            }
+            // 136–148 (in a window only): the Contents window from the keyboard —
+            // ⌘2, ↓, ↑, Tab, Enter, ⌘F, a letter typed, Esc — pressed as the
+            // keyboard presses them
+            136 if self.wait(0.6) => {
+                let folder = folder_for_list(app);
+                self.list_node = folder;
+                if let Some(f) = folder {
+                    app.jump_to(f);
+                }
+                self.check(
+                    "a folder with rows to walk is on the map",
+                    folder.is_some(),
+                    "none",
+                );
+                self.bump();
+            }
+            137 if self.wait(0.8) && app.zoom.is_none() => {
+                self.list_view0 = app.current;
+                self.check(
+                    "the keyboard rests on that folder",
+                    self.list_node.is_some() && app.keyboard_node() == self.list_node,
+                    format!("keyboard {:?}", app.keyboard_node()),
+                );
+                self.check(
+                    "⌘2 is pressed on the keyboard",
+                    crate::platform::press_key(Key::Num2, true, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            138 if self.wait(0.7) => {
+                let (on, keys, rows, _) = list_keys(app);
+                self.list_total = rows;
+                self.check(
+                    "⌘2, pressed on the keyboard, lists the folder with nothing lit",
+                    app.list_view.as_ref().map(|l| l.node) == self.list_node
+                        && on.is_none()
+                        && keys == ListKeys::Nowhere
+                        && rows >= 12,
+                    format!(
+                        "list of {:?}, lit {on:?}, keys {keys:?}, {rows} rows",
+                        app.list_view.as_ref().map(|l| l.node)
+                    ),
+                );
+                self.check(
+                    "↓ is pressed on the keyboard",
+                    crate::platform::press_key(Key::Down, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            139 if self.wait(0.5) => {
+                let (on, keys, _, _) = list_keys(app);
+                self.check(
+                    "↓, pressed on the keyboard, lights the first row",
+                    on == Some(0) && keys == ListKeys::Rows,
+                    format!("lit {on:?}, keys {keys:?}"),
+                );
+                self.check(
+                    "↓ is pressed on the keyboard",
+                    crate::platform::press_key(Key::Down, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            140 if self.wait(0.5) => {
+                let (on, keys, _, _) = list_keys(app);
+                self.check(
+                    "and again: the row under it",
+                    on == Some(1) && keys == ListKeys::Rows,
+                    format!("lit {on:?}, keys {keys:?}"),
+                );
+                println!("[selftest] SHOT list-keys");
+                self.bump();
+            }
+            141 if self.wait(2.2) => {
+                self.check(
+                    "↑ is pressed on the keyboard",
+                    crate::platform::press_key(Key::Up, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            142 if self.wait(0.5) => {
+                let (on, _, _, _) = list_keys(app);
+                self.check(
+                    "↑, pressed on the keyboard, moves back up",
+                    on == Some(0),
+                    format!("lit {on:?}"),
+                );
+                self.check(
+                    "Tab is pressed on the keyboard",
+                    crate::platform::press_key(Key::Tab, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            143 if self.wait(0.5) => {
+                let (_, keys, _, _) = list_keys(app);
+                self.check(
+                    "Tab, pressed on the keyboard, goes on to the Name header",
+                    keys == ListKeys::Name,
+                    format!("keys {keys:?}"),
+                );
+                self.check(
+                    "Enter is pressed on the keyboard",
+                    crate::platform::press_key(Key::Enter, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            144 if self.wait(0.5) => {
+                let (_, _, rows, _) = list_keys(app);
+                let sorted = app.list_view.as_ref().is_some_and(|l| {
+                    let names: Vec<String> = l
+                        .shown()
+                        .iter()
+                        .map(|&k| app.arena.nodes[k as usize].name.to_lowercase())
+                        .collect();
+                    names.windows(2).all(|w| w[0] <= w[1]) && l.sort == ListSort::Name
+                });
+                self.check(
+                    "Enter, pressed on the keyboard, sorts by name",
+                    sorted && rows == self.list_total,
+                    format!(
+                        "{rows} rows, sort {:?}",
+                        app.list_view.as_ref().map(|l| l.sort)
+                    ),
+                );
+                self.check(
+                    "⌘F is pressed on the keyboard",
+                    crate::platform::press_key(Key::F, true, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            145 if self.wait(0.6) => {
+                let id = app.list_view.as_ref().and_then(|l| l.filter_id);
+                self.check(
+                    "⌘F, pressed on the keyboard, gives the window's filter the keyboard",
+                    id.is_some() && ctx.memory(|m| m.focused()) == id,
+                    format!("filter {id:?}, focus {:?}", ctx.memory(|m| m.focused())),
+                );
+                self.check(
+                    "the letter S is typed on the keyboard",
+                    crate::platform::press_key(Key::S, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            146 if self.wait(0.6) => {
+                let (_, _, rows, _) = list_keys(app);
+                let (filter, all) = match app.list_view.as_ref() {
+                    Some(l) => (
+                        l.filter.clone(),
+                        l.shown().iter().all(|&k| {
+                            app.arena.nodes[k as usize]
+                                .name
+                                .to_lowercase()
+                                .contains('s')
+                        }),
+                    ),
+                    None => (String::new(), false),
+                };
+                self.check(
+                    "a letter typed on the keyboard filters the rows",
+                    filter == "s" && all && rows >= 1 && rows < self.list_total,
+                    format!("filter {filter:?}, {rows} rows"),
+                );
+                self.check(
+                    "Esc is pressed on the keyboard",
+                    crate::platform::press_key(Key::Escape, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            147 if self.wait(0.6) => {
+                let id = app.list_view.as_ref().and_then(|l| l.filter_id);
+                let (_, _, rows, _) = list_keys(app);
+                self.check(
+                    "Esc, pressed on the keyboard, clears the filter first: the window stays, its rows back, the keyboard still in the filter",
+                    app.list_view.is_some()
+                        && app.list_view.as_ref().is_some_and(|l| l.filter.is_empty())
+                        && rows == self.list_total
+                        && id.is_some()
+                        && ctx.memory(|m| m.focused()) == id,
+                    format!("{rows} rows"),
+                );
+                self.check(
+                    "Esc is pressed on the keyboard",
+                    crate::platform::press_key(Key::Escape, false, false, false),
+                    "no window to send it to",
+                );
+                self.bump();
+            }
+            148 if self.wait(0.7) => {
+                self.check(
+                    "Esc, pressed once more, closes the window — and only the window",
+                    app.list_view.is_none() && app.current == self.list_view0,
+                    format!(
+                        "list {:?}, view {:?}",
+                        app.list_view.as_ref().map(|l| l.node),
+                        app.current
                     ),
                 );
                 self.mark = Instant::now();
@@ -3496,6 +3791,714 @@ impl Selftest {
                         app.keyboard_node()
                     ),
                 );
+                // 92–130: the Contents window from the keyboard — ⌘2, ↓, ↑, Tab,
+                // ⇧Tab, Enter, ⌘F, Esc, Space and ⌘⌫ on the lit row
+                let folder = folder_for_list(app);
+                self.list_node = folder;
+                if let Some(f) = folder {
+                    println!("[selftest] VIEW onto the folder whose rows are to be walked");
+                    app.jump_to(f);
+                }
+                self.check(
+                    "a folder with rows to walk is on the map",
+                    folder.is_some(),
+                    "none",
+                );
+                self.bump();
+            }
+            // 92: the keyboard rests on it; ⌘2
+            92 if self.wait(0.8) && app.zoom.is_none() && self.queue.is_empty() => {
+                self.list_view0 = app.current;
+                self.check(
+                    "the keyboard rests on that folder",
+                    self.list_node.is_some() && app.keyboard_node() == self.list_node,
+                    format!("keyboard {:?}", app.keyboard_node()),
+                );
+                println!("[selftest] KEY ⌘2 (the keyboard's cell as a list, to walk)");
+                self.key_later(2, egui::Key::Num2, egui::Modifiers::COMMAND);
+                self.bump();
+            }
+            // 93: open, nothing lit; ↓
+            93 if self.wait(0.5) && self.queue.is_empty() => {
+                let (on, keys, rows, nav) = list_keys(app);
+                self.list_total = rows;
+                self.check(
+                    "⌘2 opens the Contents window with nothing lit",
+                    app.list_view.as_ref().map(|l| l.node) == self.list_node
+                        && on.is_none()
+                        && keys == ListKeys::Nowhere
+                        && rows >= 12
+                        && nav == 0,
+                    format!(
+                        "list of {:?}, lit {on:?}, keys {keys:?}, {rows} rows",
+                        app.list_view.as_ref().map(|l| l.node)
+                    ),
+                );
+                println!("[selftest] KEY ↓ (into the rows)");
+                self.list_walk(true, 1);
+                self.bump();
+            }
+            // 94: the first row lit — the map's own keyboard left where it
+            // was; ↓, ↓
+            94 if self.wait(0.3) && self.queue.is_empty() => {
+                let (on, keys, _, _) = list_keys(app);
+                self.check(
+                    "↓ lights the first row of the Contents window",
+                    on == Some(0) && keys == ListKeys::Rows,
+                    format!("lit {on:?}, keys {keys:?}"),
+                );
+                self.check(
+                    "the map's own keyboard stays where it was",
+                    app.keyboard_node() == self.list_node && app.current == self.list_view0,
+                    format!("keyboard {:?}, view {:?}", app.keyboard_node(), app.current),
+                );
+                println!("[selftest] KEY ↓, ↓ (down the rows)");
+                self.list_walk(true, 2);
+                self.bump();
+            }
+            // 95: two rows down; ↑
+            95 if self.wait(0.3) && self.queue.is_empty() => {
+                let (on, _, _, _) = list_keys(app);
+                self.check(
+                    "↓ moves down the rows, one at a time",
+                    on == Some(2),
+                    format!("lit {on:?}"),
+                );
+                println!("[selftest] KEY ↑");
+                self.list_walk(false, 1);
+                self.bump();
+            }
+            // 96: one row up; ↑, ↑ — past the top
+            96 if self.wait(0.3) && self.queue.is_empty() => {
+                let (on, _, _, _) = list_keys(app);
+                self.check(
+                    "↑ moves up, a row at a time",
+                    on == Some(1),
+                    format!("lit {on:?}"),
+                );
+                println!("[selftest] KEY ↑, ↑ (past the top)");
+                self.list_walk(false, 2);
+                self.bump();
+            }
+            // 97: still the first row: the keyboard does not leave the list at
+            // its top, and the keys that act on a cell act on the lit row
+            97 if self.wait(0.3) && self.queue.is_empty() => {
+                let (on, keys, _, nav) = list_keys(app);
+                let first = app
+                    .list_view
+                    .as_ref()
+                    .and_then(|l| l.shown().first().copied());
+                self.list_first = first;
+                self.check(
+                    "↑ stays on the first row at the top of the list",
+                    on == Some(0) && keys == ListKeys::Rows && nav == 0,
+                    format!("lit {on:?}, keys {keys:?}"),
+                );
+                self.check(
+                    "the keys that act on a cell act on the lit row",
+                    first.is_some() && app.key_target() == first,
+                    format!("{:?}, the first row {first:?}", app.key_target()),
+                );
+                println!("[selftest] KEY ←, → (in the window)");
+                self.key_later(2, egui::Key::ArrowLeft, none);
+                self.key_later(8, egui::Key::ArrowRight, none);
+                self.bump();
+            }
+            // 98: neither did anything; Tab
+            98 if self.wait(0.3) && self.queue.is_empty() => {
+                let (on, keys, _, nav) = list_keys(app);
+                self.check(
+                    "← and → do nothing in the window — and nothing to the map behind it",
+                    on == Some(0)
+                        && keys == ListKeys::Rows
+                        && nav == 0
+                        && app.keyboard_node() == self.list_node
+                        && app.current == self.list_view0,
+                    format!("lit {on:?}, keys {keys:?}, view {:?}", app.current),
+                );
+                println!("[selftest] KEY Tab (from the rows)");
+                self.key_later(2, egui::Key::Tab, none);
+                self.bump();
+            }
+            // 99: on the Name header; Enter
+            99 if self.wait(0.3) && self.queue.is_empty() => {
+                let (on, keys, _, _) = list_keys(app);
+                self.check(
+                    "Tab goes on from the rows to the Name header",
+                    keys == ListKeys::Name && on == Some(0),
+                    format!("lit {on:?}, keys {keys:?}"),
+                );
+                println!("[selftest] KEY Enter (on the Name header)");
+                self.key_later(2, egui::Key::Enter, none);
+                self.bump();
+            }
+            // 100: by name; Tab
+            100 if self.wait(0.3) && self.queue.is_empty() => {
+                let names: Vec<String> = app
+                    .list_view
+                    .as_ref()
+                    .map(|l| {
+                        l.shown()
+                            .iter()
+                            .map(|&k| app.arena.nodes[k as usize].name.to_lowercase())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.check(
+                    "Enter on the Name header sorts by name",
+                    names.len() >= 12
+                        && names.windows(2).all(|w| w[0] <= w[1])
+                        && app
+                            .list_view
+                            .as_ref()
+                            .is_some_and(|l| l.sort == ListSort::Name),
+                    format!("{} rows", names.len()),
+                );
+                println!("[selftest] KEY Tab (on to the Size header)");
+                self.key_later(2, egui::Key::Tab, none);
+                self.bump();
+            }
+            // 101: on the Size header — one a click on did nothing while the
+            // list was by name; Enter
+            101 if self.wait(0.3) && self.queue.is_empty() => {
+                let (on, keys, _, _) = list_keys(app);
+                let row = self.list_row_of(app, self.list_first);
+                self.check(
+                    "Tab goes on to the Size header — the entry the keyboard was on still its own, wherever the new order has moved it",
+                    keys == ListKeys::Size && row.is_some() && on == row,
+                    format!("lit {on:?}, the entry's row {row:?}, keys {keys:?}"),
+                );
+                println!("[selftest] KEY Enter (on the Size header)");
+                self.key_later(2, egui::Key::Enter, none);
+                self.bump();
+            }
+            // 102: largest first; Enter
+            102 if self.wait(0.3) && self.queue.is_empty() => {
+                let (sort, sizes) = list_sizes(app);
+                self.check(
+                    "Enter on the Size header sorts by size — from a list by name too — largest first",
+                    sort == Some(ListSort::SizeDesc) && sizes.windows(2).all(|w| w[0] >= w[1]),
+                    format!("sort {sort:?}"),
+                );
+                println!("[selftest] KEY Enter (on the Size header again)");
+                self.key_later(2, egui::Key::Enter, none);
+                self.bump();
+            }
+            // 103: smallest first; Enter
+            103 if self.wait(0.3) && self.queue.is_empty() => {
+                let (sort, sizes) = list_sizes(app);
+                self.check(
+                    "Enter on it again turns the order round: smallest first",
+                    sort == Some(ListSort::SizeAsc) && sizes.windows(2).all(|w| w[0] <= w[1]),
+                    format!("sort {sort:?}"),
+                );
+                println!("[selftest] KEY Enter (once more)");
+                self.key_later(2, egui::Key::Enter, none);
+                self.bump();
+            }
+            // 104: largest first again; Tab
+            104 if self.wait(0.3) && self.queue.is_empty() => {
+                let (sort, sizes) = list_sizes(app);
+                self.check(
+                    "and once more: largest first",
+                    sort == Some(ListSort::SizeDesc) && sizes.windows(2).all(|w| w[0] >= w[1]),
+                    format!("sort {sort:?}"),
+                );
+                println!("[selftest] KEY Tab (past Back: nowhere to go back to)");
+                self.key_later(2, egui::Key::Tab, none);
+                self.bump();
+            }
+            // 105: on the rows again; ⇧Tab
+            105 if self.wait(0.3) && self.queue.is_empty() => {
+                let (on, keys, _, nav) = list_keys(app);
+                self.check(
+                    "Tab passes over Back while there is nowhere to go back to, on to the rows",
+                    keys == ListKeys::Rows && on == Some(0) && nav == 0,
+                    format!("lit {on:?}, keys {keys:?}, {nav} back"),
+                );
+                println!("[selftest] KEY ⇧Tab (back the way it came)");
+                self.key_later(2, egui::Key::Tab, egui::Modifiers::SHIFT);
+                self.bump();
+            }
+            // 106: on the Size header again; ⇧Tab, ⇧Tab
+            106 if self.wait(0.3) && self.queue.is_empty() => {
+                let (_, keys, _, _) = list_keys(app);
+                self.check(
+                    "⇧Tab goes back onto the Size header",
+                    keys == ListKeys::Size,
+                    format!("keys {keys:?}"),
+                );
+                println!("[selftest] KEY ⇧Tab, ⇧Tab (past Name, onto the rows)");
+                self.key_later(2, egui::Key::Tab, egui::Modifiers::SHIFT);
+                self.key_later(10, egui::Key::Tab, egui::Modifiers::SHIFT);
+                self.bump();
+            }
+            // 107: on the rows; ↓ onto the first folder row with something in it
+            107 if self.wait(0.3) && self.queue.is_empty() => {
+                let (on, keys, _, _) = list_keys(app);
+                self.check(
+                    "⇧Tab goes back past Name onto the rows",
+                    keys == ListKeys::Rows && on == Some(0),
+                    format!("lit {on:?}, keys {keys:?}"),
+                );
+                let folder = app.list_view.as_ref().and_then(|l| {
+                    l.shown()
+                        .iter()
+                        .enumerate()
+                        .find(|(_, &k)| {
+                            let n = &app.arena.nodes[k as usize];
+                            n.is_dir && n.first_child.is_some()
+                        })
+                        .map(|(i, &k)| (i, k))
+                });
+                match folder {
+                    Some((i, k)) if i <= 60 => {
+                        self.list_dir = Some(k);
+                        println!(
+                            "[selftest] KEY ↓ ×{i} (onto the folder '{}')",
+                            app.arena.nodes[k as usize].name
+                        );
+                        self.list_walk(true, i);
+                    }
+                    other => self.check(
+                        "a folder with something in it is among the rows",
+                        false,
+                        format!("{other:?}"),
+                    ),
+                }
+                self.bump();
+            }
+            // 108: on it; Enter
+            108 if self.wait(0.3) && self.queue.is_empty() => {
+                let (on, _, _, _) = list_keys(app);
+                let row = self.list_row_of(app, self.list_dir);
+                self.check(
+                    "↓ brings the keyboard onto the folder row",
+                    on.is_some() && on == row,
+                    format!("lit {on:?}, the folder's row {row:?}"),
+                );
+                println!("[selftest] KEY Enter (on the folder row)");
+                self.key_later(2, egui::Key::Enter, none);
+                self.bump();
+            }
+            // 109: into it; ⇧Tab
+            109 if self.wait(0.6) && app.zoom.is_none() && self.queue.is_empty() => {
+                let (on, keys, _, nav) = list_keys(app);
+                self.check(
+                    "Enter on a folder row goes into it: the list shows it, on its first row, and the map goes in too",
+                    self.list_dir.is_some()
+                        && app.list_view.as_ref().map(|l| l.node) == self.list_dir
+                        && nav == 1
+                        && on == Some(0)
+                        && keys == ListKeys::Rows
+                        && app.current == self.list_dir,
+                    format!(
+                        "list of {:?}, lit {on:?}, {nav} back, view {:?}",
+                        app.list_view.as_ref().map(|l| l.node),
+                        app.current
+                    ),
+                );
+                println!("[selftest] KEY ⇧Tab (from the rows)");
+                self.key_later(2, egui::Key::Tab, egui::Modifiers::SHIFT);
+                self.bump();
+            }
+            // 110: on Back; Tab
+            110 if self.wait(0.3) && self.queue.is_empty() => {
+                let (_, keys, _, nav) = list_keys(app);
+                self.check(
+                    "⇧Tab from the rows goes back onto Back",
+                    keys == ListKeys::Back && nav == 1,
+                    format!("keys {keys:?}, {nav} back"),
+                );
+                println!("[selftest] KEY Tab (from Back)");
+                self.key_later(2, egui::Key::Tab, none);
+                self.bump();
+            }
+            // 111: round to the rows; Tab, Tab, Tab
+            111 if self.wait(0.3) && self.queue.is_empty() => {
+                let (on, keys, _, _) = list_keys(app);
+                self.check(
+                    "Tab from Back rounds to the rows",
+                    keys == ListKeys::Rows && on == Some(0),
+                    format!("lit {on:?}, keys {keys:?}"),
+                );
+                println!("[selftest] KEY Tab, Tab, Tab (Name, Size, Back)");
+                self.key_later(2, egui::Key::Tab, none);
+                self.key_later(10, egui::Key::Tab, none);
+                self.key_later(18, egui::Key::Tab, none);
+                self.bump();
+            }
+            // 112: on Back; Enter
+            112 if self.wait(0.4) && self.queue.is_empty() => {
+                let (_, keys, _, _) = list_keys(app);
+                self.check(
+                    "Tab walks round the window: rows, Name, Size, Back",
+                    keys == ListKeys::Back,
+                    format!("keys {keys:?}"),
+                );
+                println!("[selftest] KEY Enter (on Back)");
+                self.key_later(2, egui::Key::Enter, none);
+                self.bump();
+            }
+            // 113: out of the folder; ⌘F
+            113 if self.wait(0.5) && self.queue.is_empty() => {
+                let (on, keys, _, nav) = list_keys(app);
+                let row = self.list_row_of(app, self.list_dir);
+                self.check(
+                    "Enter on Back leaves the folder, the keyboard on the row it came in by",
+                    app.list_view.as_ref().map(|l| l.node) == self.list_node
+                        && nav == 0
+                        && keys == ListKeys::Rows
+                        && on.is_some()
+                        && on == row,
+                    format!(
+                        "list of {:?}, lit {on:?}, the folder's row {row:?}",
+                        app.list_view.as_ref().map(|l| l.node)
+                    ),
+                );
+                println!("[selftest] KEY ⌘F (the window's filter)");
+                self.key_later(2, egui::Key::F, egui::Modifiers::COMMAND);
+                self.bump();
+            }
+            // 114: the filter has the keyboard; type what nothing matches
+            114 if self.wait(0.4) && self.queue.is_empty() => {
+                let id = app.list_view.as_ref().and_then(|l| l.filter_id);
+                let focused = ctx.memory(|m| m.focused());
+                self.check(
+                    "⌘F gives the keyboard to the window's filter — not to the search field",
+                    id.is_some() && focused == id && !app.focus_search,
+                    format!("filter {id:?}, focus {focused:?}"),
+                );
+                println!("[selftest] TYPE \"zzqq\" into the filter");
+                self.after(2, egui::Event::Text("zzqq".into()));
+                self.bump();
+            }
+            // 115: nothing listed, nothing lit; Tab
+            115 if self.wait(0.4) && self.queue.is_empty() => {
+                let (on, keys, rows, _) = list_keys(app);
+                let filter = app.list_view.as_ref().map(|l| l.filter.clone());
+                self.check(
+                    "a filter nothing matches lists nothing, and lights nothing",
+                    filter.as_deref() == Some("zzqq")
+                        && rows == 0
+                        && on.is_none()
+                        && keys == ListKeys::Nowhere,
+                    format!("filter {filter:?}, {rows} rows, lit {on:?}, keys {keys:?}"),
+                );
+                println!("[selftest] KEY Tab (out of the filter)");
+                self.key_later(2, egui::Key::Tab, none);
+                self.bump();
+            }
+            // 116: on the Name header — there are no rows to stop at — and no
+            // hidden focus anywhere; ⇧Tab, ⌘F
+            116 if self.wait(0.3) && self.queue.is_empty() => {
+                let (_, keys, _, _) = list_keys(app);
+                let focused = ctx.memory(|m| m.focused());
+                self.check(
+                    "Tab leaves the filter for the window — past the rows there are none of, onto the Name header — and to no hidden focus",
+                    keys == ListKeys::Name && focused.is_none() && !app.typing(ctx),
+                    format!("keys {keys:?}, focus {focused:?}"),
+                );
+                println!("[selftest] KEY ⇧Tab, ⌘F (round to Back, and back into the filter)");
+                self.key_later(2, egui::Key::Tab, egui::Modifiers::SHIFT);
+                self.key_later(10, egui::Key::F, egui::Modifiers::COMMAND);
+                self.bump();
+            }
+            // 117: the filter has the keyboard again, its text kept; Esc
+            117 if self.wait(0.4) && self.queue.is_empty() => {
+                let id = app.list_view.as_ref().and_then(|l| l.filter_id);
+                let filter = app.list_view.as_ref().map(|l| l.filter.clone());
+                self.check(
+                    "⇧Tab from the first header goes back onto Size — past Back, which has nowhere to go; ⌘F brings the keyboard back to the filter, its text kept",
+                    list_keys(app).1 == ListKeys::Size
+                        && id.is_some()
+                        && ctx.memory(|m| m.focused()) == id
+                        && filter.as_deref() == Some("zzqq"),
+                    format!("keys {:?}, filter {filter:?}", list_keys(app).1),
+                );
+                println!(
+                    "[selftest] KEY Escape (in the filter: it clears the filter, the window stays)"
+                );
+                self.key_later(2, egui::Key::Escape, none);
+                self.bump();
+            }
+            // 118: cleared, the window open, the keyboard still in the filter;
+            // then the same text again, and Esc twice
+            118 if self.wait(0.3) && self.queue.is_empty() => {
+                let id = app.list_view.as_ref().and_then(|l| l.filter_id);
+                let (on, keys, rows, _) = list_keys(app);
+                let filter = app.list_view.as_ref().map(|l| l.filter.clone());
+                self.check(
+                    "Esc in the filter clears it first: the window stays, the rows are back, and the keyboard stays in the filter",
+                    filter.as_deref() == Some("")
+                        && rows == self.list_total
+                        && id.is_some()
+                        && ctx.memory(|m| m.focused()) == id,
+                    format!("filter {filter:?}, {rows} rows"),
+                );
+                self.check(
+                    "and lights nothing in the list: the row that was lit went with the filter that dropped it — the keyboard stays on Size",
+                    on.is_none() && keys == ListKeys::Size,
+                    format!("lit {on:?}, keys {keys:?}"),
+                );
+                println!("[selftest] TYPE \"zzqq\" into the filter; KEY Escape, Escape");
+                self.after(2, egui::Event::Text("zzqq".into()));
+                self.key_later(10, egui::Key::Escape, none);
+                self.key_later(20, egui::Key::Escape, none);
+                self.bump();
+            }
+            // 119: closed — the window, and only the window; onto the folder
+            // again, ⌘2
+            119 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "Esc in an empty filter closes the window — and only the window: the map keeps its place",
+                    app.list_view.is_none()
+                        && app.current == self.list_dir
+                        && ctx.memory(|m| m.focused()).is_none(),
+                    format!(
+                        "list {:?}, view {:?}",
+                        app.list_view.as_ref().map(|l| l.node),
+                        app.current
+                    ),
+                );
+                println!("[selftest] VIEW onto the folder again; KEY ⌘2");
+                if let Some(f) = self.list_node {
+                    app.jump_to(f);
+                }
+                self.key_later(6, egui::Key::Num2, egui::Modifiers::COMMAND);
+                self.bump();
+            }
+            // 120: listed again; ↓ onto the first file row — down past the
+            // rows that fit in the window, for the list to scroll after
+            120 if self.wait(0.8) && app.zoom.is_none() && self.queue.is_empty() => {
+                self.list_view0 = app.current;
+                let (_, _, rows, _) = list_keys(app);
+                let file = app.list_view.as_ref().and_then(|l| {
+                    l.shown()
+                        .iter()
+                        .enumerate()
+                        .find(|(_, &k)| !app.arena.nodes[k as usize].is_dir)
+                        .map(|(i, &k)| (i, k))
+                });
+                let listed = app.list_view.as_ref().map(|l| l.node) == self.list_node
+                    && rows == self.list_total;
+                self.check(
+                    "⌘2 lists the folder again",
+                    listed,
+                    format!(
+                        "list of {:?}, {rows} rows",
+                        app.list_view.as_ref().map(|l| l.node)
+                    ),
+                );
+                match file {
+                    Some((i, k)) if listed => {
+                        self.list_file = Some(k);
+                        println!(
+                            "[selftest] KEY ↓ ×{} (onto the file '{}')",
+                            i + 1,
+                            app.arena.nodes[k as usize].name
+                        );
+                        self.list_walk(true, i + 1);
+                    }
+                    _ => self.check("a file is among the rows", false, "none"),
+                }
+                self.bump();
+            }
+            // 121: on it, in view; Space
+            121 if self.wait(0.3)
+                && self.queue.is_empty()
+                && (self.wait(3.0) || list_lit_on_screen()) =>
+            {
+                let (on, keys, _, _) = list_keys(app);
+                let row = self.list_row_of(app, self.list_file);
+                self.check(
+                    "↓ brings the keyboard onto the file row",
+                    on.is_some() && on == row && keys == ListKeys::Rows,
+                    format!("lit {on:?}, the file's row {row:?}"),
+                );
+                self.check(
+                    "the keys that act on a cell act on the lit file",
+                    self.list_file.is_some() && app.key_target() == self.list_file,
+                    format!("{:?}", app.key_target()),
+                );
+                self.list_lit_in_view(
+                    "the lit row is kept in view: the list scrolls after the keyboard",
+                );
+                println!("[selftest] KEY Space (on the lit file)");
+                self.key_later(2, egui::Key::Space, none);
+                self.bump();
+            }
+            // 122: looked at — said, by a check; ⌘⌫
+            122 if self.wait(0.3) && self.queue.is_empty() => {
+                let status = app.status.as_ref().map(|(s, _)| s.as_str());
+                self.check(
+                    "Space looks at the lit file — which a check only says",
+                    status == Some("Quick Look"),
+                    format!("{status:?}"),
+                );
+                println!("[selftest] KEY ⌘⌫ (on the lit file)");
+                self.key_later(2, egui::Key::Backspace, egui::Modifiers::COMMAND);
+                self.bump();
+            }
+            // 123: asked, the keyboard on Cancel; Esc
+            123 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check(
+                    "⌘⌫ asks about the lit file, the keyboard on Cancel",
+                    app.confirm_trash == self.list_file && app.answer == Some(false),
+                    format!("about {:?}, on {:?}", app.confirm_trash, app.answer),
+                );
+                println!("[selftest] KEY Escape (Cancel)");
+                self.key_later(2, egui::Key::Escape, none);
+                self.bump();
+            }
+            // 124: the question gone, the window and its lit row still there;
+            // Enter
+            124 if self.wait(0.3) && self.queue.is_empty() => {
+                let (on, keys, _, _) = list_keys(app);
+                let row = self.list_row_of(app, self.list_file);
+                self.check(
+                    "Esc cancels the question — and only the question: the window stays, its row still lit",
+                    app.confirm_trash.is_none() && on.is_some() && on == row && keys == ListKeys::Rows,
+                    format!("lit {on:?}, keys {keys:?}"),
+                );
+                println!("[selftest] KEY Enter (on the file row)");
+                self.key_later(2, egui::Key::Enter, none);
+                self.bump();
+            }
+            // 125: marked on the map, which goes to its folder; the list where
+            // it was; ↓ past the end
+            125 if self.wait(0.4) && self.queue.is_empty() => {
+                let (on, keys, rows, _) = list_keys(app);
+                let row = self.list_row_of(app, self.list_file);
+                self.check(
+                    "Enter on a file row marks it on the map — which goes to its folder — and the list stays where it is",
+                    app.focus_node == self.list_file
+                        && app.list_view.as_ref().map(|l| l.node) == self.list_node
+                        && on == row
+                        && keys == ListKeys::Rows
+                        && app.current == self.list_node,
+                    format!(
+                        "marked {:?}, lit {on:?}, view {:?}",
+                        app.focus_node, app.current
+                    ),
+                );
+                let left = rows.saturating_sub(row.unwrap_or(0)) + 3;
+                println!("[selftest] KEY ↓ ×{left} (past the end of the list)");
+                self.list_walk(true, left);
+                self.bump();
+            }
+            // 126: still the last row: the keyboard does not leave the list at
+            // its end either; ↑ back onto the file row — up past the rows that
+            // fit in the window, for the list to scroll back after
+            126 if self.wait(0.4)
+                && self.queue.is_empty()
+                && (self.wait(3.0) || list_lit_on_screen()) =>
+            {
+                let (on, keys, rows, _) = list_keys(app);
+                self.check(
+                    "↓ stays on the last row at the end of the list",
+                    on == Some(rows - 1) && keys == ListKeys::Rows && rows >= 12,
+                    format!("lit {on:?} of {rows}"),
+                );
+                self.list_lit_in_view("the last row is kept in view");
+                let up = rows - 1 - self.list_row_of(app, self.list_file).unwrap_or(0);
+                println!("[selftest] KEY ↑ ×{up} (back up onto the file row)");
+                self.list_walk(false, up);
+                self.bump();
+            }
+            // 127: on the file again, in view; ⌘F, and its name typed
+            127 if self.wait(0.4)
+                && self.queue.is_empty()
+                && (self.wait(3.0) || list_lit_on_screen()) =>
+            {
+                let (on, keys, _, _) = list_keys(app);
+                let row = self.list_row_of(app, self.list_file);
+                self.check(
+                    "↑ brings the keyboard back up onto the file row",
+                    on.is_some() && on == row && keys == ListKeys::Rows,
+                    format!("lit {on:?}, the file's row {row:?}"),
+                );
+                self.list_lit_in_view("the list scrolls back up after it");
+                println!("[selftest] KEY ⌘F, and the file's name into the filter");
+                self.key_later(2, egui::Key::F, egui::Modifiers::COMMAND);
+                let name = self
+                    .list_file
+                    .map(|f| app.arena.nodes[f as usize].name.clone())
+                    .unwrap_or_default();
+                self.after(14, egui::Event::Text(name));
+                self.bump();
+            }
+            // 128: the rows are the name's matches, the lit file still among
+            // them — wherever it has moved to; ↓
+            128 if self.wait(0.5) && self.queue.is_empty() => {
+                let id = app.list_view.as_ref().and_then(|l| l.filter_id);
+                let (on, keys, rows, _) = list_keys(app);
+                let name = self
+                    .list_file
+                    .map(|f| app.arena.nodes[f as usize].name.clone())
+                    .unwrap_or_default();
+                let (filter, all) = match app.list_view.as_ref() {
+                    Some(l) => (
+                        l.filter.clone(),
+                        l.shown().iter().all(|&k| {
+                            app.arena.nodes[k as usize]
+                                .name
+                                .to_lowercase()
+                                .contains(&l.filter.to_lowercase())
+                        }),
+                    ),
+                    None => (String::new(), false),
+                };
+                let row = self.list_row_of(app, self.list_file);
+                self.check(
+                    "⌘F brings the keyboard to the filter, and a name typed there leaves its matches",
+                    filter == name
+                        && !name.is_empty()
+                        && all
+                        && rows >= 1
+                        && rows <= self.list_total
+                        && ctx.memory(|m| m.focused()) == id,
+                    format!("filter {filter:?}, {rows} rows"),
+                );
+                self.check(
+                    "the keyboard stays on its entry — the lit file, wherever among the matches it has moved to",
+                    self.list_file.is_some() && on.is_some() && on == row && keys == ListKeys::Rows,
+                    format!("lit {on:?}, the file's row {row:?}"),
+                );
+                println!("[selftest] KEY ↓ (out of the filter, into the rows)");
+                self.key_later(2, egui::Key::ArrowDown, none);
+                self.bump();
+            }
+            // 129: out of the filter, one row down; Esc
+            129 if self.wait(0.3) && self.queue.is_empty() => {
+                let id = app.list_view.as_ref().and_then(|l| l.filter_id);
+                let (on, keys, rows, _) = list_keys(app);
+                let was = self.list_row_of(app, self.list_file);
+                self.check(
+                    "↓ leaves the filter into the rows: on from the lit one",
+                    ctx.memory(|m| m.focused()) != id
+                        && keys == ListKeys::Rows
+                        && on == was.map(|w| (w + 1).min(rows - 1)),
+                    format!(
+                        "lit {on:?}, was {was:?} of {rows}, focus {:?}",
+                        ctx.memory(|m| m.focused())
+                    ),
+                );
+                println!("[selftest] KEY Escape (the keyboard in the rows, the filter full)");
+                self.key_later(2, egui::Key::Escape, none);
+                self.bump();
+            }
+            // 130: closed — from the rows Esc closes the window at once
+            130 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check(
+                    "Esc outside the filter closes the window at once — the map keeps its place",
+                    app.list_view.is_none() && app.current == self.list_node,
+                    format!(
+                        "list {:?}, view {:?}",
+                        app.list_view.as_ref().map(|l| l.node),
+                        app.current
+                    ),
+                );
                 self.conclude();
             }
             _ => {}
@@ -3578,6 +4581,38 @@ impl Selftest {
 
     fn key(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
         self.key_later(0, key, modifiers);
+    }
+
+    /// `n` presses of ↓ — or of ↑, the other way — one after the other, a
+    /// key down and up again two frames apart. (The queue counts each
+    /// entry's wait from when the one before it came due.)
+    fn list_walk(&mut self, down: bool, n: usize) {
+        let key = if down {
+            egui::Key::ArrowDown
+        } else {
+            egui::Key::ArrowUp
+        };
+        for _ in 0..n {
+            self.key_later(2, key, egui::Modifiers::NONE);
+        }
+    }
+
+    /// The row `node` is on among the rows the Contents window shows.
+    fn list_row_of(&self, app: &App, node: Option<u32>) -> Option<usize> {
+        node.and_then(|n| {
+            app.list_view
+                .as_ref()
+                .and_then(|l| l.shown().iter().position(|&k| k == n))
+        })
+    }
+
+    /// Whether the lit row is on screen, as `list_lit_on_screen` says.
+    fn list_lit_in_view(&mut self, name: &'static str) {
+        self.check(
+            name,
+            list_lit_on_screen(),
+            "the row is drawn outside the table's rectangle",
+        );
     }
 
     /// The same, after `frames` more frames.

@@ -37,15 +37,15 @@ starting on **Cancel**, never on the button that cannot be undone
 the key macOS gives the right-click, is walked with `↑` `↓` and answered
 with `Enter` — and each of its items names the key that does the same:
 `⌘2` for the list, `⇧⌘R` for the Finder
-([the menu](./shortcuts#the-right-click-menu)). All of it is checked by
-the self-test, off screen and in a window with the keys pressed.
+([the menu](./shortcuts#the-right-click-menu)). The Contents window is
+walked from the keyboard as well: `↓` `↑` move a lit row, `Enter` goes into
+the folder it names, `Tab` reaches its sort headers and *Back*, and `⌘F`
+its filter ([the contents browser](./shortcuts#the-contents-browser)). All
+of it is checked by the self-test, off screen and in a window with the keys
+pressed.
 
 What is still missing:
 
-- **The Contents window takes the mouse.** Its rows, its sort headers,
-  its filter and its *Back* are reached by the pointer only; `⌘2` opens
-  it and `Esc` closes it. That is
-  [#8](https://github.com/sanbuphy/snout/issues/8).
 - **No keyboard focus ring anywhere else.** The toolbar's buttons and the
   sidebar's rows are reached by the pointer; the text fields take the
   keyboard with a click or `⌘F`.
