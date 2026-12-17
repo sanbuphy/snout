@@ -38,7 +38,7 @@ features:
     link: /guide/clean-up
     linkText: Freeing space
   - title: Lightweight
-    details: One executable of about 10 MB, and nothing else. MIT — no account, no nag screen.
+    details: One executable of about 13 MB, and nothing else. MIT — no account, no nag screen.
     link: /guide/getting-started
     linkText: Install
 ---

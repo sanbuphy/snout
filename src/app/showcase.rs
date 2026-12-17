@@ -863,7 +863,7 @@ impl Showcase {
         let now = Instant::now();
         self.rings
             .retain(|(_, _, at)| (now - *at).as_secs_f32() < RING);
-        let pal = theme::palette_for(ctx.style().visuals.dark_mode);
+        let pal = theme::palette_for(ctx.global_style().visuals.dark_mode);
         let p = ctx.debug_painter();
         for (pos, button, at) in &self.rings {
             let k = (now - *at).as_secs_f32() / RING;
@@ -908,6 +908,7 @@ impl Showcase {
                     7.0,
                     pal.card.gamma_multiply(fade),
                     Stroke::new(1.0_f32, pal.border.gamma_multiply(fade)),
+                    egui::StrokeKind::Middle,
                 );
                 p.galley(
                     Pos2::new(rect.left() + 14.0, rect.center().y - g.size().y / 2.0),
@@ -920,15 +921,20 @@ impl Showcase {
 }
 
 impl eframe::App for Showcase {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.app.logic(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.advance() {
             gfx::set_demo_pointer(None);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
         gfx::set_demo_pointer(self.pointer);
-        self.app.ui(ctx);
+        self.app.ui(ui);
         self.app.dress();
+        let ctx = ui.ctx();
         self.draw(ctx);
         ctx.request_repaint();
     }

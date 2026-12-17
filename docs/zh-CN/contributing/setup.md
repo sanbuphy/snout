@@ -2,7 +2,7 @@
 
 ## 需要什么
 
-macOS，带 Xcode 或命令行工具；稳定的 Rust 工具链，1.92 或更高版本（[rustup](https://rustup.rs)）。
+macOS，带 Xcode 或命令行工具；稳定的 Rust 工具链，1.95 或更高版本（[rustup](https://rustup.rs)）。
 脚本要 Python 3。出图要 Pillow。文档站要 Node——仓库里只有它要 Node。
 
 snout 是一个 macOS 应用：在别的系统上还编译不了。
@@ -29,7 +29,7 @@ src/
   bulk/         vendored 的 getattrlistbulk 绑定（见 THIRD_PARTY_NOTICES.md）
   treemap.rs    squarified 树图
   platform.rs   系统知道的东西：强调色、外观、SF Symbols、窗口的工具栏条
-  fonts.rs      系统字体，按界面要的字重实例化
+  fonts.rs      系统字体：按界面用到的字重绘制，数字统一成一个宽度
   app/
     canvas.rs   地图：绘制、悬停、缩放动画
     layout.rs   一帧的格子，过小项的合并
@@ -70,24 +70,25 @@ docs/
 工作流跑的 action、文档站的构建工具是不是最新，各开一个 pull request；CI 像测任何
 改动一样测它。
 
-唯一的例外是界面用的 egui（`eframe`）。它的每一个小版本都会改 API，而界面就建在这些
-API 的细节上，所以它靠手工升级——该升到哪一步，记在
-[#2](https://github.com/sanbuphy/snout/issues/2) 里——在那之前 Dependabot 不碰它的大
-版本。当前版本内的补丁照常自己来。
+界面用的 egui（`eframe`）也不算例外：它的每一个小版本都会改 API，而界面就建在这些
+API 的细节上，所以 `Cargo.toml` 写明了界面建在哪个版本上，只有它的补丁版本会变成
+pull request。下一个小版本是一次手工迁移——上一次就是
+[#2](https://github.com/sanbuphy/snout/issues/2)，从 0.29 到 0.38——再做下一次之前，
+值得先读一读它的计划。
 
 文档站立在 VitePress 1.6 上，底下换成了 Vite 6，原因写在[这些页面](./docs)里。
 
-`Cargo.toml` 写明了能编译它的最老的 Rust（`rust-version`：1.92）。CI 每次都用这个
-版本原样编译一遍，哪个依赖需要更新的版本，就在那里连同带来它的更新一起失败。这个
-数字只手工改动，发布时写进说明。
+`Cargo.toml` 写明了能编译它的最老的 Rust（`rust-version`：1.95）。CI 每次都用这个
+版本原样编译一遍，哪个依赖需要更新的版本，就在那里连同带来它的更新一起失败——
+`parlance` 0.1.2 就会这样，所以锁文件里留着它的 0.1.1。这个数字只手工改动，发布时
+写进说明。
 
 CI 每次改动都用 `cargo deny check` 读一遍锁文件（本地运行：`cargo install cargo-deny`）：
 二进制链接到的每个 crate，许可证都在 `deny.toml` 的清单里——只收宽松的许可，不带任何
 copyleft 条款——并且来自 crates.io；没有一个在 [RustSec](https://rustsec.org) 的数据库里
-有未关闭的通告，也没有一个是作者已撤回的版本。唯一的例外连同原因写在那里，
-[#6](https://github.com/sanbuphy/snout/issues/6) 跟进它：`oxifont-subset` 和 egui 的
-文字光栅器用的字体解析器已无人维护。snout 自己的代码用 `read-fonts` 读字体——
-它是得到维护的继任者，也是那次迁移最终的落点。
+有未关闭的通告，也没有一个是作者已撤回的版本。没有例外：snout 用 `read-fonts` 读
+字体，egui 0.38 的文字引擎也带着它自己的 crate，锁文件里曾经带着的那个无人维护的
+解析器就这样没了（[#6](https://github.com/sanbuphy/snout/issues/6)）。
 
 ## 项目的规矩
 

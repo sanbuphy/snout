@@ -33,6 +33,11 @@ APP="$OUT/snout.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$(dirname "$APP")"
 cp "$BIN" "$APP/Contents/MacOS/snout"
+# The copy that ships carries no local symbols: an eighth of its size, and
+# nothing a user needs. What a panic says — the file and the line — is in the
+# code, not in the symbols; `-x` keeps the rest, which names a function in a
+# backtrace. The build itself keeps its symbols, for the one who made it.
+strip -x "$APP/Contents/MacOS/snout" 2>/dev/null || echo "note: strip skipped"
 
 # The app draws its own icon; iconutil packs the sizes into an .icns.
 ICONSET="$(mktemp -d)/snout.iconset"

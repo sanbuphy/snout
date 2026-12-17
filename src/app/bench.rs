@@ -7,8 +7,9 @@
 //! frame clock: what the interface thread costs while the scanner takes the
 //! other cores is a matter of scheduling, and only shows up there.
 //!
-//!   startup    building the app, and painting its first frame once the
-//!              system's colours and symbols are in
+//!   startup    building the app, waiting for the system's colours, symbols
+//!              and font, and then painting the first frame — the one the
+//!              window opens on
 //!   scan       how fast the tree is read, and what a frame costs meanwhile
 //!   view       the cells on screen once the whole tree is in
 //!   idle       frames that ask to be repainted when nothing changes (want 0)
@@ -108,6 +109,7 @@ pub fn windowed(opts: &super::Options) -> Result<(), eframe::Error> {
                 phase: 0,
                 settle: None,
                 ui: Ms::default(),
+                logic: 0.0,
                 gaps: Ms::default(),
                 at: Vec::new(),
                 label: String::new(),
@@ -125,6 +127,9 @@ struct InWindow {
     phase: u8,
     settle: Option<Instant>,
     ui: Ms,
+    /// the logic pass of the frame being drawn, in ms: the tree's batches
+    /// are applied there, so it is the interface's work as well
+    logic: f64,
     gaps: Ms,
     /// when each of those frames was, in milliseconds after launch
     at: Vec<f64>,
@@ -192,21 +197,28 @@ impl InWindow {
 }
 
 impl eframe::App for InWindow {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let t = Instant::now();
+        self.app.logic(ctx);
+        self.logic = t.elapsed().as_secs_f64() * 1000.0;
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let now = Instant::now();
         let since = super::since_launch(now);
         if let Some(last) = self.last {
             self.gaps.push((now - last).as_secs_f64() * 1000.0);
         }
         self.last = Some(now);
-        self.app.ui(ctx);
+        self.app.ui(ui);
         self.app.dress();
-        let ui = now.elapsed().as_secs_f64() * 1000.0;
+        let ctx = ui.ctx();
+        let ui = self.logic + now.elapsed().as_secs_f64() * 1000.0;
         self.ui.push(ui);
         self.at.push(since);
         let root = self.app.roots.first().map(|r| r.node);
         match self.phase {
-            // the window opens on its first finished frame; then the scan
+            // the window opens on its first frame, the one this is; then the scan
             0 if self.app.shown => {
                 // the theme as the app picks it, not as the system is set
                 let theme = if super::theme::is_dark(ctx, self.app.theme) {
@@ -218,11 +230,8 @@ impl eframe::App for InWindow {
                     "[bench] snout {} · in a window on screen · {theme} theme",
                     super::VERSION
                 );
-                // drawn while the window was still hidden: start-up, not scanning
-                let first = self.ui.0.iter().copied().fold(0.0, f64::max);
-                println!(
-                    "[bench] window opened at {since:.0} ms — the heaviest of the frames drawn before it was shown took {first:.1} ms of interface"
-                );
+                // no frame is drawn before the window opens (see `App::reveal`)
+                println!("[bench] window opened at {since:.0} ms, on its first frame");
                 self.label = "scan".into();
                 self.app.add_root(self.path.clone());
                 self.phase = 1;
@@ -283,6 +292,8 @@ pub fn offscreen(opts: &super::Options) -> ! {
         .cloned()
         .expect("the bench needs a folder to scan");
     let ctx = egui::Context::default();
+    // the faces of the system, as a window's engine has them
+    crate::fonts::system_fonts(&ctx);
     let start = Instant::now();
     let mut app = App::new(
         &ctx,
@@ -323,20 +334,17 @@ pub fn offscreen(opts: &super::Options) -> ! {
         std::thread::sleep(Duration::from_millis(1));
     }
     let system = start.elapsed();
-    let mut first: Option<Frame> = None;
-    let mut hidden = 0usize;
+    // The window waits for the font the same way, on other threads; no frame
+    // is drawn until it is in (see `App::reveal`).
     while !app.shown && start.elapsed() < Duration::from_secs(5) {
-        let f = frame(&ctx, &mut app, Vec::new(), start);
-        if first.is_none() {
-            first = Some(f);
-        }
-        hidden += 1;
-        std::thread::sleep(Duration::from_millis(2));
+        app.logic(&ctx);
+        std::thread::sleep(Duration::from_millis(1));
     }
-    let first = first.unwrap();
+    // the frame the window opens on
+    let first = frame(&ctx, &mut app, Vec::new(), start);
     let ms = |t: Duration| t.as_secs_f64() * 1000.0;
     println!(
-        "[bench] startup   app built in {:.1} ms · colours and symbols ready at {:.0} ms · first frame {:.1} ms (ui {:.1}) · window opens on frame {hidden} at {:.0} ms",
+        "[bench] startup   app built in {:.1} ms · colours and symbols ready at {:.0} ms · first frame {:.1} ms (ui {:.1}) · window opens at {:.0} ms",
         ms(built),
         ms(system),
         first.total,
@@ -547,8 +555,10 @@ pub fn offscreen(opts: &super::Options) -> ! {
     std::process::exit(0)
 }
 
-/// Run one frame with `events`, and time it: `ui` is the interface code,
-/// `total` adds laying out text and tessellating what was drawn.
+/// Run one frame with `events`, and time it: `ui` is the app's own work in
+/// the frame — the logic pass, where the tree's batches are applied, and the
+/// interface — and `total` adds laying out text and tessellating what was
+/// drawn.
 fn frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>, start: Instant) -> Frame {
     let raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -564,9 +574,10 @@ fn frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>, start: In
     };
     let mut ui = 0.0;
     let t = Instant::now();
-    let out = ctx.run(raw, |ctx| {
+    let out = ctx.run_ui(raw, |ui_root| {
         let s = Instant::now();
-        app.ui(ctx);
+        app.logic(ui_root.ctx());
+        app.ui(ui_root);
         ui = s.elapsed().as_secs_f64() * 1000.0;
     });
     let total = t.elapsed().as_secs_f64() * 1000.0;
@@ -578,6 +589,10 @@ fn frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>, start: In
             draws += 1;
         }
     }
+    // the frame's textures are the renderer's to take, and a bench has none:
+    // said so, or a debug build would refuse to drop them
+    let mut out = out;
+    out.textures_delta.clear();
     Frame {
         ui,
         total,

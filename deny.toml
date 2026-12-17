@@ -11,30 +11,27 @@ all-features = true
 version = 2
 # An advisory in the RustSec database, a version its author has yanked, a
 # crate no one maintains: each fails the check. The way past one is to name
-# it here, with the reason and the issue that sees to it.
-ignore = [
-    # ttf-parser's author has stopped maintaining it. snout's own code reads
-    # fonts with read-fonts, its successor; oxifont-subset, which instances
-    # the system's font, and egui's ab_glyph have no other parser to turn
-    # to until #2, the step of egui that is due.
-    { id = "RUSTSEC-2026-0192", reason = "the only parser oxifont-subset and ab_glyph have; #6 follows the move" },
-]
+# it here, with the reason and the issue that sees to it. Nothing is: the
+# last crate nobody maintains left the lock file with #6.
+ignore = []
 
 [licenses]
 version = 2
 # Permissive licences only — what the binary links may carry — and nothing
 # copyleft. Anything else fails the check, and goes on this list only with a
-# paragraph in THIRD_PARTY_NOTICES.md.
+# paragraph in THIRD_PARTY_NOTICES.md. The two of fonts are for the faces the
+# interface falls back on: Inter, under the SIL Open Font Licence, and Ubuntu
+# Light, one of egui's own, under the Ubuntu Font Licence — as the crate that
+# carries it spells it.
 allow = [
     "0BSD",
     "Apache-2.0",
     "BSD-2-Clause",
     "BSD-3-Clause",
-    "CC0-1.0",
     "ISC",
     "MIT",
     "OFL-1.1",
-    "LicenseRef-UFL-1.0",
+    "Ubuntu-font-1.0",
     "Unicode-3.0",
     "Unlicense",
     "Zlib",

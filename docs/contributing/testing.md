@@ -38,7 +38,11 @@ app in dark and light mode, each twice:
   toolkit included, and so through everything a real key goes through. The
   menu bar is checked there: what it holds, an item chosen as a click would
   choose it, and the keys its items carry — each of which must change
-  things once, not twice.
+  things once, not twice. The pass stands on its own while it runs: its
+  window asks for its frames even when another window is in front of it,
+  and the pointer, the keys and the modifiers of whoever is at the Mac are
+  kept out of its frames. A key it pressed that is not seen ends the run
+  with that one failure — not with one for every check behind it.
 
 Both begin by measuring, as the interface lays them out, that the digits
 of the font the sizes are set in are all one width. Both go through

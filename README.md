@@ -9,7 +9,7 @@
 A lightweight, high-performance treemap disk-usage analyzer for macOS —
 fast, GPU-rendered, private by default.
 
-One executable, about 10 MB · up to half a million files and folders a second · 2 ms a frame while it scans · leaves no trace
+One executable, about 13 MB · up to half a million files and folders a second · 2 ms a frame while it scans · leaves no trace
 
 [![CI](https://github.com/sanbuphy/snout/actions/workflows/ci.yml/badge.svg)](https://github.com/sanbuphy/snout/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22a41a.svg)](LICENSE)
@@ -50,7 +50,7 @@ taking the space.
 
 | | |
 |---|---|
-| **Lightweight** | one executable of about 10 MB and nothing else: no dependencies, no installer, no background service |
+| **Lightweight** | one executable of about 13 MB and nothing else: no dependencies, no installer, no background service |
 | **Fast** | about 500,000 files and folders per second; a whole disk in seconds, and the map keeps up while it fills in |
 | **Accurate** | same byte total as `du -l`, checked on every release |
 | **GPU-rendered** | the map is drawn with Metal (through wgpu); zooming is an animation, not a redraw |
@@ -87,7 +87,7 @@ the first time: right-click the app and choose **Open** once (or run
 from its own tag, and comes with `SHA256SUMS`.
 
 **Build it yourself** — needs Xcode or the Command Line Tools, and
-[Rust](https://rustup.rs) 1.92 or later:
+[Rust](https://rustup.rs) 1.95 or later:
 
 ```sh
 git clone https://github.com/sanbuphy/snout
@@ -264,25 +264,33 @@ with `--headless`, otherwise in a real window that opens, scans, zooms and
 closes by itself. Apple M4 with ten cores, dark appearance, in a window on
 screen, three scans of each tree:
 
-| A frame, while the scan fills the map | Test tree, 481,471 entries | `/System/Library`, 475,429 entries |
+| A frame, while the scan fills the map | Test tree, 481,471 entries | `/System/Library`, 475,187 entries |
 |---|---:|---:|
-| Average | **1.9 ms** | **1.8 ms** |
-| 95th percentile | **3.4 ms** | **3.4 ms** |
-| The worst frame | **4.6 ms** | **5.9 ms** |
-| Frames over one refresh of a 120 Hz display | 0 of 608 | 0 of 655 |
+| Average | **2.2 ms** | **2.3 ms** |
+| 95th percentile | **3.8 ms** | **4.1 ms** |
+| The worst frame | **7.2 ms** | **8.4 ms** |
+| Frames over one refresh of a 120 Hz display | 0 of 562 | 1 of 642 |
+
+A frame here is the app's own work in it — applying the batches the scan
+sent, and drawing — out of the 8.3 ms a 120 Hz display allows.
 
 The six frames in which the map first appears are the exception: up to
-12 ms, as the cells are laid out from nothing, with one frame over a
-refresh in five of the six scans. The window itself is on screen 0.15–0.24 s
-after launch, complete. Once the tree is in, a frame costs about half a
-millisecond with the pointer moving over the map and 0.7 ms in a zoom
-animation, and nothing is repainted while nothing changes.
+17 ms on the test tree and 25 on `/System/Library`, as the cells are laid
+out from nothing, with one or two frames over a refresh in each of the six
+scans. The window itself is on screen 0.11–0.14 s after launch, complete.
+Once the tree is in, a frame costs about half a millisecond at rest, 0.6
+with the pointer moving over the map and 0.7 ms in a zoom animation, and
+nothing is repainted while nothing changes.
 
 Off screen — where a process gets none of the priority macOS gives a window
-on screen, and where 0.1.1 can be compared like with like — a frame during
+on screen, and where versions can be compared like with like — a frame during
 the scan went from 9.0 ms on average (22.9 at the 95th percentile, 93 at
-worst) to 4.9 (13, 24–49). Reading the tree is as fast as ever: 1.2 s for
-the test tree, 1.9 s for `/Applications`. And the tree takes less memory
+worst) on 0.1.1 to 4.9 (13, 24–49), and reads 6.3 (18, 25–49) since the
+interface moved to egui 0.38: its text is shaped and drawn by a newer
+engine, and fewer frames fit in the scan, each applying more of the tree. In
+a window it is the 2.2 ms above. Reading the tree is as fast as ever:
+1.2–1.6 s for the test tree, 3.3 s for the 961,000 entries of
+`/Applications`. And the tree takes less memory
 than it did: the 165,000 folders among `/System/Library`'s 475,000 entries
 are held in 84 MiB, where they took 103.
 
@@ -452,7 +460,7 @@ src/
   bulk/         vendored getattrlistbulk bindings (see THIRD_PARTY_NOTICES.md)
   treemap.rs    squarified treemap
   platform.rs   what the system knows: accent colour, appearance, SF Symbols, the window's toolbar strip
-  fonts.rs      the system font, instanced at the weights the interface uses
+  fonts.rs      the system font, drawn at the weights the interface uses, its digits made one width
   app/
     canvas.rs   the map: drawing, hover, zoom animation
     layout.rs   cells for one frame, tiny-item merging

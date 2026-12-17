@@ -135,52 +135,24 @@ pub struct Options {
 }
 
 pub fn run(opts: Options) -> Result<(), eframe::Error> {
-    let viewport = window(&opts);
-    let native = |renderer| eframe::NativeOptions {
-        renderer,
-        viewport: viewport.clone(),
-        centered: false,
-        persist_window: false,
-        ..Default::default()
-    };
-    let initial = opts.initial.clone();
-    let creator = move |cc: &eframe::CreationContext<'_>| {
-        let app = App::new(
-            &cc.egui_ctx,
-            &Options {
-                initial: initial.clone(),
-                theme: opts.theme,
-                style: opts.style,
-                window: opts.window,
-                selftest: opts.selftest,
-                demo: opts.demo,
-            },
-        );
-        // before the first frame, so the window never shows the bare title bar
-        crate::platform::dress_window();
-        crate::menu::install(&cc.egui_ctx);
-        Ok(Box::new(app) as Box<dyn eframe::App>)
-    };
-    // Prefer the wgpu renderer: on macOS this drives the UI through Metal
-    // directly (GPU-accelerated) instead of the legacy OpenGL path.
-    match eframe::run_native(NAME, native(eframe::Renderer::Wgpu), Box::new(creator)) {
-        Ok(v) => Ok(v),
-        Err(e) => {
-            dlog(format_args!(
-                "GPU renderer unavailable ({e}); falling back to OpenGL"
-            ));
-            eframe::run_native(
-                NAME,
-                native(eframe::Renderer::Glow),
-                Box::new(move |cc| {
-                    let app = App::new(&cc.egui_ctx, &opts);
-                    crate::platform::dress_window();
-                    crate::menu::install(&cc.egui_ctx);
-                    Ok(Box::new(app) as Box<dyn eframe::App>)
-                }),
-            )
-        }
-    }
+    // wgpu is eframe's one renderer now; on macOS it drives the interface
+    // through Metal, which every Mac that runs snout has
+    eframe::run_native(
+        NAME,
+        eframe::NativeOptions {
+            viewport: window(&opts),
+            centered: false,
+            persist_window: false,
+            ..Default::default()
+        },
+        Box::new(move |cc: &eframe::CreationContext<'_>| {
+            let app = App::new(&cc.egui_ctx, &opts);
+            // before the first frame, so the window never shows the bare title bar
+            crate::platform::dress_window();
+            crate::menu::install(&cc.egui_ctx);
+            Ok(Box::new(app) as Box<dyn eframe::App>)
+        }),
+    )
 }
 
 /// Move `path` to the Trash through the system's own API (`NSFileManager`).
@@ -531,16 +503,15 @@ pub struct App {
     pub view_menu: Option<egui::Pos2>,
     /// the sidebar is toggled with ⌃⌘S and the toolbar's first item
     pub sidebar_hidden: bool,
-    /// macOS only: whether the window got its title bar strip, and how often
-    /// that has been tried (the window may not exist when the app is built)
+    /// macOS only: whether the window got its title bar strip (it may not
+    /// exist yet when the app is built; it is tried again until it does)
     window_dressed: bool,
-    dress_tries: u8,
     /// when the app started, for the wait before the window opens
     started: Instant,
     /// whether the window has been opened; off screen it is opened at once
     pub shown: bool,
-    /// when a frame was first drawn with everything in it
-    complete_since: Option<Instant>,
+    /// whether the wait for the slowest thread has been given its deadline
+    wait_timed: bool,
     /// last single click on a file, for tolerant double-click detection
     /// (egui's own window is only 0.3s — stricter than the system setting)
     last_file_click: Option<(u32, Instant)>,
@@ -612,11 +583,17 @@ impl App {
         let started = Instant::now();
         // The system's set-up — the accent colour, its symbols — and the
         // system font run on other threads while the window is created.
-        crate::platform::warm_up();
+        crate::platform::warm_up(ctx.clone());
         let (tx, rx) = channel();
         let (font_tx, sys_font_rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = font_tx.send(crate::fonts::load().map(std::sync::Arc::new));
+        std::thread::spawn({
+            // No pass runs while the window is hidden (see `reveal`): the
+            // threads it waits for say so themselves when they are done.
+            let wake = ctx.clone();
+            move || {
+                let _ = font_tx.send(crate::fonts::load().map(std::sync::Arc::new));
+                wake.request_repaint();
+            }
         });
         let mut app = Self {
             arena: Arena::new(),
@@ -667,10 +644,9 @@ impl App {
             view_menu: None,
             sidebar_hidden: false,
             window_dressed: false,
-            dress_tries: 0,
             started,
             shown: false,
-            complete_since: None,
+            wait_timed: false,
             last_file_click: None,
             last_enter: Instant::now(),
             was_typing: false,
@@ -1007,7 +983,7 @@ impl App {
         if copied {
             self.set_status("Copied — paste it in the Finder");
         } else {
-            ctx.output_mut(|o| o.copied_text = path);
+            ctx.output_mut(|o| o.commands.push(egui::OutputCommand::CopyText(path)));
             self.set_status("Path copied to the clipboard");
         }
     }
@@ -2060,23 +2036,32 @@ fn window(opts: &Options) -> egui::ViewportBuilder {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // what the menu bar was asked for, before the frame reads anything
-        for action in crate::menu::take() {
-            self.menu_action(ctx, action);
-        }
-        self.ui(ctx);
+    /// Runs before every `ui`, and on its own while the window is hidden or
+    /// covered (eframe runs no frame then): what the next frame is built
+    /// from, and nothing that reads egui's input — which, without a frame, is
+    /// still the input of the last one shown.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.logic(ctx);
         self.dress();
         crate::menu::sync(self, ctx);
+        // The self-test in a window steps in `ui`, which a window that is covered, or
+        // not in front, does not get to: it asks for its frames, shown or not
+        if self.selftest.as_ref().is_some_and(|s| s.windowed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        }
+    }
+
+    /// One frame of the window, in the `Ui` eframe gives: the whole of it.
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.ui(ui);
     }
 }
 
 impl App {
     /// Give the window its title-bar strip, as soon as there is a window.
     fn dress(&mut self) {
-        if !self.window_dressed && self.dress_tries < 120 {
+        if !self.window_dressed && self.started.elapsed() < 2 * SHOW_TIMEOUT {
             self.window_dressed = crate::platform::dress_window();
-            self.dress_tries += 1;
         }
     }
 }
@@ -2123,13 +2108,15 @@ pub fn hotspot(name: &str, n: usize) -> Option<egui::Rect> {
 }
 
 impl App {
-    /// One frame of the whole interface. It runs the same on screen and off
-    /// screen, which is what lets the self-test drive it with real input.
-    pub fn ui(&mut self, ctx: &egui::Context) {
-        HITS.with(|h| h.borrow_mut().clear());
-        self.offer_map(ctx);
+    /// What runs before a frame, off screen too, where no window and no
+    /// eframe stand between the two: the same thing eframe calls on its own
+    /// while the window is hidden.
+    pub fn logic(&mut self, ctx: &egui::Context) {
+        // what the menu bar was asked for, before the frame reads anything
+        for action in crate::menu::take() {
+            self.menu_action(ctx, action);
+        }
         self.drain_messages(ctx);
-        self.handle_drops(ctx);
         if let Ok(Some(faces)) = self.sys_font_rx.try_recv() {
             self.sys_fonts = Some(faces);
             self.fonts_dirty = true;
@@ -2139,6 +2126,24 @@ impl App {
             self.fonts_dirty = false;
             self.dirty = true;
         }
+        if !self.shown {
+            self.reveal(ctx);
+        }
+    }
+
+    /// One frame of the whole interface. It runs the same on screen and off
+    /// screen, which is what lets the self-test drive it with real input.
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
+        // a handle of its own, so that `ui` stays free for the panels
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
+        HITS.with(|h| h.borrow_mut().clear());
+        // a run in a window keeps the pointer and the keys of the person at the Mac out of it
+        if let Some(st) = &mut self.selftest {
+            st.gate_input(ctx);
+        }
+        self.offer_map(ctx);
+        self.handle_drops(ctx);
         // the theme can follow the system, so it is re-applied every frame (cheap)
         theme::set_style(self.style);
         self.reduce_motion = crate::platform::reduce_motion();
@@ -2148,7 +2153,7 @@ impl App {
         self.handle_keys(ctx);
         self.update_title(ctx);
 
-        self.frame(ctx);
+        self.frame(ui);
         // a cell the keyboard was on may have gone with the new layout
         self.settle_keyboard();
         dialogs::show(ctx, self);
@@ -2171,30 +2176,26 @@ impl App {
         if self.zoom.is_some() || self.focus_ring_animating() {
             ctx.request_repaint();
         }
-        if !self.shown {
-            self.reveal(ctx);
-        }
     }
 }
 
 impl App {
-    /// Open the window on its first finished frame. It starts hidden: the
-    /// colours, the font and the symbols come from the system on other
-    /// threads while the window is being created, and a frame drawn without
-    /// them is not one to show anyone. After `SHOW_TIMEOUT` it opens with
-    /// whatever has arrived, so a slow system delays the window, it never
-    /// loses it.
+    /// Open the window on its first finished frame. It starts hidden, and
+    /// eframe runs no frame at all while it is: the colours, the font and the
+    /// symbols come from the system on other threads meanwhile. When they
+    /// are in, one whole frame is painted with the window still hidden, and
+    /// eframe shows the window right after it — nothing unfinished is ever
+    /// on screen, and no frame is spent waiting. After `SHOW_TIMEOUT` the
+    /// frame is painted with whatever has arrived, so a slow system delays
+    /// the window, it never loses it.
     fn reveal(&mut self, ctx: &egui::Context) {
         let waited = self.started.elapsed();
-        let complete = self.system_ready() && self.complete_since.is_some();
-        if complete || waited >= SHOW_TIMEOUT {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        if self.system_ready() || waited >= SHOW_TIMEOUT {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             self.shown = true;
-        } else {
-            if self.system_ready() {
-                self.complete_since = Some(Instant::now());
-            }
-            ctx.request_repaint();
+        } else if !self.wait_timed {
+            self.wait_timed = true;
+            ctx.request_repaint_after(SHOW_TIMEOUT);
         }
     }
 
@@ -2210,9 +2211,11 @@ impl App {
     /// strip at the top, the content area with the map and the legend in it,
     /// and the status bar — laid out the way a window with a full-height
     /// sidebar is laid out, with the content floating on the window's backdrop.
-    fn frame(&mut self, ctx: &egui::Context) {
-        let pal = theme::palette_for(ctx.style().visuals.dark_mode);
-        let style = ctx.style();
+    fn frame(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
+        let pal = theme::palette_for(ctx.global_style().visuals.dark_mode);
+        let style = ctx.global_style();
         let frame = |fill| {
             egui::Frame::side_top_panel(&style)
                 .fill(fill)
@@ -2221,50 +2224,60 @@ impl App {
 
         // The window's backdrop shows wherever nothing else draws: round the
         // content area, and under the sidebar and the strip at the top.
-        egui::Painter::new(ctx.clone(), egui::LayerId::background(), ctx.screen_rect())
-            .rect_filled(ctx.screen_rect(), 0.0, pal.sidebar);
+        let window = ctx.content_rect();
+        egui::Painter::new(ctx.clone(), egui::LayerId::background(), window).rect_filled(
+            window,
+            0.0,
+            pal.sidebar,
+        );
 
         // The sidebar runs the full height of the window, under the traffic
         // lights; everything else is laid out in the column next to it.
         let mut sidebar_edge: Option<f32> = None;
         if !self.sidebar_hidden {
-            let side = egui::SidePanel::left("sidebar")
+            let side = egui::Panel::left("sidebar")
                 .resizable(true)
-                .default_width(268.0)
-                .width_range(220.0..=420.0)
-                .frame(frame(pal.sidebar).inner_margin(egui::Margin::symmetric(10.0, 0.0)))
-                .show(ctx, |ui| sidebar::show(ui, self));
+                .default_size(268.0)
+                .size_range(220.0..=420.0)
+                // the hairline between the panels is snout's own, drawn below
+                .show_separator_line(false)
+                .frame(
+                    frame(pal.sidebar).inner_margin(egui::epaint::MarginF32::symmetric(10.0, 0.0)),
+                )
+                .show(ui, |ui| sidebar::show(ui, self));
             sidebar_edge = Some(side.response.rect.right());
         }
-        toolbar::show(ctx, self);
+        toolbar::show(ui, self);
 
         // The status bar belongs to the window's frame: below the content,
         // on the backdrop, with a little information about what is shown.
-        egui::TopBottomPanel::bottom("status-bar")
-            .frame(frame(pal.sidebar).inner_margin(egui::Margin::symmetric(12.0, 0.0)))
-            .exact_height(metrics::STATUS_BAR)
-            .show(ctx, |ui| self.status_bar(ui));
+        egui::Panel::bottom("status-bar")
+            .show_separator_line(false)
+            .frame(frame(pal.sidebar).inner_margin(egui::epaint::MarginF32::symmetric(12.0, 0.0)))
+            .exact_size(metrics::STATUS_BAR)
+            .show(ui, |ui| self.status_bar(ui));
 
         // The content area: one rounded panel that floats on the backdrop,
         // with the map in it and the legend of file kinds at its bottom edge.
-        let inset = egui::Margin::symmetric(metrics::CONTENT_INSET, 0.0);
+        let inset = egui::epaint::MarginF32::symmetric(metrics::CONTENT_INSET, 0.0);
         let corner = metrics::CONTENT_CORNER;
         let has_legend = self.kind_bytes.iter().any(|&b| b > 0);
         let mut legend_rect: Option<egui::Rect> = None;
         if has_legend {
-            let panel = egui::TopBottomPanel::bottom("kind-legend")
+            let panel = egui::Panel::bottom("kind-legend")
+                .show_separator_line(false)
                 .frame(
                     frame(pal.panel)
                         .outer_margin(inset)
-                        .inner_margin(egui::Margin::symmetric(12.0, 0.0))
-                        .rounding(egui::Rounding {
-                            nw: 0.0,
-                            ne: 0.0,
-                            sw: corner,
-                            se: corner,
+                        .inner_margin(egui::epaint::MarginF32::symmetric(12.0, 0.0))
+                        .corner_radius(egui::CornerRadius {
+                            nw: 0,
+                            ne: 0,
+                            sw: corner as u8,
+                            se: corner as u8,
                         }),
                 )
-                .show(ctx, |ui| sidebar::kind_legend(ui, self));
+                .show(ui, |ui| sidebar::kind_legend(ui, self));
             legend_rect = Some(panel.response.rect);
         }
         let map = egui::CentralPanel::default()
@@ -2273,19 +2286,18 @@ impl App {
                     .fill(pal.canvas)
                     .inner_margin(egui::Margin::ZERO)
                     .outer_margin(inset)
-                    .rounding(egui::Rounding {
-                        nw: corner,
-                        ne: corner,
-                        sw: if has_legend { 0.0 } else { corner },
-                        se: if has_legend { 0.0 } else { corner },
+                    .corner_radius(egui::CornerRadius {
+                        nw: corner as u8,
+                        ne: corner as u8,
+                        sw: if has_legend { 0 } else { corner as u8 },
+                        se: if has_legend { 0 } else { corner as u8 },
                     }),
             )
-            .show(ctx, |ui| canvas::show(ui, self));
+            .show(ui, |ui| canvas::show(ui, self));
 
         // What the content was drawn over: the corners of its rounded panel,
         // and the hairline between the sidebar and everything else. Painted
         // after the panels, in their own layer, so popups still cover them.
-        let window = ctx.screen_rect();
         let over = egui::Painter::new(ctx.clone(), egui::LayerId::background(), window);
         if let Some(x) = sidebar_edge {
             over.vline(
@@ -2348,7 +2360,7 @@ impl App {
                 .raw
                 .dropped_files
                 .iter()
-                .filter_map(|f| f.path.clone())
+                .map(|f| f.path().to_path_buf())
                 .collect();
             (paths, !i.raw.hovered_files.is_empty())
         });
@@ -2374,6 +2386,10 @@ impl App {
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         use egui::{Key, Modifiers};
+        // a run in a window reads no key but its own
+        if self.selftest.as_ref().is_some_and(|s| s.gates_keys()) {
+            return;
+        }
         let was_typing = std::mem::take(&mut self.was_typing);
         let modal = self.confirm_trash.is_some() || self.confirm_open.is_some();
         let menu_open = self.menu.is_some() || self.view_menu.is_some();
@@ -2423,10 +2439,11 @@ impl App {
                 cmd && i.key_pressed(Key::ArrowUp),
                 // ⌘↓ goes into the folder under the pointer, as ⌘↑ comes out of it
                 cmd && i.key_pressed(Key::ArrowDown),
-                // ⌘C — and ⌥⌘C — never arrive as a key: the window's toolkit reports
-                // them as a request to copy, which the Option key of the frame tells
-                // apart
-                i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+                // ⌘C never arrives as a key: the window's toolkit reports it as
+                // a request to copy. ⌥⌘C — the Finder's *Copy as Pathname* — is
+                // no copy command of the toolkit's, and comes as the key it is
+                i.events.iter().any(|e| matches!(e, egui::Event::Copy))
+                    || (alt && cmd && i.key_pressed(Key::C)),
                 // the space bar looks, as it does in the Finder
                 i.key_pressed(Key::Space) && !cmd && !alt,
                 // ⇧⌘R shows the cell in the Finder
@@ -3200,7 +3217,7 @@ impl App {
     /// text fields, which take it with a click or ⌘F.
     fn offer_map(&self, ctx: &egui::Context) {
         if let Some(id) = self.map_id {
-            ctx.memory_mut(|m| m.interested_in_focus(id));
+            ctx.memory_mut(|m| m.interested_in_focus(id, egui::LayerId::background()));
         }
     }
 

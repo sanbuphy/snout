@@ -19,7 +19,7 @@ cargo run --release -- ~/Downloads   # …already scanning a folder
 ```
 
 You need macOS with Xcode or the Command Line Tools, and a stable Rust
-toolchain 1.92 or later (`rustup`). snout is a macOS application: it does
+toolchain 1.95 or later (`rustup`). snout is a macOS application: it does
 not build anywhere else — [Windows and Linux](https://sanbuphy.github.io/snout/contributing/windows-and-linux)
 says what a port takes. The documentation site in `docs/` needs Node and
 nothing else: `cd docs && npm install && npm run docs:dev`.

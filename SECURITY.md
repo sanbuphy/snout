@@ -28,13 +28,11 @@ The crates snout links are checked on every change: `cargo deny` fails a
 change in which one has an open advisory in the [RustSec](https://rustsec.org)
 database, is a version its author has yanked, or carries a license that is
 not on the list in [`deny.toml`](deny.toml); Dependabot's alerts are on as
-well. The one advisory that stands — `ttf-parser`, which no one maintains —
-is named there with its reason, and
-[#6](https://github.com/sanbuphy/snout/issues/6) follows it. snout's own
-code no longer uses it: it reads fonts with `read-fonts`, the maintained
-successor. The crate stays in the lock file through `oxifont-subset`,
-which instances the system's font, and egui's `ab_glyph` — until #2, the
-step of egui that is due.
+well. Nothing is excepted: the one advisory that stood — `ttf-parser`,
+which no one maintains — is behind snout
+([#6](https://github.com/sanbuphy/snout/issues/6)): snout reads fonts
+with `read-fonts`, the maintained successor, and egui 0.38 shapes and
+draws text with crates of its own, so the crate is not in the lock file.
 
 ## What snout does on purpose
 

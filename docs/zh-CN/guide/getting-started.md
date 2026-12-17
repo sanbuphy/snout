@@ -35,7 +35,7 @@ xattr -cr /Applications/snout.app
 
 ## 自己编译
 
-需要 Xcode 或命令行工具，以及 [Rust](https://rustup.rs)（1.92 或更高版本）：
+需要 Xcode 或命令行工具，以及 [Rust](https://rustup.rs)（1.95 或更高版本）：
 
 ```sh
 git clone https://github.com/sanbuphy/snout

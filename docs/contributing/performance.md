@@ -80,8 +80,8 @@ something:
 - **Memory of the tree.** `Node` is packed for the walk's sake — a disk's worth
   of them is hundreds of megabytes, and every byte saved is felt at every
   step.
-- **Start-up.** The system font is instanced and subset as the app starts
-  (`src/fonts.rs`).
+- **Start-up.** The system font is read, and one copy of it made tabular
+  for its digits, as the app starts (`src/fonts.rs`).
 - **A fast directory read for another system** — part of
   [the port](./windows-and-linux), and a performance project on its own.
 

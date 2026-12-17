@@ -38,7 +38,7 @@ features:
     link: /zh-CN/guide/clean-up
     linkText: 腾出空间
   - title: 轻量
-    details: 一个约 10 MB 的可执行文件，别的什么都没有。MIT 许可——没有账号，没有弹窗。
+    details: 一个约 13 MB 的可执行文件，别的什么都没有。MIT 许可——没有账号，没有弹窗。
     link: /zh-CN/guide/getting-started
     linkText: 安装
 ---

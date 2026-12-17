@@ -30,7 +30,7 @@ enum Action {
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let canvas = ui.available_rect_before_wrap();
     let ctx = ui.ctx().clone();
-    let pal = palette_for(ctx.style().visuals.dark_mode);
+    let pal = palette_for(ctx.global_style().visuals.dark_mode);
     let resp = ui.allocate_rect(canvas, Sense::click());
     // the map is the widget Tab brings the keyboard to (`App::offer_map`);
     // while it has it, Tab and the arrow keys are its own
@@ -270,7 +270,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         }
         if app.drag_hover {
             let r = canvas.shrink(10.0);
-            painter.rect_stroke(r, metrics::CORNER_PANEL, Stroke::new(2.0_f32, pal.accent));
+            painter.rect_stroke(
+                r,
+                metrics::CORNER_PANEL,
+                Stroke::new(2.0_f32, pal.accent),
+                egui::StrokeKind::Middle,
+            );
             let g = title_text(&ctx, "Drop to scan", theme::size::TITLE3, pal.accent);
             painter.galley(r.center() - g.size() / 2.0, g, pal.accent);
         }
@@ -343,7 +348,12 @@ struct HoverInfo {
 
 fn edge(p: &egui::Painter, clip: Rect, canvas: Rect, pal: &Palette) {
     if clip.width() < canvas.width() - 1.0 || clip.height() < canvas.height() - 1.0 {
-        p.rect_stroke(clip, 0.0, Stroke::new(1.0_f32, pal.border_strong));
+        p.rect_stroke(
+            clip,
+            0.0,
+            Stroke::new(1.0_f32, pal.border_strong),
+            egui::StrokeKind::Middle,
+        );
     }
 }
 
@@ -458,6 +468,7 @@ fn paint_cells(
                         inner.shrink2(Vec2::new(0.75, 0.75)),
                         2.0,
                         Stroke::new(2.0_f32, pal.hit),
+                        egui::StrokeKind::Middle,
                     );
                 }
             }
@@ -797,6 +808,7 @@ fn rings(p: &egui::Painter, app: &App, pal: &Palette) {
                     r.shrink2(Vec2::new(1.25, 1.25)),
                     3.0,
                     Stroke::new(2.5_f32, pal.hover_ring),
+                    egui::StrokeKind::Middle,
                 );
             }
         }
@@ -816,11 +828,13 @@ fn rings(p: &egui::Painter, app: &App, pal: &Palette) {
                 c.rect,
                 2.0,
                 Stroke::new(5.5_f32, theme::black(if pal.dark { 110 } else { 50 })),
+                egui::StrokeKind::Middle,
             );
             p.rect_stroke(
                 c.rect.shrink2(Vec2::new(1.5, 1.5)),
                 2.0,
                 Stroke::new(3.0_f32, ring),
+                egui::StrokeKind::Middle,
             );
         }
     }
@@ -918,7 +932,7 @@ fn welcome(
         Pos2::new(cx - 270.0, row_y),
         Vec2::new(540.0, metrics::CONTROL),
     );
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(row), |ui| {
+    ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
             if gfx::push_button(ui, "Scan Home Folder", Button::Accent).clicked() {
@@ -949,7 +963,12 @@ fn welcome(
         // a sheet of glass over the window, with the target drawn on it
         let r = canvas.shrink(10.0);
         p.rect_filled(canvas, 0.0, theme::black(40));
-        p.rect_stroke(r, metrics::CORNER_PANEL, Stroke::new(2.0_f32, pal.accent));
+        p.rect_stroke(
+            r,
+            metrics::CORNER_PANEL,
+            Stroke::new(2.0_f32, pal.accent),
+            egui::StrokeKind::Middle,
+        );
         let g = title_text(&ctx, "Drop to scan", theme::size::TITLE3, pal.accent);
         p.galley(r.center() - g.size() / 2.0, g, pal.accent);
     }

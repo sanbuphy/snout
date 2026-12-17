@@ -30,8 +30,11 @@ enum Nav {
     To(Target),
 }
 
-pub fn show(ctx: &egui::Context, app: &mut App) {
-    let pal = palette_for(ctx.style().visuals.dark_mode);
+pub fn show(ui: &mut egui::Ui, app: &mut App) {
+    // a handle of its own, so that `ui` stays free for the panel
+    let ctx = ui.ctx().clone();
+    let ctx = &ctx;
+    let pal = palette_for(ctx.global_style().visuals.dark_mode);
     // With the sidebar gone the strip is the window's whole top edge, and
     // starts past the traffic lights.
     let leading = if app.sidebar_hidden {
@@ -39,19 +42,21 @@ pub fn show(ctx: &egui::Context, app: &mut App) {
     } else {
         12.0
     };
-    egui::TopBottomPanel::top("toolbar")
+    egui::Panel::top("toolbar")
+        // the hairline under the strip is snout's own
+        .show_separator_line(false)
         .frame(
-            egui::Frame::side_top_panel(&ctx.style())
+            egui::Frame::side_top_panel(&ctx.global_style())
                 .fill(pal.sidebar)
-                .inner_margin(egui::Margin {
+                .inner_margin(egui::epaint::MarginF32 {
                     left: leading,
                     right: 12.0,
                     top: 0.0,
                     bottom: 0.0,
                 }),
         )
-        .exact_height(metrics::TITLE_BAR)
-        .show(ctx, |ui| bar(ui, app));
+        .exact_size(metrics::TITLE_BAR)
+        .show(ui, |ui| bar(ui, app));
     if let Some(pos) = app.view_menu {
         options_menu(ctx, app, pos, &pal);
     } else if let Some(rect) = app.search_rect {
@@ -67,7 +72,7 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
 
     // the empty strip drags the window; a double click on it zooms the window
     let band = ui.available_rect_before_wrap();
-    let drag = ui.interact(band, ui.id().with("band"), Sense::drag());
+    let drag = ui.interact(band, ui.scope_id().with("band"), Sense::drag());
     if drag.drag_started() {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
@@ -180,7 +185,7 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
         // at the very end, the menu before it
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
-            let id = ui.id().with("search");
+            let id = ui.scope_id().with("search");
             let field = gfx::field_frame(
                 ui,
                 id,
@@ -367,7 +372,7 @@ fn draw_crumbs(
     let mut hovered: Vec<Rect> = Vec::new();
     let mut clicked: Option<Target> = None;
     for (n, seg) in segs.iter().enumerate() {
-        let resp = ui.interact(seg.rect, egui::Id::new(("crumb", n)), Sense::click());
+        let resp = ui.interact(seg.rect, egui::Id::unique(("crumb", n)), Sense::click());
         let resp = if gfx::hovered(&resp) {
             hovered.push(seg.rect);
             resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -457,8 +462,8 @@ fn search_popup(ctx: &egui::Context, app: &mut App, field: Rect, pal: &Palette) 
     let dir_font = FontId::new(theme::size::BODY, semibold());
     let path_font = FontId::new(theme::size::SMALL, egui::FontFamily::Proportional);
     let size_font = FontId::new(theme::size::BODY, num());
-    let max_h = (ctx.screen_rect().bottom() - pos.y - 16.0).clamp(60.0, 440.0);
-    egui::Area::new(egui::Id::new("search-results"))
+    let max_h = (ctx.content_rect().bottom() - pos.y - 16.0).clamp(60.0, 440.0);
+    egui::Area::new(egui::Id::unique("search-results"))
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .constrain(true)
@@ -580,7 +585,7 @@ fn options_menu(ctx: &egui::Context, app: &mut App, pos: Pos2, pal: &Palette) {
         app.view_menu = None;
         return;
     }
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let pos = Pos2::new(
         pos.x.clamp(
             screen.left() + 8.0,
@@ -588,7 +593,7 @@ fn options_menu(ctx: &egui::Context, app: &mut App, pos: Pos2, pal: &Palette) {
         ),
         pos.y,
     );
-    egui::Area::new(egui::Id::new("view-options"))
+    egui::Area::new(egui::Id::unique("view-options"))
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .show(ctx, |ui| {
@@ -775,7 +780,7 @@ fn theme_row(ui: &mut egui::Ui, app: &mut App) {
             Vec2::splat(SIDE),
         );
         let resp = ui
-            .interact(rect, ui.id().with(("theme", k)), Sense::click())
+            .interact(rect, ui.scope_id().with(("theme", k)), Sense::click())
             .on_hover_text(format!("{} — {}", style.name(), style.about()))
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         super::hit(SWATCHES[k], rect);
@@ -811,15 +816,26 @@ fn theme_row(ui: &mut egui::Ui, app: &mut App) {
         let ring = rect.expand(RING - 1.0);
         let round = metrics::CORNER + RING - 1.0;
         if style == app.style {
-            p.rect_stroke(ring, round, Stroke::new(2.0_f32, pal.accent));
+            p.rect_stroke(
+                ring,
+                round,
+                Stroke::new(2.0_f32, pal.accent),
+                egui::StrokeKind::Middle,
+            );
         } else if gfx::hovered(&resp) {
-            p.rect_stroke(ring, round, Stroke::new(1.0_f32, pal.border_strong));
+            p.rect_stroke(
+                ring,
+                round,
+                Stroke::new(1.0_f32, pal.border_strong),
+                egui::StrokeKind::Middle,
+            );
         }
         // drawn after the tiles: an opaque fill covers half of it otherwise
         p.rect_stroke(
             rect.shrink(0.5),
             metrics::CORNER,
             Stroke::new(1.0_f32, pal.border_strong),
+            egui::StrokeKind::Middle,
         );
     }
     if let Some(style) = picked {

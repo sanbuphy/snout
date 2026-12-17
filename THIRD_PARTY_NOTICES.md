@@ -27,11 +27,25 @@ License 1.1**. The full text is in [`assets/fonts/OFL-Inter.txt`](assets/fonts/O
 It is the fallback: snout sets its interface in it only on a Mac whose
 system font cannot be read.
 
+## The fonts egui brings — `third_party/egui-fonts/`
+
+The interface library, [egui](https://github.com/emilk/egui), carries three
+faces of its own, and they are in the executable as well — the last resort
+for a glyph, after the system's font, after Inter, and after what macOS
+provides for anything else: **Ubuntu Light**, by Dalton Maag, under the
+**Ubuntu Font Licence 1.0**; **Hack**, by the Source Foundry Authors, under
+the **MIT** licence; and five marks of the emoji-icon-font of John Slegers,
+under **MIT**. snout sets its text in none of them while San Francisco can
+be read. The licence texts are
+[`UBUNTU-FONT-LICENCE.txt`](third_party/egui-fonts/UBUNTU-FONT-LICENCE.txt),
+[`LICENSE-Hack.txt`](third_party/egui-fonts/LICENSE-Hack.txt) and
+[`LICENSE-egui-icons.txt`](third_party/egui-fonts/LICENSE-egui-icons.txt).
+
 ## The system's font and symbols
 
 San Francisco and SF Symbols belong to Apple. snout asks macOS for them
-while it runs — and instances the weights it needs from the system's own
-font file, in memory — and ships neither.
+while it runs — the weights it needs are drawn from the system's own font
+file — and ships neither.
 
 ## Rust crates
 
@@ -43,8 +57,7 @@ them [egui](https://github.com/emilk/egui) (MIT OR Apache-2.0),
 [trash](https://github.com/Byron/trash-rs) (MIT),
 [aho-corasick](https://github.com/BurntSushi/aho-corasick) (MIT OR Unlicense),
 [mimalloc](https://github.com/microsoft/mimalloc) (MIT),
-[read-fonts](https://github.com/googlefonts/fontations) (MIT OR Apache-2.0),
-[oxifont-subset](https://github.com/cool-japan/oxifont) (Apache-2.0) and
+[read-fonts](https://github.com/googlefonts/fontations) (MIT OR Apache-2.0) and
 [rfd](https://github.com/PolyMeilex/rfd) (MIT). The exact versions are pinned
 in `Cargo.lock`; each crate carries its own license text in its source
 distribution. Every one of them is under a license from the list in

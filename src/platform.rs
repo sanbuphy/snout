@@ -259,6 +259,17 @@ pub fn press_keys(key: KeyPress, command: bool, option: bool, control: bool, shi
         };
         app.sendEvent(&event);
     }
+    // the frames of a run in a window let this key, held like this, through — and no other
+    crate::app::selftest::key_sent(
+        key,
+        eframe::egui::Modifiers {
+            alt: option,
+            ctrl: control,
+            shift,
+            mac_cmd: command,
+            command,
+        },
+    );
     true
 }
 
@@ -401,12 +412,14 @@ fn load_symbols() {
 /// with. The first of anything from AppKit costs the system a good part of a
 /// second in set-up — the first colour, the first symbol — and none of it
 /// belongs in a frame. It runs while the window is still being created.
-pub fn warm_up() {
+pub fn warm_up(wake: egui::Context) {
     std::thread::Builder::new()
         .name("snout-system".into())
-        .spawn(|| {
+        .spawn(move || {
             read_accents();
             load_symbols();
+            // the window waits for this, and runs no frame while it does
+            wake.request_repaint();
         })
         .ok();
 }

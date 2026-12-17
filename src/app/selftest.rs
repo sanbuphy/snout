@@ -101,6 +101,12 @@ pub struct Selftest {
     /// the file ⌘⌫ is tried on
     kb_file: Option<u32>,
     view_at_jump: Option<Option<u32>>,
+    /// in a window: a key pressed on the keyboard did not do what it
+    /// should — the run ends there
+    keys_lost: bool,
+    /// in a window: the run's key is in this frame, so the interface reads
+    /// the keyboard (`gate_input`)
+    keys_now: bool,
 }
 
 /// Whether a check is running — off screen or in a window. Nothing a key
@@ -117,6 +123,40 @@ thread_local! {
     /// clipboard of the Mac a check runs on
     static COPIED: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
+    /// the key a check pressed on the keyboard, the modifiers it held, and
+    /// when: the one key the frames of a run in a window let through
+    static KEY_SENT: std::cell::RefCell<Option<(Key, egui::Modifiers, Instant)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Called as a key is handed to the window on the keyboard's behalf, with the
+/// modifiers it was pressed with.
+pub(crate) fn key_sent(key: Key, modifiers: egui::Modifiers) {
+    KEY_SENT.with(|k| *k.borrow_mut() = Some((key, modifiers, Instant::now())));
+}
+
+/// How long a key is given to arrive at a frame after it was pressed.
+const KEY_ARRIVES: Duration = Duration::from_secs(2);
+
+/// The key of the interface for one pressed on the keyboard.
+fn key_of(key: Key) -> egui::Key {
+    match key {
+        Key::A => egui::Key::A,
+        Key::C => egui::Key::C,
+        Key::F => egui::Key::F,
+        Key::R => egui::Key::R,
+        Key::S => egui::Key::S,
+        Key::Down => egui::Key::ArrowDown,
+        Key::Left => egui::Key::ArrowLeft,
+        Key::Right => egui::Key::ArrowRight,
+        Key::Up => egui::Key::ArrowUp,
+        Key::Space => egui::Key::Space,
+        Key::Tab => egui::Key::Tab,
+        Key::Backspace => egui::Key::Backspace,
+        Key::Enter => egui::Key::Enter,
+        Key::Num2 => egui::Key::Num2,
+        Key::Escape => egui::Key::Escape,
+    }
 }
 
 /// Called at the end of a frame while a check runs: what a key asked to
@@ -126,7 +166,18 @@ pub(crate) fn keep_what_was_copied(ctx: &egui::Context) {
     if !running() {
         return;
     }
-    let text = ctx.output_mut(|o| std::mem::take(&mut o.copied_text));
+    // what a key asked to copy, taken out before a window system can hand it on
+    let text = ctx.output_mut(|o| {
+        let mut copied = Vec::new();
+        o.commands.retain_mut(|command| match command {
+            egui::OutputCommand::CopyText(text) => {
+                copied.push(std::mem::take(text));
+                false
+            }
+            _ => true,
+        });
+        copied.join("\n")
+    });
     if !text.is_empty() {
         COPIED.with(|c| *c.borrow_mut() = Some(text));
     }
@@ -162,12 +213,16 @@ const OFFSCREEN_H: f32 = 860.0;
 /// the level of application state. Exits with 0 when every check passed.
 pub fn offscreen(opts: &super::Options) -> ! {
     let ctx = egui::Context::default();
+    // the faces of the system, as a window's engine has them
+    crate::fonts::system_fonts(&ctx);
     let mut app = App::new(&ctx, opts);
     let mut test = Selftest::new(false, opts.initial.first().cloned());
     let start = Instant::now();
     println!("[selftest] offscreen pass: the interface is driven by input events");
     loop {
-        let (events, modifiers) = test.drive(&ctx, &mut app);
+        let (mut events, modifiers) = test.drive(&ctx, &mut app);
+        // since egui 0.36 the modifier keys travel as an event of their own
+        events.push(egui::Event::ModifiersChanged(modifiers));
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -175,13 +230,18 @@ pub fn offscreen(opts: &super::Options) -> ! {
             )),
             time: Some(start.elapsed().as_secs_f64()),
             predicted_dt: 1.0 / 120.0,
-            modifiers,
             events,
             focused: true,
             system_theme: Some(egui::Theme::Dark),
             ..Default::default()
         };
-        let _ = ctx.run(raw, |ctx| app.ui(ctx));
+        // the frame's textures are the renderer's to take, and there is none
+        // off screen: said so, or a debug build would refuse to drop them
+        let mut frame = ctx.run_ui(raw, |ui| {
+            app.logic(ui.ctx());
+            app.ui(ui);
+        });
+        frame.textures_delta.clear();
         // let the scanner threads and the clock-based animations move on
         std::thread::sleep(Duration::from_millis(6));
     }
@@ -601,6 +661,8 @@ impl Selftest {
             kb_hit: None,
             kb_file: None,
             view_at_jump: None,
+            keys_lost: false,
+            keys_now: false,
         }
     }
 
@@ -616,8 +678,116 @@ impl Selftest {
             }
         );
         self.checks.push((name, ok, detail));
+        // In a window the keys are pressed on the keyboard, each a few frames before
+        // what it changed is looked at. When one is not seen, the checks behind it
+        // wait for keys pressed from a state it was to make, and would all fail for
+        // that alone: so this one is said, and `tick` ends the run with it
+        self.keys_lost |= !ok
+            && self.windowed
+            && name.contains("pressed on the keyboard")
+            && !name.contains(" is pressed");
     }
 
+    /// The self-test shows a window: the pass that presses keys on the
+    /// keyboard, and takes a screenshot of every step.
+    pub(crate) fn windowed(&self) -> bool {
+        self.windowed
+    }
+
+    /// A run in a window drives the interface through its state, and presses
+    /// its keys on the keyboard. Its window has the keyboard's focus for as
+    /// long as the run lasts, so what the person at the Mac does would come in
+    /// between — a click takes the keyboard off its cell, a key walks it
+    /// elsewhere, a held modifier turns the run's own keys into other ones.
+    /// It is kept out of the frames: the pointer always, and every key but the
+    /// one pressed for the run a moment before. A frame's input is read off
+    /// its events before the frame begins, so it is read again off what is left.
+    pub(crate) fn gate_input(&mut self, ctx: &egui::Context) {
+        if !self.windowed {
+            return;
+        }
+        let (pressed, fresh) = KEY_SENT
+            .with(|k| *k.borrow())
+            .map_or((None, false), |(key, modifiers, at)| {
+                (Some((key_of(key), modifiers)), at.elapsed() < KEY_ARRIVES)
+            });
+        self.keys_now = fresh;
+        gate(ctx, pressed, fresh);
+    }
+
+    /// A run in a window that has no key of its own in this frame: it reads
+    /// no key at all. What egui noted of the keys before the frame began
+    /// cannot be taken back, so nothing is asked of it.
+    pub(crate) fn gates_keys(&self) -> bool {
+        self.windowed && !self.keys_now
+    }
+}
+
+/// What a frame of a run in a window may hold: no pointer; and, in the frame
+/// the run's own key arrives — `pressed`, pressed `KEY_ARRIVES` ago at most —
+/// that key with the text and the modifiers the toolkit gives it, and a copy
+/// for `⌘C`, which the toolkit sends as one instead of a key. A frame's input
+/// is read off its events before the frame begins, so it is read again off
+/// what is left.
+fn gate(ctx: &egui::Context, pressed: Option<(egui::Key, egui::Modifiers)>, fresh: bool) {
+    ctx.input_mut(|i| {
+        let (key, _) = pressed.unzip();
+        i.events.retain(|e| match e {
+            egui::Event::PointerMoved(_)
+            | egui::Event::MouseMoved(_)
+            | egui::Event::PointerButton { .. }
+            | egui::Event::PointerGone
+            | egui::Event::Touch { .. }
+            | egui::Event::Zoom(_)
+            | egui::Event::Rotate(_)
+            | egui::Event::ModifiersChanged(_)
+            | egui::Event::Paste(_)
+            | egui::Event::PasteImage(_)
+            | egui::Event::MiddleClickPaste { .. } => false,
+            egui::Event::Key { key: k, .. } => fresh && key == Some(*k),
+            egui::Event::Copy | egui::Event::Cut => fresh,
+            egui::Event::Text(_) | egui::Event::Ime(_) => fresh,
+            _ => true,
+        });
+        // text comes with the key that was typed; alone, it is nobody's
+        let typed = i
+            .events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Key { .. }));
+        if !typed {
+            i.events
+                .retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Ime(_)));
+        }
+        i.pointer = egui::PointerState::default();
+        i.smooth_scroll_delta = egui::Vec2::ZERO;
+        // the modifiers are the run's own word for them, while its key is in
+        // the frame — as a copy for `⌘C`, or as itself: a modifier the person
+        // at the Mac holds changes nothing
+        let arrived = typed
+            || i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut));
+        i.modifiers = if arrived {
+            pressed.map_or_else(Default::default, |(_, m)| m)
+        } else {
+            egui::Modifiers::default()
+        };
+        i.keys_down.clear();
+        let down: Vec<egui::Key> = i
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::Key {
+                    key, pressed: true, ..
+                } => Some(*key),
+                _ => None,
+            })
+            .collect();
+        i.keys_down.extend(down);
+    });
+}
+
+impl Selftest {
     fn wait(&self, secs: f64) -> bool {
         self.mark.elapsed().as_secs_f64() >= secs
     }
@@ -886,7 +1056,7 @@ impl Selftest {
             // without its sidebar, where the toolbar starts past the traffic
             // lights
             90 if self.wait(0.5) => {
-                let screen = ctx.screen_rect();
+                let screen = ctx.content_rect();
                 app.view_menu = Some(egui::pos2(screen.right() - 12.0 - 38.0 - 272.0, 58.0));
                 println!("[selftest] SHOT options");
                 self.bump();
@@ -1838,6 +2008,12 @@ impl Selftest {
             // 83: waiting for the close to arrive — nothing left to do
             _ => {}
         }
+        if self.keys_lost {
+            println!(
+                "[selftest] a key pressed on the keyboard was not seen: the checks after it, which wait on the keys, are not made"
+            );
+            self.finish(ctx);
+        }
     }
 
     /// One arrow key's verdict: where it went from `kb_from`, or that it
@@ -1861,7 +2037,7 @@ impl Selftest {
                 13.0,
                 egui::FontFamily::Name(crate::theme::FAMILY_NUM.into()),
             );
-            ctx.fonts(|f| f.layout_no_wrap(text.to_owned(), id, egui::Color32::WHITE))
+            ctx.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), id, egui::Color32::WHITE))
                 .size()
                 .x
         };
@@ -4551,12 +4727,11 @@ impl Selftest {
         // `mac_cmd` must be in it for ⌘-shortcuts to see the key at all
         let mut modifiers = modifiers;
         if modifiers.command {
-            modifiers = modifiers
-                | if cfg!(target_os = "macos") {
-                    egui::Modifiers::MAC_CMD
-                } else {
-                    egui::Modifiers::CTRL
-                };
+            modifiers |= if cfg!(target_os = "macos") {
+                egui::Modifiers::MAC_CMD
+            } else {
+                egui::Modifiers::CTRL
+            };
         }
         (events, modifiers)
     }
@@ -4890,5 +5065,158 @@ impl Before {
             size: n.size,
             back,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{gate, key_of};
+    use crate::platform::KeyPress as Key;
+    use eframe::egui::Key as UiKey;
+    use eframe::egui::{self, Event, Modifiers, Pos2, RawInput};
+
+    /// One frame as the toolkit hands it over, with the gate at its start:
+    /// what the interface then sees of it.
+    fn seen(
+        events: Vec<Event>,
+        pressed: Option<(UiKey, Modifiers)>,
+        fresh: bool,
+    ) -> (Vec<Event>, Modifiers, Option<Pos2>, Vec<UiKey>) {
+        let ctx = egui::Context::default();
+        let raw = RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut out = None;
+        let mut frame = ctx.run_ui(raw, |ui| {
+            gate(ui.ctx(), pressed, fresh);
+            out = Some(ui.input(|i| {
+                let mut down: Vec<UiKey> = i.keys_down.iter().copied().collect();
+                down.sort();
+                (i.events.clone(), i.modifiers, i.pointer.latest_pos(), down)
+            }));
+        });
+        // the frame's textures are the renderer's to take; there is none here
+        frame.textures_delta.clear();
+        out.unwrap()
+    }
+
+    fn key(key: UiKey, modifiers: Modifiers) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn a_frame_of_a_run_in_a_window_holds_nothing_but_what_the_run_pressed() {
+        // the pointer crosses the map, a modifier comes down, another key with
+        // it, and a letter: none of it is left for the interface — and the
+        // modifiers are those the run says it held
+        let alt = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let cmd = Modifiers {
+            mac_cmd: true,
+            command: true,
+            ..Default::default()
+        };
+        let (events, modifiers, pointer, down) = seen(
+            vec![
+                Event::PointerMoved(Pos2::new(300.0, 200.0)),
+                Event::ModifiersChanged(alt),
+                key(UiKey::ArrowLeft, alt),
+                Event::Text("e".into()),
+            ],
+            Some((UiKey::Enter, Modifiers::NONE)),
+            true,
+        );
+        assert!(events.is_empty(), "{events:?}");
+        assert_eq!(modifiers, Modifiers::NONE);
+        assert_eq!(pointer, None);
+        assert!(down.is_empty());
+        // the run's own letter: with the text the toolkit makes of it
+        let (events, _, _, down) = seen(
+            vec![
+                Event::ModifiersChanged(Modifiers::NONE),
+                key(UiKey::S, Modifiers::NONE),
+                Event::Text("s".into()),
+                Event::Text("e".into()),
+            ],
+            Some((UiKey::S, Modifiers::NONE)),
+            true,
+        );
+        assert_eq!(
+            events,
+            vec![
+                key(UiKey::S, Modifiers::NONE),
+                Event::Text("s".into()),
+                Event::Text("e".into()),
+            ]
+        );
+        assert_eq!(down, vec![UiKey::S]);
+        // the run's own key: with it, and with nothing else that came along
+        let (events, modifiers, pointer, down) = seen(
+            vec![
+                Event::ModifiersChanged(alt),
+                key(UiKey::C, cmd),
+                Event::ModifiersChanged(alt),
+                Event::PointerMoved(Pos2::new(10.0, 10.0)),
+                key(UiKey::ArrowUp, cmd),
+            ],
+            Some((UiKey::C, cmd)),
+            true,
+        );
+        assert_eq!(events, vec![key(UiKey::C, cmd)]);
+        assert_eq!(modifiers, cmd);
+        assert_eq!(down, vec![UiKey::C]);
+        assert_eq!(pointer, None);
+    }
+
+    #[test]
+    fn a_frame_the_run_s_key_has_not_reached_holds_nothing() {
+        // the moments after a key is pressed are looked for it in; a frame it is
+        // not in is like any other — the run's modifiers included
+        let (events, modifiers, _, down) = seen(vec![], Some((UiKey::C, Modifiers::COMMAND)), true);
+        assert!(events.is_empty());
+        assert_eq!(modifiers, Modifiers::default());
+        assert!(down.is_empty());
+    }
+
+    #[test]
+    fn between_the_run_s_keys_nothing_of_the_keyboard_comes_through() {
+        // ⌘C is a copy to the toolkit, and comes as one while the run's key is
+        // looked for; a copy, a modifier or a key at any other time is not the run's
+        let (events, modifiers, _, down) = seen(
+            vec![Event::ModifiersChanged(Modifiers::SHIFT), Event::Copy],
+            Some((UiKey::C, Modifiers::COMMAND)),
+            true,
+        );
+        assert_eq!(events, vec![Event::Copy]);
+        assert_eq!(modifiers, Modifiers::COMMAND);
+        assert!(down.is_empty());
+        let (events, modifiers, _, down) = seen(
+            vec![Event::Copy, key(UiKey::C, Modifiers::COMMAND)],
+            None,
+            false,
+        );
+        assert!(events.is_empty(), "{events:?}");
+        assert_eq!(modifiers, Modifiers::default());
+        assert!(down.is_empty());
+    }
+
+    #[test]
+    fn the_arrows_keep_their_names() {
+        // the key a run presses and the one the interface looks for are one
+        assert_eq!(key_of(Key::Down), UiKey::ArrowDown);
+        assert_eq!(key_of(Key::Left), UiKey::ArrowLeft);
+        assert_eq!(key_of(Key::Right), UiKey::ArrowRight);
+        assert_eq!(key_of(Key::Up), UiKey::ArrowUp);
+        assert_eq!(key_of(Key::Num2), UiKey::Num2);
+        assert_eq!(key_of(Key::Escape), UiKey::Escape);
     }
 }

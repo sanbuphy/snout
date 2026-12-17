@@ -121,17 +121,68 @@ All notable changes to snout are documented here. The format follows
   the right-click menu and the Contents window are all reached from the
   keyboard now; what is left is in
   [the accessibility page](https://sanbuphy.github.io/snout/reference/accessibility).
-- **`rust-version` in `Cargo.toml`: 1.92**, the oldest Rust that builds
-  snout. CI builds the crate with exactly that version on every run, so a
-  dependency that needs a newer one fails there, with the update that
-  brought it.
+- **`rust-version` in `Cargo.toml`: 1.95**, the oldest Rust that builds
+  snout — it is egui's own since its 0.36. CI builds the crate with exactly
+  that version on every run, so a dependency that needs a newer one fails
+  there, with the update that brought it. The lock file keeps `parlance`,
+  under egui's system-font provider, at 0.1.1 for that reason: its 0.1.2
+  asks for Rust 1.96.
 - **`cargo deny` reads the lock file on every change** (`deny.toml`): every
   crate the binary links carries a permissive licence and comes from
   crates.io; none has an open advisory or is a yanked version. CI builds
   the API reference with warnings as errors as well.
 
+### Changed
+
+- **The interface is on egui 0.38**, from 0.29 — every call moved by hand,
+  and what compiles but behaves otherwise looked for
+  ([#2](https://github.com/sanbuphy/snout/issues/2)). What shows: text is
+  shaped and drawn by a new engine, with real kerning and ligatures, and
+  Chinese input works in the search field and the Contents window's filter
+  as it does in other apps; emoji come from the system's own font, in
+  colour, where a name has them. A window that is covered or hidden gets no
+  frame — snout draws nothing until its font is in, asks for one whole
+  frame then, and is shown right after it, as before. The OpenGL fallback
+  is gone: Metal is eframe's default, and every Mac that runs snout has it.
+  Every picture in the README was made again.
+- **The system font is handed over as macOS ships it.** The engine draws a
+  variable font at the weights the interface sets — 400 for text, 600 for
+  titles, in the optical size macOS sets interface text in — so the
+  instancing step is gone, and `oxifont-subset` with it. The copy with
+  digits of one width is made of three edits to the file, each measured:
+  the ten digits take the widest one's advance (`hmtx`) *and its entry in
+  the advances' variation table* (`HVAR`), and the kerning (`GPOS`) has no
+  script to shape for — without the last, twelve of the hundred pairs of
+  digits are pulled together by up to a quarter of a digit. A unit test
+  lays out every digit and every pair through the engine itself, at both
+  weights; with any one of the three left out, it fails.
+- **The Contents window is 780 × 580 pt, as it was drawn to be.** On egui
+  0.29 its contents ran 24 × 14 pt past that.
+- **The self-test in a window stands on its own.** It asks for its frames
+  while its window is covered, so nothing in front of it holds it up; the
+  pointer, the keys and the modifiers of whoever is at the Mac are kept out
+  of its frames, so a hand on the mouse no longer walks its checks off
+  their cells; and a key that is not seen ends the run with one failure,
+  not one for every check behind it. Off screen it runs in a debug build
+  as well.
+
 ### Performance
 
+- **Measured against egui 0.29, a frame while the map fills in costs about
+  an eighth more**: 2.2 ms against 1.9 on the M4 of *How fast*, 3.8 against
+  3.5 at the 95th percentile — of the 8.3 ms a 120 Hz display allows, and
+  with 1 of 562 frames over one refresh. Over a whole scan the interface's
+  work is within a tenth of what it was: fewer frames fit, each applying
+  more of the tree, and the text is shaped and drawn by a newer engine. Once
+  the tree is in, frames cost what they did to a tenth of a millisecond; the
+  first six, as the map appears, are heavier — up to 17 ms on the test tree,
+  25 on `/System/Library`, where it was 12. *How fast* has the new numbers,
+  and the bench's `interface` is again the app's whole work in a frame, the
+  tree's batches included.
+- **The executable is 15.3 MB, where it was 11.6** — egui's text engine
+  brings harfrust, skrifa and their Unicode tables. The copy in `snout.app`
+  is stripped of its local symbols as it is wrapped (13.3 MB); the build
+  keeps its own, for whoever reads a backtrace in it.
 - **The contents browser draws faster.** It sorted and filtered its folder
   on every frame the window was open; the rows are kept now, and made
   again only when the tree, the folder, the filter or the sort has
@@ -199,17 +250,16 @@ All notable changes to snout are documented here. The format follows
 
 ### Security
 
-- **snout's own font reading is off `ttf-parser`**, which no one
-  maintains
-  ([RUSTSEC-2026-0192](https://rustsec.org/advisories/RUSTSEC-2026-0192)),
-  and on [`read-fonts`](https://github.com/googlefonts/fontations): the
-  parser the advisory names, and the one egui itself moves to. The crate
-  is still in the lock file through `oxifont-subset`, which instances the
-  system's font, and egui's `ab_glyph`; [#6](https://github.com/sanbuphy/snout/issues/6)
-  says when it leaves — with #2, the step of egui that is due, whose text
-  engine takes a variable font's axes itself, so the instancing goes with
-  it. The self-test now measures, as the interface lays them out, that the
-  digits of the sizes' font are all one width.
+- **`ttf-parser` is out of the lock file, and `deny.toml` names no
+  exception any more.** It is the parser no one maintains
+  ([RUSTSEC-2026-0192](https://rustsec.org/advisories/RUSTSEC-2026-0192)).
+  snout's own font reading had gone to
+  [`read-fonts`](https://github.com/googlefonts/fontations) — the parser
+  the advisory names — and with egui 0.38 its text engine brings crates of
+  its own, so `oxifont-subset` and `ab_glyph` are gone too. That closes
+  [#6](https://github.com/sanbuphy/snout/issues/6). The self-test measures,
+  as the interface lays them out, that the digits of the sizes' font are
+  all one width.
 - **The documentation site is built with Vite 6.4.6.** VitePress 1.6 asks for
   Vite 5, which carries ten advisories that its line will not see fixed — one
   of them a remote-code-execution hole in the development server. Vite 6 is
@@ -220,9 +270,9 @@ All notable changes to snout are documented here. The format follows
   It comes with egui. `cargo deny` found it — and three yanked versions,
   moved on from since: `yoke-derive` 0.8.4, `owned_ttf_parser` 0.25.3 (with
   `ab_glyph` 0.2.33, which is built for it) and `pin-project-lite` 0.2.19.
-  The one advisory left is named in
-  `deny.toml` with its reason: `ttf-parser`, which no one maintains
-  ([#6](https://github.com/sanbuphy/snout/issues/6)).
+  The one advisory that stayed open — `ttf-parser`, which no one maintains
+  ([#6](https://github.com/sanbuphy/snout/issues/6)) — left with egui
+  0.38; nothing is excepted in `deny.toml` now.
 
 ## [0.2.3] — 2026-12-16
 

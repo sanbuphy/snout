@@ -3,7 +3,7 @@
 ## What you need
 
 macOS with Xcode or the Command Line Tools, and a stable Rust toolchain
-1.92 or later ([rustup](https://rustup.rs)). Python 3 for the scripts.
+1.95 or later ([rustup](https://rustup.rs)). Python 3 for the scripts.
 Pillow for the pictures. Node for the documentation site, and for nothing
 else.
 
@@ -31,7 +31,7 @@ src/
   bulk/         vendored getattrlistbulk bindings (see THIRD_PARTY_NOTICES.md)
   treemap.rs    squarified treemap
   platform.rs   what the system knows: accent colour, appearance, SF Symbols, the window's toolbar strip
-  fonts.rs      the system font, instanced at the weights the interface uses
+  fonts.rs      the system font, drawn at the weights the interface uses, its digits made one width
   app/
     canvas.rs   the map: drawing, hover, zoom animation
     layout.rs   cells for one frame, tiny-item merging
@@ -74,31 +74,31 @@ a week that the crates, the actions the workflows run and what the
 documentation site is built from are current, and opens one pull request
 for each; CI tests it like any other change.
 
-The one exception is egui, which the interface is made with (`eframe`).
-Every minor step of it changes its API, and the interface is built on
-details of that API, so it moves by hand —
-[#2](https://github.com/sanbuphy/snout/issues/2) tracks the step that is
-due — and Dependabot leaves its major steps alone until then. A patch
-inside the version in use still comes on its own.
+egui, which the interface is made with (`eframe`), is not an exception
+either: every minor step of it changes its API, and the interface is built
+on details of that API, so `Cargo.toml` names the one it is built on and
+only its patch releases come as pull requests. The next minor step is a
+move by hand — [#2](https://github.com/sanbuphy/snout/issues/2) was the
+last one, 0.29 to 0.38 — and its plan is worth reading before the one
+after it.
 
 The documentation site stands on VitePress 1.6, with Vite 6 put under it
 for a reason [these pages](./docs) give.
 
 `Cargo.toml` names the oldest Rust that builds the crate (`rust-version`:
-1.92). CI builds the crate with exactly that version on every run, so a
+1.95). CI builds the crate with exactly that version on every run, so a
 dependency that needs a newer one fails there, with the update that brought
-it. The number moves by hand, and a release notes it.
+it — as `parlance` 0.1.2 would, which is why the lock file holds its 0.1.1. The number moves by hand, and a release notes it.
 
 `cargo deny check` reads the lock file on every change, on CI
 (`cargo install cargo-deny` runs it here): every crate the binary links
 carries a licence from the list in `deny.toml` — permissive ones, and
 nothing copyleft — and comes from crates.io; none has an open advisory in
 [RustSec](https://rustsec.org)'s database or is a version its author has
-yanked. The one exception is named there with its reason, and
-[#6](https://github.com/sanbuphy/snout/issues/6) follows it: the font
-parser that `oxifont-subset` and egui's text rasteriser use is unmaintained.
-snout's own code reads fonts with `read-fonts`, the maintained successor —
-the one that move ends on.
+yanked. There is no exception: snout reads fonts with `read-fonts`, and
+the text engine of egui 0.38 comes with crates of its own, so the one
+unmaintained parser the lock file used to carry is gone
+([#6](https://github.com/sanbuphy/snout/issues/6)).
 
 ## Rules of the project
 

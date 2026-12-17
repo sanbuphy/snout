@@ -72,7 +72,7 @@ fn scan_row(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
     let mut browse = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
-        let id = ui.id().with("path");
+        let id = ui.scope_id().with("path");
         let width = (ui.available_width() - 58.0).max(60.0);
         let field = gfx::field_frame(
             ui,
@@ -133,11 +133,11 @@ fn notice(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
     };
     ui.add_space(8.0);
     let mut dismiss = false;
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(pal.danger.linear_multiply(0.14))
         .stroke(Stroke::new(1.0_f32, pal.danger.linear_multiply(0.5)))
-        .rounding(metrics::CORNER)
-        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+        .corner_radius(metrics::CORNER)
+        .inner_margin(gfx::inset(10.0, 8.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -557,7 +557,7 @@ fn location_row(
         actions.push(LocAction::View(node));
     }
     if hovered {
-        let id = ui.id().with(("location", rid));
+        let id = ui.scope_id().with(("location", rid));
         let y = rect.top() + 16.0;
         let rescan_at = Pos2::new(rect.right() - 32.0, y);
         super::hit(
@@ -734,6 +734,7 @@ pub fn kind_legend(ui: &mut egui::Ui, app: &mut App) {
                         11.0,
                         pal.accent_soft,
                         Stroke::new(1.0_f32, pal.accent),
+                        egui::StrokeKind::Middle,
                     );
                 } else if gfx::rect_contains_pointer(ui, rect) {
                     p.rect_filled(rect, 11.0, gfx::quiet_fill(&pal));

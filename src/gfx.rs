@@ -126,7 +126,7 @@ impl Icon {
 /// big — the size the system would give it. The texture is made once per size.
 pub fn icon(p: &Painter, icon: Icon, center: Pos2, points: f32, color: Color32) {
     let (name, weight) = icon.symbol();
-    let id = egui::Id::new(("symbol", name, weight.to_bits(), points.to_bits()));
+    let id = egui::Id::unique(("symbol", name, weight.to_bits(), points.to_bits()));
     match platform::texture(p.ctx(), id, name, points, weight) {
         Some((texture, size)) => {
             let rect = Rect::from_center_size(center, size);
@@ -212,7 +212,7 @@ pub fn text_galley(
     font: &FontId,
     color: Color32,
 ) -> std::sync::Arc<egui::Galley> {
-    ctx.fonts(|f| {
+    ctx.fonts_mut(|f| {
         f.layout_job(egui::text::LayoutJob::simple_singleline(
             text.to_owned(),
             font.clone(),
@@ -254,7 +254,12 @@ pub fn push_button_min(ui: &mut egui::Ui, text: &str, kind: Button, min_w: f32) 
     let (fill, stroke, text) = button_colors(&pal, kind, &resp);
     p.rect_filled(rect, metrics::CORNER, fill);
     // the border just inside the button, where the system draws it
-    p.rect_stroke(rect.shrink(0.5), metrics::CORNER - 0.5, stroke);
+    p.rect_stroke(
+        rect.shrink(0.5),
+        metrics::CORNER - 0.5,
+        stroke,
+        egui::StrokeKind::Middle,
+    );
     p.galley(rect.center() - g.size() / 2.0, g, text);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -289,6 +294,7 @@ pub fn push_button_if(
             rect.shrink(0.5),
             metrics::CORNER - 0.5,
             Stroke::new(1.0_f32, pal.border),
+            egui::StrokeKind::Middle,
         );
         p.galley(rect.center() - g.size() / 2.0, g, pal.text_faint);
     }
@@ -398,7 +404,7 @@ pub struct Segment<'a> {
 /// text at 13 pt. Returns the segment that was clicked.
 pub fn segmented(
     ui: &mut egui::Ui,
-    id_salt: impl std::hash::Hash,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
     segments: &[Segment],
 ) -> Option<usize> {
     segment_control(ui, id_salt, segments, metrics::CONTROL, theme::size::BODY)
@@ -407,7 +413,7 @@ pub fn segmented(
 /// The same in the small size: 20 pt tall, text at 11 pt.
 pub fn small_segmented(
     ui: &mut egui::Ui,
-    id_salt: impl std::hash::Hash,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
     segments: &[Segment],
 ) -> Option<usize> {
     segment_control(
@@ -422,7 +428,7 @@ pub fn small_segmented(
 /// A row of segments in one bordered capsule, the chosen one lit.
 fn segment_control(
     ui: &mut egui::Ui,
-    id_salt: impl std::hash::Hash,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
     segments: &[Segment],
     height: f32,
     text_size: f32,
@@ -454,10 +460,11 @@ fn segment_control(
         height / 2.0,
         pal.card,
         Stroke::new(1.0_f32, pal.border_strong),
+        egui::StrokeKind::Middle,
     );
     let mut clicked = None;
     let inner_h = height - 4.0;
-    let base = ui.id().with(id_salt);
+    let base = ui.scope_id().with(id_salt);
     let mut x = rect.left() + 2.0;
     for (k, seg) in segments.iter().enumerate() {
         let inner = Rect::from_min_size(
@@ -474,7 +481,12 @@ fn segment_control(
             };
             p.rect_filled(inner, inner_h / 2.0, lit);
             if !pal.dark {
-                p.rect_stroke(inner, inner_h / 2.0, Stroke::new(1.0_f32, theme::black(26)));
+                p.rect_stroke(
+                    inner,
+                    inner_h / 2.0,
+                    Stroke::new(1.0_f32, theme::black(26)),
+                    egui::StrokeKind::Middle,
+                );
             }
         } else if seg.enabled && hovered(&resp) && !resp.is_pointer_button_down_on() {
             p.rect_filled(inner, inner_h / 2.0, hover_fill(&pal));
@@ -565,7 +577,7 @@ pub fn field_frame(ui: &mut egui::Ui, id: egui::Id, size: Vec2, lead: Lead) -> F
         } else {
             Stroke::new(1.0_f32, quiet_border(&pal))
         };
-        p.rect(rect, rounding, fill, stroke);
+        p.rect(rect, rounding, fill, stroke, egui::StrokeKind::Middle);
         if let Some(lead_icon) = lead_icon {
             icon(
                 &p,
@@ -627,7 +639,9 @@ fn text_edit_built(
     );
     let resp = child.add(
         egui::TextEdit::singleline(text)
-            .frame(false)
+            // no box of its own: `field_frame` draws it; the text keeps
+            // the field's inset
+            .frame(egui::Frame::NONE.inner_margin(egui::epaint::Margin::symmetric(4, 2)))
             .desired_width(f32::INFINITY)
             .font(egui::FontId::new(
                 theme::size::BODY,
@@ -638,7 +652,7 @@ fn text_edit_built(
                     .size(theme::size::BODY)
                     .color(palette_for(ui.visuals().dark_mode).text_faint),
             )
-            .vertical_align(egui::Align::Center)
+            .align(egui::Align2::LEFT_CENTER)
             .lock_focus(keep_tab),
     );
     resp
@@ -678,7 +692,7 @@ pub fn separator(ui: &mut egui::Ui) {
 /// when the volume is nearly full.
 /// The bar `usage_bar` draws, painted into `rect`.
 pub fn paint_usage_bar(p: &Painter, rect: Rect, frac: f32) {
-    let dark = p.ctx().style().visuals.dark_mode;
+    let dark = p.ctx().global_style().visuals.dark_mode;
     let pal = palette_for(dark);
     let frac = frac.clamp(0.0, 1.0);
     let r = rect.height() / 2.0;
@@ -695,7 +709,7 @@ pub fn paint_usage_bar(p: &Painter, rect: Rect, frac: f32) {
 /// The app's own icon, `size` points tall, drawn once and kept.
 pub fn app_icon(p: &Painter, center: Pos2, size: f32) {
     let ctx = p.ctx();
-    let key = egui::Id::new("app-icon");
+    let key = egui::Id::unique("app-icon");
     let handle = match ctx.data_mut(|d| d.get_temp::<TextureHandle>(key)) {
         Some(found) => found,
         None => {
@@ -726,14 +740,21 @@ pub fn popup_frame(ui: &egui::Ui, margin: f32) -> egui::Frame {
     egui::Frame::popup(ui.style())
         .fill(pal.panel)
         .stroke(Stroke::new(1.0_f32, pal.border_strong))
-        .rounding(metrics::CORNER_PANEL + 2.0)
+        .corner_radius(metrics::CORNER_PANEL + 2.0)
         .shadow(egui::epaint::Shadow {
-            offset: Vec2::new(0.0, 6.0),
-            blur: 20.0,
-            spread: 0.0,
+            offset: [0, 6],
+            blur: 20,
+            spread: 0,
             color: theme::black(if pal.dark { 150 } else { 45 }),
         })
-        .inner_margin(egui::Margin::same(margin))
+        .inner_margin(inset(margin, margin))
+}
+
+/// The margin of a frame with a hairline. Since egui 0.31 a frame's stroke
+/// takes a point of room of its own, inside the margin it used to share: this
+/// hands that point back, so that a frame keeps the size it had.
+pub fn inset(x: f32, y: f32) -> egui::epaint::Margin {
+    egui::epaint::MarginF32::symmetric(x - 1.0, y - 1.0).into()
 }
 
 /// Paint over the corner of a rounded area that something square was drawn
@@ -761,7 +782,7 @@ pub fn cover_corner(p: &Painter, corner: Pos2, dir: Vec2, radius: f32, color: Co
     for i in 0..STEPS {
         mesh.add_triangle(tip, i, i + 1);
     }
-    p.add(egui::Shape::Mesh(mesh));
+    p.add(egui::Shape::Mesh(mesh.into()));
 }
 
 // ---------------------------------------------------------------------------
@@ -832,7 +853,7 @@ impl Tip {
 
     /// Paint the tooltip next to `anchor`, kept inside `bounds`.
     pub fn paint(self, ctx: &egui::Context, painter: &Painter, anchor: Pos2, bounds: Rect) {
-        let pal = palette_for(ctx.style().visuals.dark_mode);
+        let pal = palette_for(ctx.global_style().visuals.dark_mode);
         let mut w = 0.0f32;
         let mut h = 0.0f32;
         let galleys: Vec<_> = self
@@ -844,7 +865,7 @@ impl Tip {
                     TipTone::Secondary => pal.text_weak,
                     TipTone::Tertiary => pal.text_faint,
                 };
-                ctx.fonts(|f| {
+                ctx.fonts_mut(|f| {
                     f.layout_job(egui::text::LayoutJob::simple_singleline(
                         line.text.clone(),
                         FontId::new(line.size, line.family.clone()),
@@ -880,7 +901,12 @@ impl Tip {
             Color32::from_rgb(0xF7, 0xF7, 0xF7)
         };
         painter.rect_filled(rect, 6.0, fill);
-        painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, quiet_border(&pal)));
+        painter.rect_stroke(
+            rect,
+            6.0,
+            Stroke::new(1.0_f32, quiet_border(&pal)),
+            egui::StrokeKind::Middle,
+        );
         let mut y = rect.min.y + pad;
         for g in &galleys {
             // a galley drawn with its layout colours; this is only the fallback

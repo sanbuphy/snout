@@ -15,7 +15,7 @@ use crate::util::shorten;
 use super::{App, ListKeys, ListSort, ListState, MenuState};
 
 pub fn show(ctx: &egui::Context, app: &mut App) {
-    let pal = palette_for(ctx.style().visuals.dark_mode);
+    let pal = palette_for(ctx.global_style().visuals.dark_mode);
     trash_dialog(ctx, app, &pal);
     open_dialog(ctx, app, &pal);
     context_menu(ctx, app, &pal);
@@ -25,8 +25,8 @@ pub fn show(ctx: &egui::Context, app: &mut App) {
 /// Invisible full-screen layer above the normal UI. Returns true for the
 /// click that dismisses a popup; that click goes no further.
 pub fn dismiss_shield(ctx: &egui::Context, id: &'static str) -> bool {
-    let screen = ctx.screen_rect();
-    egui::Area::new(egui::Id::new(id))
+    let screen = ctx.content_rect();
+    egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
@@ -39,8 +39,8 @@ pub fn dismiss_shield(ctx: &egui::Context, id: &'static str) -> bool {
 /// A dialog over a dimmed, click-proof window, laid out as an alert is: what
 /// it is about at the top, the buttons at the bottom right.
 fn modal(ctx: &egui::Context, id: &'static str, pal: &Palette, body: impl FnOnce(&mut egui::Ui)) {
-    let screen = ctx.screen_rect();
-    egui::Area::new(egui::Id::new("modal-shield"))
+    let screen = ctx.content_rect();
+    egui::Area::new(egui::Id::unique("modal-shield"))
         .order(egui::Order::Middle)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
@@ -48,7 +48,7 @@ fn modal(ctx: &egui::Context, id: &'static str, pal: &Palette, body: impl FnOnce
             ui.painter()
                 .rect_filled(screen, 0.0, theme::black(if pal.dark { 96 } else { 44 }));
         });
-    egui::Area::new(egui::Id::new(id))
+    egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Middle)
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
         .show(ctx, |ui| {
@@ -57,14 +57,14 @@ fn modal(ctx: &egui::Context, id: &'static str, pal: &Palette, body: impl FnOnce
             egui::Frame::popup(ui.style())
                 .fill(pal.panel)
                 .stroke(Stroke::new(1.0_f32, pal.border_strong))
-                .rounding(16.0)
+                .corner_radius(16.0)
                 .shadow(egui::epaint::Shadow {
-                    offset: Vec2::new(0.0, 16.0),
-                    blur: 44.0,
-                    spread: 0.0,
+                    offset: [0, 16],
+                    blur: 44,
+                    spread: 0,
                     color: theme::black(if pal.dark { 150 } else { 70 }),
                 })
-                .inner_margin(egui::Margin::same(20.0))
+                .inner_margin(gfx::inset(20.0, 20.0))
                 .show(ui, body);
         });
 }
@@ -110,11 +110,11 @@ fn headline(ui: &mut egui::Ui, pal: &Palette, icon: Icon, tint: Color32, title: 
 
 /// What a dialog is about: the name, where it is, what is in it.
 fn subject(ui: &mut egui::Ui, pal: &Palette, n: &crate::scan::Node, path: &str) {
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(pal.field)
         .stroke(Stroke::new(1.0_f32, pal.border))
-        .rounding(metrics::CORNER)
-        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+        .corner_radius(metrics::CORNER)
+        .inner_margin(gfx::inset(10.0, 8.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
@@ -162,6 +162,7 @@ fn focus_ring(ui: &egui::Ui, r: Rect, pal: &Palette) {
         r.expand(3.0),
         metrics::CORNER + 3.0,
         Stroke::new(3.0_f32, pal.focus_ring),
+        egui::StrokeKind::Middle,
     );
 }
 
@@ -534,7 +535,7 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     let mut pick: Option<Pick> = None;
     // the item the pointer lies on, if any
     let mut under: Option<usize> = None;
-    egui::Area::new(egui::Id::new("context-menu"))
+    egui::Area::new(egui::Id::unique("context-menu"))
         .order(egui::Order::Foreground)
         .fixed_pos(menu.pos)
         .constrain(true)
@@ -613,11 +614,7 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
 /// Clickable, and not a stop of the toolkit's own `Tab` order: the
 /// keyboard of this window is `ListKeys` — one thing lit at a time — never
 /// a focus nothing shows.
-const CLICK_NO_FOCUS: Sense = Sense {
-    click: true,
-    drag: false,
-    focusable: false,
-};
+const CLICK_NO_FOCUS: Sense = Sense::CLICK;
 
 /// The strip at the top of the Contents window: a close control where a
 /// window's traffic lights are, and the title in the middle of it.
@@ -627,7 +624,7 @@ fn title_strip(ui: &mut egui::Ui, title: &str, pal: &Palette) -> bool {
         Pos2::new(rect.left() + 8.0, rect.center().y),
         Vec2::splat(13.0),
     );
-    let resp = ui.interact(button, ui.id().with("close"), CLICK_NO_FOCUS);
+    let resp = ui.interact(button, ui.scope_id().with("close"), CLICK_NO_FOCUS);
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
         p.circle_filled(button.center(), 6.5, Color32::from_rgb(0xFF, 0x5F, 0x57));
@@ -710,7 +707,7 @@ fn list_header(ui: &mut egui::Ui, row: Rect, h: Header, pal: &Palette) -> bool {
     super::hit("list-sort", r);
     let resp = ui.interact(
         r,
-        ui.id().with(("list-sort", label)),
+        ui.scope_id().with(("list-sort", label)),
         if sortable {
             CLICK_NO_FOCUS
         } else {
@@ -805,23 +802,23 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     let num_font = FontId::new(theme::size::CALL_OUT, num());
 
     egui::Window::new("Contents")
-        .id(egui::Id::new("contents-window"))
+        .id(egui::Id::unique("contents-window"))
         .title_bar(false)
         .open(&mut open)
         .default_size([780.0, 580.0])
         .anchor(egui::Align2::RIGHT_CENTER, [-14.0, 0.0])
         .frame(
-            egui::Frame::window(&ctx.style())
+            egui::Frame::window(&ctx.global_style())
                 .fill(pal.panel)
                 .stroke(Stroke::new(1.0_f32, pal.border_strong))
-                .rounding(metrics::CORNER_PANEL + 2.0)
+                .corner_radius(metrics::CORNER_PANEL + 2.0)
                 .shadow(egui::epaint::Shadow {
-                    offset: Vec2::new(0.0, 12.0),
-                    blur: 36.0,
-                    spread: 0.0,
+                    offset: [0, 12],
+                    blur: 36,
+                    spread: 0,
                     color: theme::black(if pal.dark { 150 } else { 60 }),
                 })
-                .inner_margin(egui::Margin::same(12.0)),
+                .inner_margin(gfx::inset(12.0, 12.0)),
         )
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
@@ -851,7 +848,7 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
-                    let id = ui.id().with("filter");
+                    let id = ui.scope_id().with("filter");
                     let field = gfx::field_frame(
                         ui,
                         id,
@@ -936,8 +933,9 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
             } else {
                 theme::black(11)
             };
-            // the table stops short of the window's bottom edge
-            let table_h = (ui.available_height() - 12.0).max(60.0);
+            // The table runs to the window's frame. A window closes up to what
+            // it holds, so space left under the rows would only make it shorter
+            let table_h = ui.available_height().max(60.0);
             let row_h = metrics::ROW;
             super::hit(
                 "list-table",
@@ -967,7 +965,7 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                     let y_min = ui.max_rect().top() + first as f32 * row_h;
                     let y_max = ui.max_rect().top() + last as f32 * row_h;
                     let table = Rect::from_x_y_ranges(ui.max_rect().x_range(), y_min..=y_max);
-                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(table), |ui| {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(table), |ui| {
                         ui.skip_ahead_auto_ids(first);
                         ui.spacing_mut().item_spacing.y = 0.0;
                         for (i, &k) in rows[first..last].iter().enumerate() {

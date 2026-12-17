@@ -716,10 +716,10 @@ pub fn apply_style(ctx: &egui::Context, dark: bool) {
     v.panel_fill = p.panel;
     v.extreme_bg_color = p.field;
     v.faint_bg_color = p.card;
-    v.code_bg_color = p.card;
+    v.code.bg_color = p.card;
     v.window_stroke = Stroke::new(1.0_f32, p.border_strong);
-    v.window_rounding = egui::Rounding::same(metrics::CORNER_PANEL);
-    v.menu_rounding = egui::Rounding::same(metrics::CORNER);
+    v.window_corner_radius = metrics::CORNER_PANEL.into();
+    v.menu_corner_radius = metrics::CORNER.into();
     // a window's shadow falls below it and spreads far; a menu's does not
     v.window_shadow = shadow(22.0, 48.0, if dark { 170 } else { 55 });
     v.popup_shadow = shadow(8.0, 22.0, if dark { 190 } else { 60 });
@@ -736,7 +736,7 @@ pub fn apply_style(ctx: &egui::Context, dark: bool) {
         (&mut v.widgets.hovered, p.card_hover, p.card_hover),
         (&mut v.widgets.active, p.card_hover, p.card_hover),
     ] {
-        w.rounding = egui::Rounding::same(metrics::CORNER);
+        w.corner_radius = metrics::CORNER.into();
         w.weak_bg_fill = fill;
         w.bg_fill = over;
         w.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
@@ -744,7 +744,7 @@ pub fn apply_style(ctx: &egui::Context, dark: bool) {
     }
     ctx.set_visuals(v);
 
-    let mut style = (*ctx.style()).clone();
+    let mut style = (*ctx.global_style()).clone();
     let regular = FontFamily::Proportional;
     style.text_styles = [
         (TextStyle::Small, FontId::new(size::SMALL, regular.clone())),
@@ -763,22 +763,22 @@ pub fn apply_style(ctx: &egui::Context, dark: bool) {
     style.spacing.button_padding = egui::vec2(10.0, 4.0);
     style.spacing.interact_size = egui::vec2(32.0, metrics::CONTROL);
     style.spacing.slider_width = 130.0;
-    style.spacing.window_margin = egui::Margin::same(16.0);
-    style.spacing.menu_margin = egui::Margin::same(5.0);
+    style.spacing.window_margin = egui::epaint::MarginF32::same(16.0).into();
+    style.spacing.menu_margin = egui::epaint::MarginF32::same(5.0).into();
     style.spacing.tooltip_width = 360.0;
     // the thin bar that appears while scrolling, as on macOS
     style.spacing.scroll.floating = true;
     style.spacing.scroll.bar_inner_margin = 3.0;
     style.spacing.scroll.floating_width = 9.0;
     style.spacing.scroll.bar_width = 11.0;
-    ctx.set_style(style);
+    ctx.set_global_style(style);
 }
 
 fn shadow(y: f32, blur: f32, alpha: u8) -> egui::epaint::Shadow {
     egui::epaint::Shadow {
-        offset: egui::vec2(0.0, y),
-        blur,
-        spread: 0.0,
+        offset: [0, y as i8],
+        blur: blur.round() as u8,
+        spread: 0,
         color: black(alpha),
     }
 }
@@ -861,8 +861,10 @@ fn first_existing(paths: &[&str]) -> Option<std::path::PathBuf> {
 }
 
 /// (Re)install fonts: the system faces (or the embedded ones when they could
-/// not be made) plus every fallback the scanned names turned out to need.
+/// not be read) plus every fallback the scanned names turned out to need.
 pub fn install_fonts(ctx: &egui::Context, needs: &ScriptNeeds, sys: Option<&crate::fonts::Faces>) {
+    use std::sync::Arc;
+
     let mut fonts = FontDefinitions::default();
     let mut fallbacks: Vec<(String, std::path::PathBuf)> = Vec::new();
     if needs.cjk {
@@ -881,33 +883,46 @@ pub fn install_fonts(ctx: &egui::Context, needs: &ScriptNeeds, sys: Option<&crat
         if let Ok(bytes) = std::fs::read(path) {
             fonts
                 .font_data
-                .insert(name.clone(), FontData::from_owned(bytes));
+                .insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
         }
     }
 
     // every family: its own faces first, then the fallbacks, then egui's own
-    // emoji and anything-goes faces
+    // last-resort faces. Anything else is the system's to supply: the engine
+    // asks macOS for a face for a character none of these has — the emoji
+    // among them (see `fonts::system_fonts`)
     let mut order = |family: FontFamily, mut lead: Vec<String>| {
         lead.extend(fallbacks.iter().map(|(name, _)| name.clone()));
-        lead.push("NotoEmoji-Regular".into());
-        lead.push("emoji-icon-font".into());
-        lead.push("Ubuntu-Light".into());
+        for name in FontDefinitions::builtin_font_names() {
+            if !lead.iter().any(|own| own == name) {
+                lead.push((*name).to_owned());
+            }
+        }
         fonts.families.insert(family, lead);
     };
     let named = |name: &str| FontFamily::Name(name.into());
 
     match sys {
         Some(f) => {
-            let mut add = |key: &str, bytes: &[u8]| {
-                fonts
-                    .font_data
-                    .insert(key.into(), FontData::from_owned(bytes.to_vec()));
-            };
-            add("sf", &f.regular);
-            add("sf-semibold", &f.semibold);
-            add("sf-tab", &f.regular_tab);
+            // the file once, at two weights: a weight is a coordinate of the
+            // face, not a copy of it
+            let mut face =
+                |key: &str, bytes: &Arc<Vec<u8>>, tweak: egui::epaint::text::FontTweak| {
+                    let shared: egui::epaint::text::Blob = bytes.clone();
+                    fonts.font_data.insert(
+                        key.into(),
+                        Arc::new(FontData::from_blob(shared, 0).tweak(tweak)),
+                    );
+                };
+            let (regular, semibold) = (
+                crate::fonts::at(crate::fonts::REGULAR),
+                crate::fonts::at(crate::fonts::SEMIBOLD),
+            );
+            face("sf", &f.text, regular.clone());
+            face("sf-semibold", &f.text, semibold);
+            face("sf-tab", &f.text_tab, regular);
             if let Some(mono) = &f.mono {
-                add("sf-mono", mono);
+                face("sf-mono", mono, Default::default());
             }
             order(FontFamily::Proportional, vec!["sf".into()]);
             order(
@@ -925,16 +940,17 @@ pub fn install_fonts(ctx: &egui::Context, needs: &ScriptNeeds, sys: Option<&crat
             order(named(FAMILY_NUM), vec!["sf-tab".into(), "sf".into()]);
         }
         None => {
-            fonts
-                .font_data
-                .insert("inter".into(), FontData::from_static(INTER_REGULAR));
+            fonts.font_data.insert(
+                "inter".into(),
+                Arc::new(FontData::from_static(INTER_REGULAR)),
+            );
             fonts.font_data.insert(
                 "inter-semibold".into(),
-                FontData::from_static(INTER_SEMIBOLD),
+                Arc::new(FontData::from_static(INTER_SEMIBOLD)),
             );
             fonts.font_data.insert(
                 "inter-tab".into(),
-                FontData::from_owned(inter_tabular().to_vec()),
+                Arc::new(FontData::from_owned(inter_tabular().to_vec())),
             );
             order(FontFamily::Proportional, vec!["inter".into()]);
             order(FontFamily::Monospace, vec!["Hack".into(), "inter".into()]);
