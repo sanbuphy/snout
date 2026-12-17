@@ -74,13 +74,17 @@ a week that the crates, the actions the workflows run and what the
 documentation site is built from are current, and opens one pull request
 for each; CI tests it like any other change.
 
-egui, which the interface is made with (`eframe`), is not an exception
-either: every minor step of it changes its API, and the interface is built
-on details of that API, so `Cargo.toml` names the one it is built on and
-only its patch releases come as pull requests. The next minor step is a
-move by hand — [#2](https://github.com/sanbuphy/snout/issues/2) was the
-last one, 0.29 to 0.38 — and its plan is worth reading before the one
-after it.
+egui — which the interface is made with, through `eframe`, with the font
+provider beside it — is the one exception: every minor step of it changes
+its API, and the interface is built on details of that API, so
+`.github/dependabot.yml` leaves those steps to be made by hand, and
+[#2](https://github.com/sanbuphy/snout/issues/2) was the last one, 0.29 to
+0.38; its plan is worth reading before the one after it. A patch inside
+the version in use still comes, as a pull request of its own outside the
+weekly group: what it may break, it breaks alone. `read-fonts`, which
+finds the widths in the system font, is held the same way to the version
+the text engine reads fonts with, so that the lock file carries one copy
+of it.
 
 The documentation site stands on VitePress 1.6, with Vite 6 put under it
 for a reason [these pages](./docs) give.
