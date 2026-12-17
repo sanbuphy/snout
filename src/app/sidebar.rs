@@ -124,10 +124,7 @@ fn scan_row(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
             browse = true;
         }
         let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        // an id of its own: a notice above must not change what the keyboard holds
-        let button = ui
-            .push_id("scan", |ui| gfx::push_button(ui, "Scan", Button::Accent))
-            .inner;
+        let button = gfx::push_button(ui, "Scan", Button::Accent);
         super::hit("scan", button.rect);
         if enter || button.clicked() {
             scan = true;

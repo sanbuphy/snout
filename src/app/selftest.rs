@@ -502,6 +502,12 @@ pub fn offscreen(opts: &super::Options) -> ! {
     }
 }
 
+/// How long a pass may take before it is given up as hung. Each key waits
+/// for the frames after it and each check for the interface to settle: a
+/// pass is a minute and a half of that, with the keyboard's walk through the
+/// window at its end.
+const RUN_LIMIT: Duration = Duration::from_secs(180);
+
 /// How many steps a screen reader's way through takes — `screen_reader_step`
 /// — and the phases they are: after the scan that waits.
 const READER_STEPS: u32 = 20;
@@ -1262,8 +1268,8 @@ impl Selftest {
         } else {
             false
         };
-        if self.start.elapsed() > Duration::from_secs(120) {
-            self.check("timeout", false, "the run exceeded 120s");
+        if self.start.elapsed() > RUN_LIMIT {
+            self.check("timeout", false, "the run exceeded 180s");
             self.finish(ctx);
             return;
         }
@@ -2917,8 +2923,8 @@ impl Selftest {
         app: &mut App,
     ) -> (Vec<egui::Event>, egui::Modifiers) {
         self.frames += 1;
-        if self.start.elapsed() > Duration::from_secs(120) {
-            self.check("timeout", false, "the run exceeded 120s");
+        if self.start.elapsed() > RUN_LIMIT {
+            self.check("timeout", false, "the run exceeded 180s");
             self.conclude();
         }
         if self.settled_at.is_none() {

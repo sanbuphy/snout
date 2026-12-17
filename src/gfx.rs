@@ -420,7 +420,9 @@ pub fn small_button(ui: &mut egui::Ui, text: &str, kind: Button) -> Response {
 }
 
 /// A push button: `height` tall, its title in `text_size`, `pad` of air in
-/// all, and never less than `min_w` wide.
+/// all, and never less than `min_w` wide. Called by its title, so that it is
+/// the same widget whatever comes up around it — and the keyboard stays on
+/// it.
 fn button(
     ui: &mut egui::Ui,
     text: &str,
@@ -438,7 +440,12 @@ fn button(
         .painter()
         .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER);
     let size = Vec2::new((g.size().x + pad).max(min_w), height);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let resp = ui.interact(
+        rect,
+        ui.make_persistent_id(("button", text)),
+        Sense::click(),
+    );
     // a button to a screen reader too, called what it says — and the default,
     // the way forward, is said to be that
     a11y::named(
@@ -577,46 +584,44 @@ pub fn toolbar_item(
     enabled: bool,
     tooltip: &str,
 ) -> Response {
-    ui.push_id(id, |ui| {
-        // one that cannot be used now is no stop for the keyboard either
-        let sense = if enabled {
-            Sense::click()
-        } else {
-            Sense::CLICK
-        };
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(32.0, 28.0), sense);
-        // to a screen reader: a button called `name`, with the tip for what
-        // else there is to say of it
+    // one that cannot be used now is no stop for the keyboard either
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::CLICK
+    };
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(32.0, 28.0), Sense::hover());
+    let resp = ui.interact(rect, ui.make_persistent_id(("toolbar-item", id)), sense);
+    // to a screen reader: a button called `name`, with the tip for what else
+    // there is to say of it
+    if enabled {
+        a11y::named(&resp, Role::Button, name);
+    } else {
+        a11y::disabled(&resp, Role::Button, name);
+    }
+    a11y::described(ui, &resp, tooltip);
+    if enabled {
+        focus_ring(ui, &resp, metrics::CORNER);
+    }
+    if ui.is_rect_visible(rect) {
+        let pal = palette_for(ui.visuals().dark_mode);
+        let p = ui.painter_at(rect);
         if enabled {
-            a11y::named(&resp, Role::Button, name);
-        } else {
-            a11y::disabled(&resp, Role::Button, name);
-        }
-        a11y::described(ui, &resp, tooltip);
-        if enabled {
-            focus_ring(ui, &resp, metrics::CORNER);
-        }
-        if ui.is_rect_visible(rect) {
-            let pal = palette_for(ui.visuals().dark_mode);
-            let p = ui.painter_at(rect);
-            if enabled {
-                if resp.is_pointer_button_down_on() {
-                    p.rect_filled(rect, metrics::CORNER, pal.card_hover);
-                } else if hovered(&resp) {
-                    p.rect_filled(rect, metrics::CORNER, pal.card);
-                }
+            if resp.is_pointer_button_down_on() {
+                p.rect_filled(rect, metrics::CORNER, pal.card_hover);
+            } else if hovered(&resp) {
+                p.rect_filled(rect, metrics::CORNER, pal.card);
             }
-            let color = if enabled { pal.text } else { pal.text_faint };
-            icon(&p, symbol, rect.center(), points, color);
         }
-        let resp = resp.on_hover_text(tooltip);
-        if enabled {
-            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        } else {
-            resp
-        }
-    })
-    .inner
+        let color = if enabled { pal.text } else { pal.text_faint };
+        icon(&p, symbol, rect.center(), points, color);
+    }
+    let resp = resp.on_hover_text(tooltip);
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
 }
 
 /// What a segment of a segmented control shows: a symbol, or a word.
