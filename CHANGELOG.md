@@ -171,14 +171,14 @@ All notable changes to snout are documented here. The format follows
 - **Measured against egui 0.29, a frame while the map fills in costs about
   an eighth more**: 2.2 ms against 1.9 on the M4 of *How fast*, 3.8 against
   3.5 at the 95th percentile — of the 8.3 ms a 120 Hz display allows, and
-  with 1 of 562 frames over one refresh. Over a whole scan the interface's
-  work is within a tenth of what it was: fewer frames fit, each applying
-  more of the tree, and the text is shaped and drawn by a newer engine. Once
-  the tree is in, frames cost what they did to a tenth of a millisecond; the
-  first six, as the map appears, are heavier — up to 17 ms on the test tree,
-  25 on `/System/Library`, where it was 12. *How fast* has the new numbers,
-  and the bench's `interface` is again the app's whole work in a frame, the
-  tree's batches included.
+  with 0 of 562 frames over one refresh, 1 of 642 on `/System/Library`.
+  Over a whole scan the interface's work is within a tenth of what it was:
+  fewer frames fit, each applying more of the tree, and the text is shaped
+  and drawn by a newer engine. Once the tree is in, frames cost what they
+  did to a tenth of a millisecond; the first six, as the map appears, are
+  heavier — up to 17 ms on the test tree, 25 on `/System/Library`, where it
+  was 12. *How fast* has the new numbers, and the bench's `interface` is
+  again the app's whole work in a frame, the tree's batches included.
 - **The executable is 15.3 MB, where it was 11.6** — egui's text engine
   brings harfrust, skrifa and their Unicode tables. The copy in `snout.app`
   is stripped of its local symbols as it is wrapped (13.3 MB); the build

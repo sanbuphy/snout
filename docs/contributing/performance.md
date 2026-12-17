@@ -74,7 +74,8 @@ something:
   is one layout problem; the squarified layout and the dotted-block merging are
   where its cost sits.
 - **The first frames.** The six frames in which the map first appears are the
-  heaviest — up to 12 ms — as the cells are laid out from nothing.
+  heaviest — up to 17 ms on the test tree, 25 on `/System/Library` — as
+  the cells are laid out from nothing.
 - **Search over millions of names.** One keystroke is matched against every
   name; the matcher is SIMD for ASCII, and allocates for cased non-ASCII.
 - **Memory of the tree.** `Node` is packed for the walk's sake — a disk's worth
