@@ -5,12 +5,14 @@
 //! previous layout is kept and the new one grows out of (or the old one
 //! shrinks into) the rectangle of the folder that was entered or left.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
 use eframe::egui;
-use egui::{Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+use egui::{Color32, FontId, Pos2, Rect, Role, Sense, Shape, Stroke, Vec2};
 
+use crate::a11y;
 use crate::fmtutil::{human_count, human_size};
 use crate::gfx::{self, Button, Tip};
 use crate::kind::Kind;
@@ -192,6 +194,26 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         }
     }
 
+    // What a screen reader pressed — a cell, or the way to the folder as a
+    // list — is what the pointer's click on it would be.
+    let mut as_list = false;
+    // named in every frame — in the ones a click of the pointer lands in too
+    let pressed = spoken(ui, app, &resp, canvas);
+    if action.is_none() {
+        match pressed {
+            Some(Spoken::Cell(node)) => {
+                app.keyboard = None;
+                action = Some(if app.arena.nodes[node as usize].is_dir {
+                    Action::Enter(node)
+                } else {
+                    Action::FileClick(node)
+                });
+            }
+            Some(Spoken::AsList) => as_list = true,
+            None => {}
+        }
+    }
+
     // ---- 3. paint ----------------------------------------------------------
     let mut start: Option<Start> = None;
     let mut labels: Vec<Rect> = Vec::new();
@@ -294,6 +316,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     app.label_rects = labels;
 
     // ---- 4. apply ----------------------------------------------------------
+    if as_list && app.current.is_some() {
+        app.list_view = Some(super::ListState::new(app.current.unwrap_or(0)));
+    }
     match action {
         Some(Action::Enter(node)) => {
             let n = &app.arena.nodes[node as usize];
@@ -846,6 +871,139 @@ fn rings(p: &egui::Painter, app: &App, pal: &Palette) {
 }
 
 // ---------------------------------------------------------------------------
+// The map for a screen reader
+
+/// How many cells a screen reader is given: the largest in view. A map can
+/// hold thousands, and a list of them all would be no list.
+const SPOKEN_CELLS: usize = 50;
+
+/// The cells a screen reader is given: the largest in view, each node once,
+/// at most `SPOKEN_CELLS` of them — largest first.
+pub(super) fn spoken_cells(app: &App) -> Vec<(u32, Rect, f64)> {
+    let mut cells: Vec<(u64, u32, Rect, f64)> = app
+        .cells
+        .iter()
+        .filter_map(|c| {
+            let n = c.node?;
+            Some((app.arena.nodes[n as usize].size, n, c.rect, c.frac))
+        })
+        .collect();
+    cells.sort_by_key(|c| std::cmp::Reverse(c.0));
+    cells.dedup_by(|a, b| a.1 == b.1);
+    cells.truncate(SPOKEN_CELLS);
+    cells
+        .into_iter()
+        .map(|(_, n, rect, frac)| (n, rect, frac))
+        .collect()
+}
+
+/// What a screen reader is given for a cell of the map: its name, its size,
+/// whether it is a folder, and its share of the view. One function, so that
+/// the self-test looks for the name that is given.
+pub(super) fn spoken_name(node: &crate::scan::Node, frac: f64) -> String {
+    let share = format!("{:.0}% of this view", frac * 100.0);
+    if node.is_dir {
+        format!("{}, {}, folder, {share}", node.name, human_size(node.size))
+    } else {
+        format!("{}, {}, {share}", node.name, human_size(node.size))
+    }
+}
+
+/// What a screen reader pressed on the map.
+#[derive(Clone, Copy)]
+enum Spoken {
+    Cell(u32),
+    AsList,
+}
+
+/// The map for a screen reader, which cannot read a picture. The map itself
+/// is named by the folder, and says how to have it as a list. Under it hang
+/// the largest cells in view, each by name and size — and first, the way to
+/// the folder as a list. The pointer cannot reach these: it clicks the map,
+/// which finds the cell itself. So each is made pressable for a screen reader
+/// alone, and returns what was pressed.
+fn spoken(ui: &mut egui::Ui, app: &App, map: &egui::Response, canvas: Rect) -> Option<Spoken> {
+    let ctx = ui.ctx().clone();
+    if !a11y::asking() {
+        return None;
+    }
+    let key = if cfg!(target_os = "macos") {
+        "⌘2"
+    } else {
+        "Ctrl+2"
+    };
+    if app.roots.is_empty() {
+        a11y::named(map, Role::Group, "Welcome to snout");
+        return None;
+    }
+    let folder = app.current.map(|c| &app.arena.nodes[c as usize]);
+    // a location is called as the sidebar calls it, not by its whole path
+    let shown = |n: &crate::scan::Node| {
+        app.roots
+            .iter()
+            .find(|r| Some(r.node) == app.current)
+            .map_or(n.name.clone(), |r| r.display_name())
+    };
+    a11y::named(
+        map,
+        Role::List,
+        match folder {
+            Some(n) => format!("Map of {}", shorten(&shown(n), 48)),
+            None => "Map of every location".to_owned(),
+        },
+    );
+    a11y::described(
+        ui,
+        map,
+        format!(
+            "Every file is a rectangle, sized by the space it takes on disk. What is largest in view is listed here; {key} reads the folder as a list."
+        ),
+    );
+    // under the map in the tree
+    let list = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("spoken")
+            .max_rect(canvas)
+            .accessibility_parent(map.id),
+    );
+    let mut pressed: HashMap<egui::accesskit::NodeId, Spoken> = HashMap::new();
+    if folder.is_some() {
+        let way = list.interact(
+            canvas,
+            list.make_persistent_id("as a list"),
+            egui::Sense::hover(),
+        );
+        a11y::control(&way, Role::Button, true, None, "Show this folder as a list");
+        a11y::described(
+            ui,
+            &way,
+            format!("The same as {key}: every item of the folder with its name and size."),
+        );
+        a11y::pressable(ui, &way);
+        pressed.insert(way.id.accesskit_id(), Spoken::AsList);
+    }
+    for (n, rect, frac) in spoken_cells(app) {
+        let node = &app.arena.nodes[n as usize];
+        let cell = list.interact(
+            rect,
+            list.make_persistent_id(("cell", n)),
+            egui::Sense::hover(),
+        );
+        a11y::named(&cell, Role::ListItem, spoken_name(node, frac));
+        a11y::described(ui, &cell, app.node_path(n));
+        a11y::pressable(ui, &cell);
+        pressed.insert(cell.id.accesskit_id(), Spoken::Cell(n));
+    }
+    // which of them a screen reader pressed this frame
+    ctx.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            egui::Event::AccessKitActionRequest(r) => pressed.get(&r.target_node).copied(),
+            _ => None,
+        })
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Tooltips, placeholders, welcome
 
 fn tooltip(app: &App, node: u32, frac: f64, roster: &[(String, u64)]) -> Tip {
@@ -916,11 +1074,15 @@ fn welcome(
         true,
         pal.text,
     );
-    p.galley(
-        Pos2::new(cx - title.size().x / 2.0, top + logo_size + 18.0),
-        title,
-        pal.text,
+    let at = Pos2::new(cx - title.size().x / 2.0, top + logo_size + 18.0);
+    a11y::painted(
+        ui,
+        "welcome-title",
+        Rect::from_min_size(at, title.size()),
+        "See what's eating your disk.",
+        Role::Heading,
     );
+    p.galley(at, title, pal.text);
     let sub = text_at(
         &ctx,
         "Every file becomes a rectangle, sized by the space it really occupies on disk.",
@@ -929,11 +1091,15 @@ fn welcome(
         false,
         pal.text_weak,
     );
-    p.galley(
-        Pos2::new(cx - sub.size().x / 2.0, top + logo_size + 46.0),
-        sub,
-        pal.text_weak,
+    let at = Pos2::new(cx - sub.size().x / 2.0, top + logo_size + 46.0);
+    a11y::painted(
+        ui,
+        "welcome-sub",
+        Rect::from_min_size(at, sub.size()),
+        "Every file becomes a rectangle, sized by the space it really occupies on disk.",
+        Role::Label,
     );
+    p.galley(at, sub, pal.text_weak);
     // the three ways to start
     let row_y = top + logo_size + 84.0;
     let row = Rect::from_min_size(
@@ -962,11 +1128,15 @@ fn welcome(
         false,
         pal.text_faint,
     );
-    p.galley(
-        Pos2::new(cx - hint.size().x / 2.0, row_y + metrics::CONTROL + 16.0),
-        hint,
-        pal.text_faint,
+    let at = Pos2::new(cx - hint.size().x / 2.0, row_y + metrics::CONTROL + 16.0);
+    a11y::painted(
+        ui,
+        "welcome-hint",
+        Rect::from_min_size(at, hint.size()),
+        "…or drop a folder anywhere in this window",
+        Role::Label,
     );
+    p.galley(at, hint, pal.text_faint);
     if drag {
         // a sheet of glass over the window, with the target drawn on it
         let r = canvas.shrink(10.0);

@@ -3,6 +3,7 @@
 //!   snout [PATH…]             Launch the GUI; the paths are scanned on startup
 //!   snout --headless PATH…    Print a disk usage report instead
 
+mod a11y;
 mod app;
 // Vendored `getattrlistbulk` (macOS only); only part of its API is used.
 #[cfg(target_os = "macos")]

@@ -79,7 +79,13 @@ the window, its clock put half a minute back and still scanning; the status
 bar saying what it waits for; Stop, off screen a click on the button; the
 line that stays, with Rescan; the place's row in the sidebar; a search in
 what was read, finding nothing and saying so; and, with nobody at the window,
-the stop after 30 s. In a window it ends by closing the window as its
+the stop after 30 s. Off screen it goes on as a screen reader would: the tree
+macOS is given for VoiceOver is built and read on every frame of the pass — a
+control in it without a role or a name fails the run — and the last steps
+press controls the way VoiceOver does, with the event macOS sends: the way in
+to the list, a cell of the map, *Up One Level*, a largest file's row, an item
+of a menu, a theme, a search result, *Cancel*.
+In a window the pass ends by closing the window as its
 red button does, and the run fails if the program is still going five seconds
 later: closing the window is what makes snout leave nothing behind.
 

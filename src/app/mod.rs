@@ -595,6 +595,14 @@ pub struct App {
     // notices
     pub status: Option<(String, Instant)>,
     pub error: Option<(String, Instant)>,
+    /// what was last said aloud to a screen reader — the status line as it
+    /// changes, each thing once
+    pub said: Option<String>,
+    /// what has been said already: the waiting line, for itself and then with
+    /// its reason; the stopped line; the keyboard's cell, until it moves
+    wait_said: u8,
+    stopped_said: Option<String>,
+    keyboard_said: Option<String>,
     /// what the last frame said in the status bar — its line, and the line
     /// of a scan that was stopped — and under the search field: for a check
     /// to read
@@ -722,6 +730,10 @@ impl App {
             fonts_dirty: true,
             status: None,
             error: None,
+            said: None,
+            wait_said: 0,
+            stopped_said: None,
+            keyboard_said: None,
             status_shown: None,
             stopped_shown: None,
             search_shown: None,
@@ -775,7 +787,10 @@ impl App {
     }
 
     pub fn set_status(&mut self, msg: impl Into<String>) {
-        self.status = Some((msg.into(), Instant::now()));
+        let msg = msg.into();
+        // said aloud too: what was scanned, what was copied
+        self.said = Some(msg.clone());
+        self.status = Some((msg, Instant::now()));
     }
 
     pub fn show_error(&mut self, msg: impl Into<String>) {
@@ -2263,6 +2278,8 @@ impl App {
         // a handle of its own, so that `ui` stays free for the panels
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
+        // whether a screen reader is asking for the tree this frame
+        crate::a11y::ask(ctx);
         HITS.with(|h| h.borrow_mut().clear());
         self.offer_map(ctx);
         self.handle_drops(ctx);
@@ -3649,19 +3666,34 @@ impl App {
                         .scan_waiting_on()
                         .unwrap_or_else(|| "the disk".to_owned());
                     text = format!("Waiting for {place} to answer · {} s", waited.as_secs());
-                    if waited >= self.wait_hint {
+                    let reason = waited >= self.wait_hint;
+                    if reason {
                         text.push_str(
                             " — if macOS is asking whether snout may read your files, answer it and the scan goes on",
                         );
                     }
                     whole = Some(text.clone());
+                    // said aloud to a screen reader: the line once, and once
+                    // more when the reason comes with it
+                    let stage = u8::from(reason) + 1;
+                    if self.wait_said < stage {
+                        self.wait_said = stage;
+                        self.said = Some(text.clone());
+                    }
+                } else {
+                    self.wait_said = 0;
                 }
                 ui.add(egui::Spinner::new().size(11.0).color(p.text_weak));
                 Some(text)
             } else if let Some((s, _)) = &self.status {
                 Some(s.clone())
             } else if let Some(line) = self.keyboard_line() {
-                // where the keyboard rests on the map
+                // where the keyboard rests on the map — said as it moves to
+                // another cell
+                if self.keyboard_said.as_deref() != Some(line.as_str()) {
+                    self.keyboard_said = Some(line.clone());
+                    self.said = Some(line.clone());
+                }
                 Some(line)
             } else if !self.roots.is_empty() {
                 None
@@ -3669,12 +3701,13 @@ impl App {
                 Some("Drop a folder anywhere to scan it".to_owned())
             };
             self.status_shown = text.clone();
+            let mut line_at = ui.max_rect();
             if let Some(text) = text {
                 let tip = whole.unwrap_or_else(|| {
                     "Nothing is ever written to disk: no logs, no history, no settings"
                         .to_owned()
                 });
-                ui.add(
+                let line = ui.add(
                     egui::Label::new(
                         egui::RichText::new(text)
                             .size(small)
@@ -3684,7 +3717,17 @@ impl App {
                     .truncate(),
                 )
                 .on_hover_text(tip);
+                line_at = line.rect;
             }
+            // a place that says aloud what the status line comes to, each new
+            // thing once: a progress figure changes every frame and is not news
+            crate::a11y::said(
+                ui.ctx(),
+                line_at,
+                egui::Role::Status,
+                egui::accesskit::Live::Polite,
+                self.said.as_deref(),
+            );
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !scanning.is_empty() {
@@ -3707,6 +3750,11 @@ impl App {
                         _ => format!("Scan of {} locations stopped", stopped.len()),
                     };
                     self.stopped_shown = Some(line.clone());
+                    // said once, the first frame it is there
+                    if self.stopped_said.as_deref() != Some(line.as_str()) {
+                        self.stopped_said = Some(line.clone());
+                        self.said = Some(line.clone());
+                    }
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(line)

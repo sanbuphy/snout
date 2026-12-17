@@ -6,6 +6,27 @@ All notable changes to snout are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Every control is named for VoiceOver, and the map has a text form.** The
+  window is one image snout draws, and of it macOS was given the text fields
+  and little else. Each button, row and item drawn by hand is given to macOS
+  now with a role and a name: the toolbar's buttons, the search field as a
+  search field; the sidebar's rows — a place with its size and how its scan
+  stands, a largest file with its path — and the two buttons of a place that
+  until now existed only under the pointer; the menus, each item followed by
+  the key that does the same; the rows of the Contents window; the buttons of
+  the dialogs, which are alerts now, called by their question and said aloud
+  as they open. **The map is a list** called by the folder — *Map of
+  Downloads* — with first the way to the folder as a list, then the fifty
+  largest cells in view, each by name, size and share of the view; to press
+  one is to click it. **The status line is read aloud** as it changes, each
+  new thing once. None of it is built while no screen reader asks. What macOS
+  is *given* is checked by the self-test off screen, on every frame — a
+  control without a role or a name fails the run — and its last steps press
+  controls the way VoiceOver does. Nobody using VoiceOver has tried it yet:
+  [#5](https://github.com/sanbuphy/snout/issues/5) stays open for that.
+
 ### Fixed
 
 - **A scan was cancelled after 30 seconds in which the map did not grow — and

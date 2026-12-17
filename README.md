@@ -377,8 +377,9 @@ drop a folder on it and it says so.
   keyboard — `Tab`, the arrow keys — the right-click menu opens with `⌃⏎`, and a
   file can be found, looked at, opened, listed, shown in the Finder and moved to
   the Trash without a pointer, and the Contents window is walked from the
-  keyboard too. And the window is an image snout draws, of which VoiceOver gets
-  the text fields and little else.
+  keyboard too. The window is an image snout draws, and every control in it is
+  named for VoiceOver — the map as a list of the fifty largest cells, the
+  status line read aloud — though nobody using VoiceOver has tried it yet.
   [Accessibility](https://sanbuphy.github.io/snout/reference/accessibility) says exactly
   what there is, and tracks the rest.
 

@@ -125,6 +125,17 @@ pub struct Selftest {
     /// the scan that waits: the folder it was started on, and its location
     waiting_dir: Option<PathBuf>,
     waiting_rid: u64,
+    /// the tree of the frame before, as macOS is given it for a screen
+    /// reader — off screen, where it is asked for
+    tree: Option<crate::a11y::Tree>,
+    /// how many frames had their tree read
+    trees_read: u32,
+    /// every control found without a role or a name, each said once
+    nameless: std::collections::HashSet<String>,
+    /// a screen reader's way through: the view, the root and the node it acts on
+    reader_view: Option<Option<u32>>,
+    reader_root: Option<u32>,
+    reader_node: Option<u32>,
     roots_before: usize,
 }
 
@@ -444,6 +455,9 @@ pub fn offscreen(opts: &super::Options) -> ! {
     let ctx = egui::Context::default();
     // the faces of the system, as a window's engine has them
     crate::fonts::system_fonts(&ctx);
+    // what macOS is given of the window for a screen reader is built only
+    // when something asks for it — here something does, and reads it
+    ctx.enable_accesskit();
     let mut app = App::new(&ctx, opts);
     let mut test = Selftest::new(false, opts.initial.first().cloned());
     let start = Instant::now();
@@ -471,10 +485,20 @@ pub fn offscreen(opts: &super::Options) -> ! {
             app.ui(ui);
         });
         frame.textures_delta.clear();
+        // the tree of the frame, as macOS would have been given it
+        if let Some(update) = frame.platform_output.accesskit_update.as_ref() {
+            test.read_the_tree(crate::a11y::Tree::of(update));
+        }
         // let the scanner threads and the clock-based animations move on
         std::thread::sleep(Duration::from_millis(6));
     }
 }
+
+/// How many steps a screen reader's way through takes — `screen_reader_step`
+/// — and the phases they are: after the scan that waits.
+const READER_STEPS: u32 = 20;
+const READER_FROM: u32 = 131 + WAITING_STEPS;
+const READER_TO: u32 = READER_FROM + READER_STEPS - 1;
 
 /// Whether the search field is where the keyboard is.
 fn search_focused(app: &App, ctx: &egui::Context) -> bool {
@@ -906,6 +930,12 @@ impl Selftest {
             between_arrows: 0,
             waiting_dir: None,
             waiting_rid: 0,
+            tree: None,
+            trees_read: 0,
+            nameless: std::collections::HashSet::new(),
+            reader_view: None,
+            reader_root: None,
+            reader_node: None,
             roots_before: 0,
         }
     }
@@ -5202,10 +5232,22 @@ impl Selftest {
             131..=140 if self.queue.is_empty() => {
                 if let Some(next) = self.waiting_scan_step(ctx, app, self.phase - 131) {
                     self.mark = Instant::now();
-                    if next >= WAITING_STEPS {
+                    // off screen a screen reader's way through comes after
+                    self.phase = if next >= WAITING_STEPS {
+                        READER_FROM
+                    } else {
+                        131 + next
+                    };
+                }
+            }
+            // 141–160: a screen reader's way through — `screen_reader_step`
+            READER_FROM..=READER_TO if self.queue.is_empty() => {
+                if let Some(next) = self.screen_reader_step(ctx, app, self.phase - READER_FROM) {
+                    self.mark = Instant::now();
+                    if next >= READER_STEPS {
                         self.conclude();
                     }
-                    self.phase = 131 + next;
+                    self.phase = READER_FROM + next;
                 }
             }
             _ => {}
@@ -5751,6 +5793,593 @@ impl Selftest {
                 if let Some(node) = app.roots.first().map(|r| r.node) {
                     app.navigate_to(Some(node));
                 }
+            }
+            _ => return None,
+        }
+        Some(step + 1)
+    }
+
+    /// What the frame gave a screen reader: every control a screen reader
+    /// stops at is to have a role and a name. One that has not is said — each
+    /// once — with what role it has and where it lies.
+    fn read_the_tree(&mut self, tree: crate::a11y::Tree) {
+        self.trees_read += 1;
+        for (role, at) in tree.nameless() {
+            let said = format!(
+                "{role} at x {}–{}, y {}–{}",
+                at.left(),
+                at.right(),
+                at.top(),
+                at.bottom()
+            );
+            if self.nameless.insert(said.clone()) {
+                self.check(
+                    "a screen reader is given no control without a role and a name",
+                    false,
+                    said,
+                );
+            }
+        }
+        self.tree = Some(tree);
+    }
+
+    /// What macOS sends on when a screen reader presses the node of `role`
+    /// called `name`: after `frames` more frames. Said when there is none.
+    fn press_later(&mut self, tree: &crate::a11y::Tree, role: egui::Role, name: &str, frames: u32) {
+        match tree.find(role, name) {
+            Some((_, id, _)) => self.after(frames, crate::a11y::press(id)),
+            None => self.check(
+                "what a screen reader is to press is in the tree, by role and name",
+                false,
+                format!("{role:?} called {name:?}"),
+            ),
+        }
+    }
+
+    /// The first cell a screen reader is given that is a folder with
+    /// something in it, with its share of the view.
+    fn folder_cell(&self, app: &App) -> Option<(u32, f64)> {
+        super::canvas::spoken_cells(app)
+            .into_iter()
+            .map(|(n, _, frac)| (n, frac))
+            .find(|(n, _)| {
+                let node = &app.arena.nodes[*n as usize];
+                node.is_dir && node.first_child.is_some()
+            })
+    }
+
+    /// The first cell a screen reader is given that is a file.
+    fn file_cell(&self, app: &App) -> Option<(u32, f64)> {
+        super::canvas::spoken_cells(app)
+            .into_iter()
+            .map(|(n, _, frac)| (n, frac))
+            .find(|(n, _)| !app.arena.nodes[*n as usize].is_dir)
+    }
+
+    /// A screen reader's way through, off screen — the last steps of the
+    /// pass. What macOS is given is read from the tree of the frame before
+    /// (`read_the_tree`); what macOS sends on when someone presses a node in
+    /// VoiceOver is sent for real, as the toolkit's own event. Returns the
+    /// step to go on with, and `None` until the step's time has come.
+    fn screen_reader_step(&mut self, ctx: &egui::Context, app: &mut App, step: u32) -> Option<u32> {
+        use egui::accesskit::Live;
+        use egui::accesskit::Toggled;
+        use egui::Role;
+        let toggled = |on: bool| Some(if on { Toggled::True } else { Toggled::False });
+        let name_of = |app: &App, n: u32| app.arena.nodes[n as usize].name.clone();
+        match step {
+            // 0: the resting window, as a screen reader has it — then the way
+            // to the folder as a list
+            0 if self.wait(0.3) => {
+                let Some(tree) = self.tree.clone() else {
+                    self.check(
+                        "the window is given to a screen reader as a tree of named controls",
+                        false,
+                        "no tree was built off screen",
+                    );
+                    return Some(READER_STEPS);
+                };
+                self.check(
+                    "the window is given to a screen reader as a tree of named controls",
+                    !tree.is_empty(),
+                    format!("{} nodes", tree.len()),
+                );
+                let toggle = if app.sidebar_hidden {
+                    "Show Sidebar"
+                } else {
+                    "Hide Sidebar"
+                };
+                let missing = tree.missing(&[
+                    (Role::Group, "History"),
+                    (Role::Button, toggle),
+                    (Role::Button, "Back"),
+                    (Role::Button, "Forward"),
+                    (Role::Button, "Up One Level"),
+                    (Role::SearchInput, "Search"),
+                    (Role::Button, "More Options"),
+                ]);
+                self.check(
+                    "with every control of the toolbar, by role and name",
+                    missing.is_empty(),
+                    format!("not found: {missing}"),
+                );
+                if !app.sidebar_hidden {
+                    let mut wanted = vec![
+                        (Role::TextInput, "Folder to scan"),
+                        (Role::Button, "Choose a Folder…"),
+                        (Role::DefaultButton, "Scan"),
+                        (Role::SectionHeader, "Favorites"),
+                        (Role::SectionHeader, "Locations"),
+                    ];
+                    if !app.top_files.is_empty() {
+                        wanted.push((Role::SectionHeader, "Largest Files"));
+                    }
+                    let missing = tree.missing(&wanted);
+                    self.check(
+                        "and of the sidebar",
+                        missing.is_empty(),
+                        format!("not found: {missing}"),
+                    );
+                }
+                let place = app
+                    .roots
+                    .first()
+                    .map(|r| (r.node, r.display_name()))
+                    .unwrap_or((0, String::new()));
+                self.reader_root = Some(place.0);
+                let rescan = format!("Rescan {}", place.1);
+                let remove = format!("Remove {} from the window", place.1);
+                let row = tree.starting(Role::Button, &format!("{}, ", place.1));
+                self.check(
+                    "with the row of the place, and the two buttons of it that show under the pointer only",
+                    !row.is_empty() && tree.has(Role::Button, &rescan) && tree.has(Role::Button, &remove),
+                    format!(
+                        "{} rows, a Rescan: {}, a Remove: {}",
+                        row.len(),
+                        tree.has(Role::Button, &rescan),
+                        tree.has(Role::Button, &remove)
+                    ),
+                );
+                let maps = tree.starting(Role::List, "Map of ");
+                let items = tree.of_role(Role::ListItem);
+                // the cells hang under the map, and the first is the largest
+                // cell in view — the largest is the first given
+                let under = maps.first().is_some_and(|(_, map, _)| {
+                    items.iter().all(|(_, id, _)| tree.is_under(*map, *id))
+                });
+                let first_is_largest = items.first().is_some_and(|(_, _, node)| {
+                    super::canvas::spoken_cells(app)
+                        .first()
+                        .is_some_and(|(n, _, frac)| {
+                            crate::a11y::Tree::name(node)
+                                == Some(
+                                    super::canvas::spoken_name(
+                                        &app.arena.nodes[*n as usize],
+                                        *frac,
+                                    )
+                                    .as_str(),
+                                )
+                        })
+                });
+                self.check(
+                    "with the map as a list called by the folder, the largest cells under it, largest first, and the way to the folder as a list",
+                    maps.len() == 1 && !items.is_empty() && under && first_is_largest
+                        && tree.has(Role::Button, "Show this folder as a list"),
+                    format!(
+                        "{} maps, {} cells, under the map: {under}, the largest first: {first_is_largest} ({:?})",
+                        maps.len(),
+                        items.len(),
+                        items.first().and_then(|(_, _, node)| crate::a11y::Tree::name(node))
+                    ),
+                );
+                let status = tree.of_role(Role::Status);
+                self.check(
+                    "and a place that says the status line aloud as it changes",
+                    status.len() == 1 && status[0].2.live() == Some(Live::Polite),
+                    format!("{} status nodes", status.len()),
+                );
+                self.reader_view = Some(app.current);
+                self.press_later(&tree, Role::Button, "Show this folder as a list", 0);
+            }
+            // 1: the folder as a list — the window as a screen reader has it
+            1 if self.wait(0.5) && self.queue.is_empty() => {
+                let tree = self.tree.clone().unwrap_or_default();
+                let first = app
+                    .list_view
+                    .as_ref()
+                    .and_then(|l| l.shown().first().copied())
+                    .map(|k| {
+                        let n = &app.arena.nodes[k as usize];
+                        if n.is_dir {
+                            format!("{}/, {}, folder", n.name, human_size(n.size))
+                        } else {
+                            format!("{}, {}", n.name, human_size(n.size))
+                        }
+                    });
+                let missing = tree.missing(&[
+                    (Role::Button, "Close"),
+                    (Role::TextInput, "Filter"),
+                    (Role::ColumnHeader, "Name"),
+                ]);
+                let headers = tree.of_role(Role::ColumnHeader).len();
+                let row = first
+                    .as_deref()
+                    .is_some_and(|name| tree.has(Role::Button, name));
+                self.check(
+                    "the way in, pressed by a screen reader, opens the folder as a list — with the window's close button, filter, headers and rows, each named",
+                    app.list_view.is_some()
+                        && missing.is_empty()
+                        && headers >= 2
+                        && row,
+                    format!(
+                        "the list is {:?}, not found: {missing}, {headers} headers, the first row {:?} in the tree: {row}",
+                        app.list_view.as_ref().map(|l| l.node),
+                        first
+                    ),
+                );
+                self.key(egui::Key::Escape, egui::Modifiers::NONE);
+            }
+            // 2: closed — then the largest folder
+            2 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "Esc closes the list again",
+                    app.list_view.is_none() && self.reader_view == Some(app.current),
+                    format!(
+                        "the list is {:?}, the view is {:?}",
+                        app.list_view.as_ref().map(|l| l.node),
+                        app.current
+                    ),
+                );
+                let tree = self.tree.clone().unwrap_or_default();
+                if let Some((n, frac)) = self.folder_cell(app) {
+                    self.reader_node = Some(n);
+                    self.press_later(
+                        &tree,
+                        Role::ListItem,
+                        &super::canvas::spoken_name(&app.arena.nodes[n as usize], frac),
+                        0,
+                    );
+                } else {
+                    self.check("a folder with something in it is in view", false, "none is");
+                }
+            }
+            // 3: in the folder — then Up One Level
+            3 if self.wait(0.7) && self.queue.is_empty() => {
+                self.check(
+                    "a cell of the map, pressed by a screen reader, opens the folder",
+                    app.current.is_some() && app.current == self.reader_node,
+                    format!(
+                        "the view is {:?}, the folder {:?}",
+                        app.current, self.reader_node
+                    ),
+                );
+                let tree = self.tree.clone().unwrap_or_default();
+                self.press_later(&tree, Role::Button, "Up One Level", 0);
+            }
+            // 4: back up — then the largest file's row in the sidebar
+            4 if self.wait(0.7) && self.queue.is_empty() => {
+                self.check(
+                    "and Up One Level, pressed the same way, goes back up",
+                    self.reader_view == Some(app.current),
+                    format!("the view is {:?}, was {:?}", app.current, self.reader_view),
+                );
+                let tree = self.tree.clone().unwrap_or_default();
+                match app.top_files.first() {
+                    Some(top) => {
+                        self.reader_node = Some(top.node);
+                        self.press_later(
+                            &tree,
+                            Role::Button,
+                            &format!("{}, {}", top.name, human_size(top.size)),
+                            0,
+                        );
+                    }
+                    None => self.check("a largest file is listed", false, "none is"),
+                }
+            }
+            // 5: where the file is — then its cell
+            5 if self.wait(0.6) && self.queue.is_empty() => {
+                let file = self.reader_node;
+                let parent = file.and_then(|n| app.arena.nodes[n as usize].parent.get());
+                self.check(
+                    "a largest file's row in the sidebar, pressed by a screen reader, opens where the file is",
+                    file.is_some() && app.focus_node == file && app.current == parent,
+                    format!(
+                        "the selection is {:?}, the file {:?}, the view {:?}, its folder {:?}",
+                        app.focus_node, file, app.current, parent
+                    ),
+                );
+                let tree = self.tree.clone().unwrap_or_default();
+                if let Some((n, frac)) = self.file_cell(app) {
+                    self.reader_node = Some(n);
+                    self.press_later(
+                        &tree,
+                        Role::ListItem,
+                        &super::canvas::spoken_name(&app.arena.nodes[n as usize], frac),
+                        0,
+                    );
+                } else {
+                    self.check(
+                        "a file is among the cells a screen reader is given of the folder it is in",
+                        false,
+                        "none is",
+                    );
+                }
+            }
+            // 6: the file selected — then back to the place, and its Rescan
+            6 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "and the file's cell, pressed the same way, selects the file",
+                    app.focus_node == self.reader_node,
+                    format!(
+                        "the selection is {:?}, the file {:?}",
+                        app.focus_node, self.reader_node
+                    ),
+                );
+                let tree = self.tree.clone().unwrap_or_default();
+                let place = app
+                    .roots
+                    .first()
+                    .map(|r| (r.node, r.display_name()))
+                    .unwrap_or((0, String::new()));
+                self.reader_root = Some(place.0);
+                app.navigate_to(Some(place.0));
+                self.press_later(&tree, Role::Button, &format!("Rescan {}", place.1), 0);
+            }
+            // 7: read again — then a line to be said
+            7 if self.wait(0.6) && !app.any_scanning() && self.queue.is_empty() => {
+                let root = app.roots.first().map(|r| r.node);
+                self.check(
+                    "a button of the sidebar that shows under the pointer only is pressed by a screen reader all the same: the place is read again",
+                    root.is_some() && root != self.reader_root,
+                    format!("the place's root is {root:?}, was {:?}", self.reader_root),
+                );
+                app.set_status("A line for a screen reader");
+            }
+            // 8: said — then a dialog
+            8 if self.wait(0.3) => {
+                let tree = self.tree.clone().unwrap_or_default();
+                let said = tree
+                    .of_role(Role::Status)
+                    .first()
+                    .map(|(_, _, node)| (node.label().map(str::to_owned), node.live()));
+                self.check(
+                    "what the status line says is given to a screen reader as it changes",
+                    said == Some((
+                        Some("A line for a screen reader".to_owned()),
+                        Some(Live::Polite),
+                    )),
+                    format!("{said:?}"),
+                );
+                // the first cell a screen reader is given — a folder or a file
+                if let Some((n, _, _)) = super::canvas::spoken_cells(app).first().copied() {
+                    self.reader_node = Some(n);
+                    app.ask_trash(n);
+                } else {
+                    self.check("a cell is in view", false, "none is");
+                }
+            }
+            // 9: the dialog — then Cancel
+            9 if self.wait(0.4) && self.queue.is_empty() => {
+                let tree = self.tree.clone().unwrap_or_default();
+                let what = self
+                    .reader_node
+                    .map(|n| {
+                        if app.arena.nodes[n as usize].is_dir {
+                            "folder"
+                        } else {
+                            "file"
+                        }
+                    })
+                    .unwrap_or("thing");
+                let asked = format!("Move this {what} to the Trash?");
+                let alert = tree
+                    .starting(Role::AlertDialog, "Move this ")
+                    .into_iter()
+                    // the alert is called by its question, and what it has to say after it
+                    .filter(|(_, _, node)| {
+                        crate::a11y::Tree::name(node).is_some_and(|n| n.starts_with(&asked))
+                    })
+                    .collect::<Vec<_>>();
+                let missing = tree.missing(&[
+                    (Role::Button, "Move to Trash"),
+                    (Role::DefaultButton, "Cancel"),
+                ]);
+                self.check(
+                    "a dialog is given as an alert, called by its question, said aloud as it opens, with its buttons named",
+                    alert.len() == 1 && alert[0].2.live() == Some(Live::Assertive) && missing.is_empty(),
+                    format!(
+                        "{} alerts, live {:?}, not found: {missing}",
+                        alert.len(),
+                        alert.first().map(|(_, _, node)| node.live())
+                    ),
+                );
+                self.press_later(&tree, Role::DefaultButton, "Cancel", 0);
+            }
+            // 10: kept — then the menu of the largest folder
+            10 if self.wait(0.4) && self.queue.is_empty() => {
+                let kept = self
+                    .reader_node
+                    .is_some_and(|n| !app.arena.nodes[n as usize].dead);
+                self.check(
+                    "Cancel, pressed by a screen reader, closes the dialog and keeps the file",
+                    app.confirm_trash.is_none() && kept,
+                    format!(
+                        "the dialog is {:?}, the file is kept: {kept}",
+                        app.confirm_trash
+                    ),
+                );
+                if let Some((n, _)) = self.folder_cell(app) {
+                    self.reader_node = Some(n);
+                    app.open_menu(n, egui::pos2(520.0, 300.0));
+                } else {
+                    self.check("a folder with something in it is in view", false, "none is");
+                }
+            }
+            // 11: the menu — then List contents
+            11 if self.wait(0.4) && self.queue.is_empty() => {
+                let tree = self.tree.clone().unwrap_or_default();
+                let folder = self.reader_node.map(|n| name_of(app, n));
+                let menu = folder
+                    .as_deref()
+                    .and_then(|name| tree.find(Role::Menu, name));
+                let missing = tree.missing(&[
+                    (Role::MenuItem, "Zoom in"),
+                    (Role::MenuItem, "List contents…"),
+                    (Role::MenuItem, "Quick Look"),
+                    (Role::MenuItem, "Copy"),
+                    (Role::MenuItem, "Copy path"),
+                    (Role::MenuItem, "Move to Trash…"),
+                ]);
+                // every item says the key that does the same on the map
+                let keys = tree
+                    .of_role(Role::MenuItem)
+                    .into_iter()
+                    .all(|(_, _, node)| {
+                        node.description().is_some_and(|d| {
+                            d.starts_with("The key that does the same on the map: ")
+                        })
+                    });
+                self.check(
+                    "the menu of a folder is given as a menu, called by the folder, its items named with the key that does the same",
+                    menu.is_some() && missing.is_empty() && keys,
+                    format!(
+                        "the menu is {:?}, not found: {missing}, the keys are said: {keys}",
+                        menu.is_some()
+                    ),
+                );
+                self.press_later(&tree, Role::MenuItem, "List contents…", 0);
+            }
+            // 12: the list — then closed, and the options menu
+            12 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "an item of the menu, pressed by a screen reader, does what it says",
+                    app.list_view.as_ref().map(|l| l.node) == self.reader_node
+                        && app.menu.is_none(),
+                    format!(
+                        "the list is {:?}, the menu {:?}",
+                        app.list_view.as_ref().map(|l| l.node),
+                        app.menu.as_ref().map(|m| m.node)
+                    ),
+                );
+                self.key(egui::Key::Escape, egui::Modifiers::NONE);
+            }
+            // 13: closed — then the options menu
+            13 if self.wait(0.5) && self.queue.is_empty() => {
+                self.check(
+                    "Esc closes it",
+                    app.list_view.is_none(),
+                    format!("the list is {:?}", app.list_view.as_ref().map(|l| l.node)),
+                );
+                app.view_menu = Some(egui::pos2(900.0, 70.0));
+            }
+            // 14: the options menu — then a theme
+            14 if self.wait(0.4) && self.queue.is_empty() => {
+                let tree = self.tree.clone().unwrap_or_default();
+                let missing = tree.missing(&[
+                    (Role::Menu, "More Options"),
+                    (Role::RadioGroup, "Appearance"),
+                    (Role::RadioGroup, "Theme"),
+                    (Role::RadioButton, "System"),
+                    (Role::RadioButton, "Light"),
+                    (Role::RadioButton, "Dark"),
+                    (Role::RadioButton, "Berry"),
+                    (Role::RadioButton, "Graphite"),
+                ]);
+                let files = tree
+                    .find(Role::MenuItemCheckBox, "Show Files")
+                    .map(|(_, _, node)| node.toggled())
+                    == Some(toggled(app.show_files));
+                self.check(
+                    "the options menu is given as a menu, with what is on or off and the groups of choices — and what is chosen says so",
+                    missing.is_empty() && files,
+                    format!("not found: {missing}, Show Files says it is {}: {files}", if app.show_files { "on" } else { "off" }),
+                );
+                self.press_later(&tree, Role::RadioButton, "Berry", 0);
+            }
+            // 15: the theme is on — then another
+            15 if self.wait(0.4) && self.queue.is_empty() => {
+                let tree = self.tree.clone().unwrap_or_default();
+                let chosen = tree
+                    .find(Role::RadioButton, "Berry")
+                    .is_some_and(|(_, _, node)| node.toggled() == toggled(true));
+                self.check(
+                    "a theme, pressed by a screen reader, is put on — and the tree says it is the one chosen",
+                    app.style == Style::Berry && chosen,
+                    format!("the theme is {:?}, chosen in the tree: {chosen}", app.style),
+                );
+                self.press_later(&tree, Role::RadioButton, "Ocean", 0);
+            }
+            // 16: another — then back to System, the menu closed, a search
+            16 if self.wait(0.4) && self.queue.is_empty() => {
+                self.check(
+                    "and another after it",
+                    app.style == Style::Ocean,
+                    format!("the theme is {:?}", app.style),
+                );
+                app.style = Style::System;
+                app.view_menu = None;
+                let root = app.roots.first().map_or(0, |r| r.node);
+                app.search_query = search_query(app, root);
+            }
+            // 17: the results — then the first
+            17 if self.wait(0.6) && self.queue.is_empty() => {
+                let tree = self.tree.clone().unwrap_or_default();
+                let first = app.search_results.first().map(|hit| {
+                    (
+                        hit.node,
+                        if hit.is_dir {
+                            format!("{}, folder, {}", hit.name, human_size(hit.size))
+                        } else {
+                            format!("{}, {}", hit.name, human_size(hit.size))
+                        },
+                    )
+                });
+                let row = first
+                    .as_ref()
+                    .is_some_and(|(_, name)| tree.has(Role::Button, name));
+                self.check(
+                    "the search results are given as a list, its rows named",
+                    tree.has(Role::List, "Search Results") && row,
+                    format!(
+                        "the list is in the tree: {}, the first row {:?} is: {row}",
+                        tree.has(Role::List, "Search Results"),
+                        first.as_ref().map(|(_, name)| name)
+                    ),
+                );
+                if let Some((n, name)) = first {
+                    self.reader_node = Some(n);
+                    self.press_later(&tree, Role::Button, &name, 0);
+                }
+            }
+            // 18: where it is on the map
+            18 if self.wait(0.6) && self.queue.is_empty() => {
+                self.check(
+                    "a search result, pressed by a screen reader, opens where it is on the map",
+                    app.focus_node == self.reader_node && app.search_query.is_empty(),
+                    format!(
+                        "the selection is {:?}, the result {:?}, the query {:?}",
+                        app.focus_node, self.reader_node, app.search_query
+                    ),
+                );
+                // as the pick leaves the search field: not where the keyboard is
+                if let Some(id) = app.search_box {
+                    ctx.memory_mut(|m| m.surrender_focus(id));
+                }
+            }
+            // 19: what the whole pass gave a screen reader
+            19 if self.wait(0.2) => {
+                self.check(
+                    "the tree a screen reader is given was read off screen on every frame of the pass",
+                    self.trees_read + 1 == self.frames && self.frames > 1000,
+                    format!("{} frames, {} trees read", self.frames, self.trees_read),
+                );
+                let found: Vec<String> = self.nameless.iter().cloned().collect();
+                self.check(
+                    "in no frame of the pass is a screen reader given a control without a role and a name",
+                    found.is_empty(),
+                    found.join("; "),
+                );
             }
             _ => return None,
         }

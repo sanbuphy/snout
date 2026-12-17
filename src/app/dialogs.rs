@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use eframe::egui;
-use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Color32, FontId, Pos2, Rect, Role, Sense, Stroke, Vec2};
 
+use crate::a11y;
 use crate::fmtutil::{human_count, human_size};
 use crate::gfx::{self, Button, Icon};
 use crate::kind::Kind;
@@ -31,6 +32,8 @@ pub fn dismiss_shield(ctx: &egui::Context, id: &'static str) -> bool {
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let r = ui.allocate_rect(screen, Sense::click());
+            // nothing for a screen reader here: it only catches the click that dismisses
+            a11y::silent(ui, &r);
             r.clicked() || r.secondary_clicked()
         })
         .inner
@@ -38,19 +41,30 @@ pub fn dismiss_shield(ctx: &egui::Context, id: &'static str) -> bool {
 
 /// A dialog over a dimmed, click-proof window, laid out as an alert is: what
 /// it is about at the top, the buttons at the bottom right.
-fn modal(ctx: &egui::Context, id: &'static str, pal: &Palette, body: impl FnOnce(&mut egui::Ui)) {
+fn modal(
+    ctx: &egui::Context,
+    id: &'static str,
+    name: &str,
+    pal: &Palette,
+    body: impl FnOnce(&mut egui::Ui),
+) {
     let screen = ctx.content_rect();
     egui::Area::new(egui::Id::unique("modal-shield"))
         .order(egui::Order::Middle)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
-            ui.allocate_rect(screen, Sense::click());
+            let sheet = ui.allocate_rect(screen, Sense::click());
+            a11y::silent(ui, &sheet);
             ui.painter()
                 .rect_filled(screen, 0.0, theme::black(if pal.dark { 96 } else { 44 }));
         });
-    egui::Area::new(egui::Id::unique(id))
+    let area = egui::Id::unique(id);
+    egui::Area::new(area)
         .order(egui::Order::Middle)
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        // to a screen reader: an alert, called by what it asks
+        .role(Role::AlertDialog)
+        .accessible_name(name)
         .show(ctx, |ui| {
             ui.set_width(420.0);
             ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
@@ -67,6 +81,10 @@ fn modal(ctx: &egui::Context, id: &'static str, pal: &Palette, body: impl FnOnce
                 .inner_margin(gfx::inset(20.0, 20.0))
                 .show(ui, body);
         });
+    // and said aloud as it opens: a question a screen reader cannot read is no question
+    ctx.accesskit_node_builder(area, |node| {
+        node.set_live(egui::accesskit::Live::Assertive);
+    });
 }
 
 fn kind_of(n: &crate::scan::Node) -> Kind {
@@ -250,19 +268,13 @@ fn trash_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     } else {
         "You can put it back from the Trash. The space is freed once the Trash is emptied."
     };
-    modal(ctx, "modal-trash", pal, |ui| {
-        headline(
-            ui,
-            pal,
-            Icon::Trash,
-            pal.danger,
-            if n.is_dir {
-                "Move this folder to the Trash?"
-            } else {
-                "Move this file to the Trash?"
-            },
-            blurb,
-        );
+    let title = if n.is_dir {
+        "Move this folder to the Trash?"
+    } else {
+        "Move this file to the Trash?"
+    };
+    modal(ctx, "modal-trash", &format!("{title} {blurb}"), pal, |ui| {
+        headline(ui, pal, Icon::Trash, pal.danger, title, blurb);
         ui.add_space(16.0);
         subject(ui, pal, &n, &path);
         ui.add_space(20.0);
@@ -307,21 +319,27 @@ fn open_dialog(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         Some(ext) => format!("It opens in the app that handles .{ext} files."),
         None => "It opens in the app that handles this kind of file.".into(),
     };
-    modal(ctx, "modal-open", pal, |ui| {
-        headline(ui, pal, Icon::Eye, pal.link, "Open this file?", &blurb);
-        ui.add_space(16.0);
-        subject(ui, pal, &n, &path);
-        ui.add_space(20.0);
-        let (yes, no) = buttons(ui, "Open", "Cancel", Button::Regular, true, app.answer, pal);
-        super::hit("open-confirm", yes.rect);
-        super::hit("open-cancel", no.rect);
-        if yes.clicked() {
-            answer = Some(true);
-        }
-        if no.clicked() {
-            answer = Some(false);
-        }
-    });
+    modal(
+        ctx,
+        "modal-open",
+        &format!("Open this file? {blurb}"),
+        pal,
+        |ui| {
+            headline(ui, pal, Icon::Eye, pal.link, "Open this file?", &blurb);
+            ui.add_space(16.0);
+            subject(ui, pal, &n, &path);
+            ui.add_space(20.0);
+            let (yes, no) = buttons(ui, "Open", "Cancel", Button::Regular, true, app.answer, pal);
+            super::hit("open-confirm", yes.rect);
+            super::hit("open-cancel", no.rect);
+            if yes.clicked() {
+                answer = Some(true);
+            }
+            if no.clicked() {
+                answer = Some(false);
+            }
+        },
+    );
     if let Some(yes) = answer {
         app.answer_dialog(yes);
     }
@@ -440,6 +458,13 @@ fn menu_item(ui: &mut egui::Ui, entry: Entry, lit: bool, pal: &Palette) -> (bool
         },
     );
     super::hit(label, rect);
+    // to a screen reader: an item of a menu, with the key that does the same
+    a11y::control(&resp, Role::MenuItem, enabled, None, label);
+    a11y::described(
+        ui,
+        &resp,
+        format!("The key that does the same on the map: {key}"),
+    );
     let over = enabled && gfx::hovered(&resp);
     let hovered = over || (enabled && lit);
     if ui.is_rect_visible(rect) {
@@ -494,11 +519,14 @@ fn menu_item(ui: &mut egui::Ui, entry: Entry, lit: bool, pal: &Palette) -> (bool
             key_fg,
         );
     }
-    // the pointer's own click: the keyboard chooses through `App::menu_choose`
+    // the pointer's own click, or a screen reader's: the keyboard chooses
+    // through `App::menu_choose`
+    let at = a11y::pressed(ui, &resp);
     let clicked = enabled
-        && resp
+        && (resp
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked_by(egui::PointerButton::Primary);
+            .clicked_by(egui::PointerButton::Primary)
+            || at);
     (clicked, over)
 }
 
@@ -539,6 +567,8 @@ fn context_menu(ctx: &egui::Context, app: &mut App, pal: &Palette) {
         .order(egui::Order::Foreground)
         .fixed_pos(menu.pos)
         .constrain(true)
+        .role(Role::Menu)
+        .accessible_name(shorten(&n.name, 44))
         .show(ctx, |ui| {
             gfx::popup_frame(ui, 5.0).show(ui, |ui| {
                 ui.set_min_width(248.0);
@@ -625,6 +655,9 @@ fn title_strip(ui: &mut egui::Ui, title: &str, pal: &Palette) -> bool {
         Vec2::splat(13.0),
     );
     let resp = ui.interact(button, ui.scope_id().with("close"), CLICK_NO_FOCUS);
+    a11y::named(&resp, Role::Button, "Close");
+    a11y::described(ui, &resp, "Close  (Esc)");
+    let at = a11y::pressed(ui, &resp);
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
         p.circle_filled(button.center(), 6.5, Color32::from_rgb(0xFF, 0x5F, 0x57));
@@ -649,6 +682,7 @@ fn title_strip(ui: &mut egui::Ui, title: &str, pal: &Palette) -> bool {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Close  (Esc)")
         .clicked_by(egui::PointerButton::Primary)
+        || at
 }
 
 /// A column header as it stands this frame.
@@ -714,6 +748,22 @@ fn list_header(ui: &mut egui::Ui, row: Rect, h: Header, pal: &Palette) -> bool {
             Sense::hover()
         },
     );
+    // to a screen reader: the column's title, and whether it sorts
+    a11y::control(&resp, Role::ColumnHeader, true, None, label);
+    a11y::described(
+        ui,
+        &resp,
+        if !sortable {
+            "Each item's share of the folder".to_owned()
+        } else if order == Some(true) {
+            format!("Sorted by {label}, ascending. Press to turn it around")
+        } else if order == Some(false) {
+            format!("Sorted by {label}, descending. Press to turn it around")
+        } else {
+            format!("Press to sort by {label}")
+        },
+    );
+    let at = a11y::pressed(ui, &resp);
     let hovered = sortable && gfx::hovered(&resp);
     if ui.is_rect_visible(r) {
         let p = ui.painter_at(r);
@@ -741,9 +791,10 @@ fn list_header(ui: &mut egui::Ui, row: Rect, h: Header, pal: &Palette) -> bool {
         }
     }
     sortable
-        && resp
+        && (resp
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked_by(egui::PointerButton::Primary)
+            || at)
 }
 
 /// The width kept for the Size and the % columns, from the right edge in.
@@ -801,7 +852,7 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
     let dir_font = FontId::new(theme::size::BODY, semibold());
     let num_font = FontId::new(theme::size::CALL_OUT, num());
 
-    egui::Window::new("Contents")
+    egui::Window::new(title.clone())
         .id(egui::Id::unique("contents-window"))
         .title_bar(false)
         .open(&mut open)
@@ -839,8 +890,9 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
                 let g = gfx::text_galley(ui.ctx(), &summary, &num_font, pal.text_weak);
-                let (r, _) =
+                let (r, said) =
                     ui.allocate_exact_size(Vec2::new(g.size().x, metrics::CONTROL), Sense::hover());
+                a11y::named(&said, Role::Label, &summary);
                 ui.painter().galley(
                     Pos2::new(r.left(), r.center().y - g.size().y / 2.0),
                     g,
@@ -855,7 +907,14 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                         Vec2::new(160.0, metrics::CONTROL),
                         gfx::Lead::Search,
                     );
-                    let resp = gfx::text_edit_tab_kept(ui, field.inner, id, &mut filter, "Filter");
+                    let resp = gfx::text_edit_tab_kept(
+                        ui,
+                        field.inner,
+                        id,
+                        &mut filter,
+                        "Filter",
+                        "Filter",
+                    );
                     if focus_filter {
                         // ⌘F: the keyboard goes to the window's own filter
                         resp.request_focus();
@@ -1080,7 +1139,33 @@ fn list_window(ctx: &egui::Context, app: &mut App, pal: &Palette) {
                             } else {
                                 resp
                             };
-                            if resp.clicked_by(egui::PointerButton::Primary) {
+                            // to a screen reader: the row says what it is and how big
+                            if a11y::asking() {
+                                let name = if k_is_dir {
+                                    format!("{}/", kn.name)
+                                } else {
+                                    kn.name.clone()
+                                };
+                                a11y::named(
+                                    &resp,
+                                    Role::Button,
+                                    if k_is_dir {
+                                        format!("{name}, {}, folder", human_size(k_size))
+                                    } else {
+                                        format!("{name}, {}", human_size(k_size))
+                                    },
+                                );
+                                a11y::described(
+                                    ui,
+                                    &resp,
+                                    format!(
+                                        "{}\n{:.1}% of this folder",
+                                        app.node_path(k),
+                                        k_size as f64 / total as f64 * 100.0
+                                    ),
+                                );
+                            }
+                            if a11y::chosen(ui, &resp) {
                                 clicked = Some(k);
                             }
                             if resp.secondary_clicked() {

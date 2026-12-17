@@ -4,10 +4,11 @@
 
 use eframe::egui;
 use egui::{
-    Color32, ColorImage, FontId, Painter, Pos2, Rect, Response, Sense, Stroke, TextureHandle,
+    Color32, ColorImage, FontId, Painter, Pos2, Rect, Response, Role, Sense, Stroke, TextureHandle,
     TextureOptions, Vec2,
 };
 
+use crate::a11y;
 use crate::platform::{self, Weight};
 use crate::theme::{self, metrics, num, palette_for, semibold, Palette};
 
@@ -286,6 +287,17 @@ fn button(
         .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER);
     let size = Vec2::new((g.size().x + pad).max(min_w), height);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    // a button to a screen reader too, called what it says — and the default,
+    // the way forward, is said to be that
+    a11y::named(
+        &resp,
+        if kind == Button::Accent {
+            Role::DefaultButton
+        } else {
+            Role::Button
+        },
+        text,
+    );
     if !ui.is_rect_visible(rect) {
         return resp;
     }
@@ -322,6 +334,8 @@ pub fn push_button_if(
         .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
     let size = Vec2::new((g.size().x + 20.0).max(min_w), metrics::CONTROL);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    // to a screen reader a button still, said to be one that cannot be used now
+    a11y::disabled(&resp, Role::Button, text);
     if ui.is_rect_visible(rect) {
         let pal = palette_for(ui.visuals().dark_mode);
         let p = ui.painter();
@@ -388,18 +402,33 @@ pub fn hover_fill(pal: &Palette) -> Color32 {
 
 /// A toolbar item: a 32 × 28 pt target around a symbol, lit only under the
 /// pointer, as the system's toolbar items are.
-pub fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tooltip: &str) -> Response {
-    toolbar_item(ui, icon, 15.0, enabled, tooltip)
+pub fn icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    name: &str,
+    enabled: bool,
+    tooltip: &str,
+) -> Response {
+    toolbar_item(ui, icon, name, 15.0, enabled, tooltip)
 }
 
 pub fn toolbar_item(
     ui: &mut egui::Ui,
     symbol: Icon,
+    name: &str,
     points: f32,
     enabled: bool,
     tooltip: &str,
 ) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(32.0, 28.0), Sense::click());
+    // to a screen reader: a button called `name`, with the tip for what else
+    // there is to say of it
+    if enabled {
+        a11y::named(&resp, Role::Button, name);
+    } else {
+        a11y::disabled(&resp, Role::Button, name);
+    }
+    a11y::described(ui, &resp, tooltip);
     if ui.is_rect_visible(rect) {
         let pal = palette_for(ui.visuals().dark_mode);
         let p = ui.painter_at(rect);
@@ -431,40 +460,63 @@ pub enum SegText<'a> {
 #[derive(Clone, Copy)]
 pub struct Segment<'a> {
     pub content: SegText<'a>,
+    /// what it is called — for a screen reader, which cannot read a symbol
+    pub name: &'a str,
     pub selected: bool,
     pub enabled: bool,
     pub tooltip: &'a str,
 }
 
 /// A segmented control in the regular size: 24 pt tall, symbols at 14 pt,
-/// text at 13 pt. Returns the segment that was clicked.
+/// text at 13 pt. `one_of` of a control whose segments are choices, one of
+/// which is on. `group` is what the whole control is called — a screen reader
+/// comes to the segments through it. Returns the segment that was clicked.
 pub fn segmented(
     ui: &mut egui::Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
+    group: &str,
+    one_of: bool,
     segments: &[Segment],
 ) -> Option<usize> {
-    segment_control(ui, id_salt, segments, metrics::CONTROL, theme::size::BODY)
+    segment_control(
+        ui,
+        id_salt,
+        group,
+        one_of,
+        segments,
+        metrics::CONTROL,
+        theme::size::BODY,
+    )
 }
 
 /// The same in the small size: 20 pt tall, text at 11 pt.
 pub fn small_segmented(
     ui: &mut egui::Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
+    group: &str,
+    one_of: bool,
     segments: &[Segment],
 ) -> Option<usize> {
     segment_control(
         ui,
         id_salt,
+        group,
+        one_of,
         segments,
         metrics::CONTROL_SMALL,
         theme::size::SMALL,
     )
 }
 
-/// A row of segments in one bordered capsule, the chosen one lit.
+/// A row of segments in one bordered capsule, the chosen one lit. In the
+/// tree a screen reader reads, the control is a node of its own — a group of
+/// choices where they are choices, called as the control is — with the
+/// segments under it.
 fn segment_control(
     ui: &mut egui::Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
+    group: &str,
+    one_of: bool,
     segments: &[Segment],
     height: f32,
     text_size: f32,
@@ -485,7 +537,7 @@ fn segment_control(
         })
         .collect();
     let size = Vec2::new(widths.iter().sum::<f32>() + 4.0, height);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (rect, frame) = ui.allocate_exact_size(size, Sense::hover());
     if !ui.is_rect_visible(rect) {
         return None;
     }
@@ -501,6 +553,22 @@ fn segment_control(
     let mut clicked = None;
     let inner_h = height - 4.0;
     let base = ui.scope_id().with(id_salt);
+    // the control itself is a node, and the segments hang under it
+    a11y::named(
+        &frame,
+        if one_of {
+            Role::RadioGroup
+        } else {
+            Role::Group
+        },
+        group,
+    );
+    let row = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(base)
+            .max_rect(rect)
+            .accessibility_parent(frame.id),
+    );
     let mut x = rect.left() + 2.0;
     for (k, seg) in segments.iter().enumerate() {
         let inner = Rect::from_min_size(
@@ -508,7 +576,21 @@ fn segment_control(
             Vec2::new(widths[k], inner_h),
         );
         x += widths[k];
-        let resp = ui.interact(inner, base.with(k), Sense::click());
+        let resp = row.interact(inner, base.with(k), Sense::click());
+        // to a screen reader: a button, or one of the choices where the
+        // control is one of several
+        a11y::control(
+            &resp,
+            if one_of {
+                Role::RadioButton
+            } else {
+                Role::Button
+            },
+            seg.enabled,
+            one_of.then_some(seg.selected),
+            seg.name,
+        );
+        a11y::described(ui, &resp, seg.tooltip);
         if seg.selected {
             let lit = if pal.dark {
                 theme::white(48)
@@ -635,15 +717,16 @@ pub fn field_frame(ui: &mut egui::Ui, id: egui::Id, size: Vec2, lead: Lead) -> F
 }
 
 /// A frameless single-line editor that fills `rect`, in the body size, showing
-/// `hint` while it is empty.
+/// `hint` while it is empty, and called `name` for a screen reader.
 pub fn text_edit(
     ui: &mut egui::Ui,
     rect: Rect,
     id: egui::Id,
     text: &mut String,
     hint: &str,
+    name: &str,
 ) -> Response {
-    text_edit_built(ui, rect, id, text, hint, false)
+    text_edit_built(ui, rect, id, text, hint, name, false)
 }
 
 /// The same editor with `Tab` kept out of the toolkit's own focus order:
@@ -655,8 +738,9 @@ pub fn text_edit_tab_kept(
     id: egui::Id,
     text: &mut String,
     hint: &str,
+    name: &str,
 ) -> Response {
-    text_edit_built(ui, rect, id, text, hint, true)
+    text_edit_built(ui, rect, id, text, hint, name, true)
 }
 
 fn text_edit_built(
@@ -665,6 +749,7 @@ fn text_edit_built(
     id: egui::Id,
     text: &mut String,
     hint: &str,
+    name: &str,
     keep_tab: bool,
 ) -> Response {
     let mut child = ui.new_child(
@@ -691,7 +776,7 @@ fn text_edit_built(
             .align(egui::Align2::LEFT_CENTER)
             .lock_focus(keep_tab),
     );
-    resp
+    resp.accessible_name(name)
 }
 
 /// The title of a group in a sidebar ("Favorites"): small, bold, quiet.
@@ -701,10 +786,11 @@ pub fn section_header(ui: &mut egui::Ui, title: &str) {
     let g = ui
         .painter()
         .layout_no_wrap(title.to_owned(), font, pal.text_weak);
-    let (rect, _) = ui.allocate_exact_size(
+    let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), g.size().y + 14.0),
         Sense::hover(),
     );
+    a11y::named(&resp, Role::SectionHeader, title);
     if ui.is_rect_visible(rect) {
         ui.painter().galley(
             Pos2::new(rect.left() + 12.0, rect.top() + 10.0),

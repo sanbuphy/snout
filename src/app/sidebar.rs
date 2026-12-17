@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use eframe::egui;
-use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Color32, FontId, Pos2, Rect, Role, Sense, Stroke, Vec2};
 
+use crate::a11y;
 use crate::fmtutil::{human_count, human_size};
 use crate::gfx::{self, Button, Icon};
 use crate::kind::Kind;
@@ -83,13 +84,22 @@ fn scan_row(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
         // the text keeps clear of the button that opens a folder dialog
         let mut inner = field.inner;
         inner.max.x -= 18.0;
-        let resp = gfx::text_edit(ui, inner, id, &mut app.path_input, "~/path/to/folder");
+        let resp = gfx::text_edit(
+            ui,
+            inner,
+            id,
+            &mut app.path_input,
+            "~/path/to/folder",
+            "Folder to scan",
+        );
+        a11y::described(ui, &resp, "Type a path and press Enter, or click Scan");
         let browse_at = Pos2::new(field.rect.right() - 12.0, field.rect.center().y);
         let pick = ui.interact(
             Rect::from_center_size(browse_at, Vec2::splat(18.0)),
             id.with("browse"),
             Sense::click(),
         );
+        a11y::named(&pick, Role::Button, "Choose a Folder…");
         if ui.is_rect_visible(field.rect) {
             gfx::icon(
                 &ui.painter_at(field.rect),
@@ -141,7 +151,7 @@ fn notice(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.add(
+                let said = ui.add(
                     egui::Label::new(
                         egui::RichText::new(msg)
                             .size(theme::size::CALL_OUT)
@@ -149,8 +159,12 @@ fn notice(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
                     )
                     .wrap(),
                 );
+                // a notice is news: said aloud, at once, to a screen reader
+                ui.ctx().accesskit_node_builder(said.id, |node| {
+                    node.set_live(egui::accesskit::Live::Assertive);
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                    if gfx::icon_button(ui, Icon::Close, true, "Dismiss").clicked() {
+                    if gfx::icon_button(ui, Icon::Close, "Dismiss", true, "Dismiss").clicked() {
                         dismiss = true;
                     }
                 });
@@ -261,9 +275,21 @@ fn favorites(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
             .on_hover_text(if place.whole_disk {
                 format!("{path} — every volume; a scan of it takes a while")
             } else {
-                path
+                path.clone()
             })
             .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if a11y::asking() {
+            a11y::named(&resp, Role::Button, place.label);
+            a11y::described(
+                ui,
+                &resp,
+                if place.whole_disk {
+                    format!("Scan {path} — every volume; a scan of it takes a while")
+                } else {
+                    format!("Scan {path}")
+                },
+            );
+        }
         if resp.clicked() {
             open.push(place.path.clone());
         }
@@ -354,22 +380,39 @@ pub(super) fn status_text(r: &Root, files: u64) -> String {
     }
 }
 
+/// What a row's small button is: its symbol, its name — for a screen reader,
+/// which cannot see a symbol — and the tip it shows under the pointer.
+struct RowButton {
+    icon: Icon,
+    name: String,
+    tip: &'static str,
+}
+
 /// A small square target with a symbol in it, inside a row: shown only while
-/// the row is under the pointer.
+/// the row is under the pointer — but a button to a screen reader all the
+/// while, since a screen reader cannot hover.
 fn row_button(
     ui: &mut egui::Ui,
     id: egui::Id,
     at: Pos2,
-    icon: Icon,
-    tip: &str,
+    what: RowButton,
     pal: &Palette,
+    shown: bool,
 ) -> bool {
+    let RowButton { icon, name, tip } = what;
     let resp = ui.interact(
         Rect::from_center_size(at, Vec2::splat(20.0)),
         id,
-        Sense::click(),
+        if shown {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
     );
-    if ui.is_rect_visible(resp.rect) {
+    a11y::named(&resp, Role::Button, name);
+    a11y::described(ui, &resp, tip);
+    a11y::pressable(ui, &resp);
+    if shown && ui.is_rect_visible(resp.rect) {
         let p = ui.painter_at(resp.rect);
         if gfx::hovered(&resp) {
             p.rect_filled(resp.rect, 5.0, gfx::hover_fill(pal));
@@ -386,9 +429,14 @@ fn row_button(
             },
         );
     }
-    resp.on_hover_text(tip)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    // asked first: the chain above hands the response on
+    let pressed = a11y::pressed(ui, &resp);
+    (shown
+        && resp
+            .on_hover_text(tip)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked())
+        || pressed
 }
 
 fn location_row(
@@ -558,43 +606,77 @@ fn location_row(
     let resp = resp
         .on_hover_text(tip)
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    // to a screen reader: the row says all it knows, and whether it is the one shown
+    if a11y::asking() {
+        a11y::named(
+            &resp,
+            Role::Button,
+            format!(
+                "{name}, {}, {status}, {} files, {} folders",
+                human_size(size),
+                human_count(files),
+                human_count(dirs)
+            ),
+        );
+        a11y::described(
+            ui,
+            &resp,
+            if selected {
+                format!("{path}\nThis is the location shown")
+            } else {
+                format!("{path}\nShow this location")
+            },
+        );
+    }
     super::hit("location-row", rect);
     if resp.clicked() {
         actions.push(LocAction::View(node));
     }
+    // The row's two actions: drawn only while it is under the pointer, but
+    // named for a screen reader all the while — which cannot hover.
+    let id = ui.scope_id().with(("location", rid));
+    let y = rect.top() + 16.0;
+    let rescan_at = Pos2::new(rect.right() - 32.0, y);
     if hovered {
-        let id = ui.scope_id().with(("location", rid));
-        let y = rect.top() + 16.0;
-        let rescan_at = Pos2::new(rect.right() - 32.0, y);
         super::hit(
             "location-rescan",
             Rect::from_center_size(rescan_at, Vec2::splat(20.0)),
         );
-        if row_button(
-            ui,
-            id.with("rescan"),
-            rescan_at,
-            Icon::Refresh,
-            "Rescan this location  ⌘R",
-            pal,
-        ) {
-            actions.push(LocAction::Rescan(rid));
-        }
-        let remove_at = Pos2::new(rect.right() - 12.0, y);
+    }
+    if row_button(
+        ui,
+        id.with("rescan"),
+        rescan_at,
+        RowButton {
+            icon: Icon::Refresh,
+            name: format!("Rescan {name}"),
+            tip: "Rescan this location  ⌘R",
+        },
+        pal,
+        hovered,
+    ) {
+        actions.push(LocAction::Rescan(rid));
+    }
+    let remove_at = Pos2::new(rect.right() - 12.0, y);
+    if hovered {
         super::hit(
             "location-remove",
             Rect::from_center_size(remove_at, Vec2::splat(20.0)),
         );
-        if row_button(
-            ui,
-            id.with("remove"),
-            remove_at,
-            Icon::Close,
-            "Remove this location from the window",
-            pal,
-        ) {
-            actions.push(LocAction::Remove(rid));
-        }
+    }
+    if row_button(
+        ui,
+        id.with("remove"),
+        remove_at,
+        RowButton {
+            icon: Icon::Close,
+            name: format!("Remove {name} from the window"),
+            tip: "Remove this location from the window",
+        },
+        pal,
+        hovered,
+    ) {
+        actions.push(LocAction::Remove(rid));
     }
 }
 
@@ -678,6 +760,18 @@ fn largest_files(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
         let resp = resp
             .on_hover_text(format!("{name}\n{path}"))
             .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if a11y::asking() {
+            a11y::named(
+                &resp,
+                Role::Button,
+                format!("{}, {}", name, human_size(*size)),
+            );
+            a11y::described(
+                ui,
+                &resp,
+                format!("Largest file {} of {}\n{path}", i + 1, rows.len()),
+            );
+        }
         if resp.clicked() {
             jump.push(*node);
         }
@@ -785,6 +879,27 @@ pub fn kind_legend(ui: &mut egui::Ui, app: &mut App) {
                     }
                 ))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if a11y::asking() {
+                a11y::toggled(
+                    &resp,
+                    Role::Button,
+                    active,
+                    format!("{}, {}", k.label(), human_size(bytes)),
+                );
+                a11y::described(
+                    ui,
+                    &resp,
+                    format!(
+                        "{:.0}% of all files. {}",
+                        pct,
+                        if active {
+                            "Press to stop highlighting"
+                        } else {
+                            "Press to highlight every such file on the map"
+                        }
+                    ),
+                );
+            }
             if resp.clicked() {
                 toggle = Some(if active { None } else { Some(k) });
             }

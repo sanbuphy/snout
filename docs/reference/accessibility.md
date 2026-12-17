@@ -58,15 +58,52 @@ macOS uses for its own interface.
 
 ## VoiceOver
 
-The window is drawn by snout itself, every frame, as one image. macOS is given
-the standard controls it is built from — the text fields among them — but what
-snout draws itself carries no name: the toolbar's buttons, the sidebar's rows,
-the menus, the rows of the contents browser, the buttons of the dialogs —
-ringed though the keyboard's one is. Nor has the map a text form of its
-own: the status bar names the cell the keyboard is on, as a label, and
-whether VoiceOver reads it there has not been verified. That is
-[#5](https://github.com/sanbuphy/snout/issues/5), and reports from people who
-use VoiceOver are what it needs most.
+The window is drawn by snout itself, every frame, as one image — so none of it
+is a macOS control, and macOS would be given a picture and the text fields.
+Every control snout draws by hand is now given a role and a name, through the
+interface toolkit's accessibility tree, which is built only while a screen
+reader is asking for it:
+
+- **The toolbar**: *Back*, *Forward* and *Up One Level*, under *History*; *Show
+  Sidebar* or *Hide Sidebar*, by which of them it does; the search field — a
+  search field, told what `Enter` does — and its *Clear Search*; *More
+  Options*; and where one is, a button for each folder, saying where it leads.
+- **The sidebar**: *Folder to scan*, *Choose a Folder…* and *Scan*; the
+  favourites; each place's row — its name, its size, how its scan stands, how
+  many files and folders — with *Rescan …* and *Remove … from the window*,
+  which are drawn under the pointer only and are there for VoiceOver all the
+  while; the largest files, each with its path; and the legend, each kind with
+  its size and whether it is highlighted.
+- **The map**, which has no text of its own, is a list called by the folder —
+  *Map of Downloads*. First in it is *Show this folder as a list*, the same as
+  `⌘2`; then the fifty largest cells in view, largest first, each by name,
+  size and share — *Movies, 42.5 GB, folder, 38% of this view* — with its path.
+  To press a cell is to click it: a folder is opened, a file is selected.
+- **The menus**: the right-click menu is a menu called by what it is the menu
+  of, each item named and followed by the key that does the same; the `…` menu
+  is *More Options*, with what is on or off, and the looks and the themes as
+  groups of choices, the one in use selected. The menu bar is macOS's own.
+- **The dialogs** are alerts, called by their question and said aloud as they
+  open, with *Move to Trash*, *Open* and *Cancel* by name — *Cancel* the
+  default where what the other one does cannot be undone.
+- **The Contents window**: *Close*, the filter, the sort headers, and every row
+  by name and size, with its path.
+- **The status line** says aloud what it comes to, each new thing once — not a
+  progress figure every frame; and the notice of a scan that failed is said as
+  it appears.
+
+What is verified, and by whom: **nobody who uses VoiceOver has tried it
+yet.** What the self-test checks, on every change, is what macOS is *given*.
+Off screen it has the tree built as a window's would be, and reads it on every
+frame of the pass: a control in it without a role or a name fails the run — so
+a button added without a name is caught before it ships. The last steps of
+that pass press controls the way VoiceOver does, with the event macOS sends,
+and look for what each does: the way in to the list, a cell of the map, *Up
+One Level*, a largest file's row, an item of a menu, a theme, a search result,
+*Cancel* in a dialog. What VoiceOver makes of all this — the order it reads
+in, how it says a cell, whether the status line is spoken over a menu — cannot
+be checked from here: that is [#5](https://github.com/sanbuphy/snout/issues/5),
+and reports from people who use VoiceOver are what it needs most.
 
 ## Say what is missing
 

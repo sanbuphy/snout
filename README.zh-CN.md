@@ -312,8 +312,9 @@ Scanning DemoDisk ...
 - **怎么删掉它？** 把 `snout.app` 放进废纸篓。就这些。
 - **不用鼠标，或者用旁白（VoiceOver）？** 部分可以。地图能用键盘走——`Tab`、方向键——
   右键菜单用 `⌃⏎` 打开，找一个文件、看一眼、打开、列出内容、在 Finder 里显示、移到
-  废纸篓都不用指针，内容列表也能用键盘走。窗口是 snout 自己画的一幅图，VoiceOver
-  能拿到文本框，别的很少。
+  废纸篓都不用指针，内容列表也能用键盘走。窗口是 snout 自己画的一幅图，里面的每一个
+  控件都为 VoiceOver 起了名字——地图是最大的五十格组成的一张列表，状态栏会读出来——
+  不过还没有用 VoiceOver 的人试过。
   [无障碍](https://sanbuphy.github.io/snout/zh-CN/reference/accessibility)写清了有什么，
   缺的记在上面。
 

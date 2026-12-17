@@ -45,6 +45,7 @@ src/
   kind.rs       file-type table
   theme.rs      colours, the themes, fonts, text styles
   gfx.rs        icons, buttons, text fitting
+  a11y.rs       what macOS is given of the interface for VoiceOver: a role and a name for every control drawn by hand
   menu.rs       the menu bar: what each menu holds, and the state of its items
 scripts/
   demo_tree.py       build a demo disk out of real files, for the tests and the bench
@@ -130,6 +131,12 @@ unmaintained parser the lock file used to carry is gone
   font weight, the height of a control, a symbol, a colour — use the
   system's (`theme.rs` and `platform.rs`); draw your own only where macOS
   has no equivalent.
+- **A control drawn by hand is named.** Nothing in the window is a macOS
+  control, so macOS is told of each one — its role and its name — through
+  `a11y.rs` (`a11y::named`, `a11y::described`); and what is drawn only under
+  the pointer has a node all the while, for a screen reader cannot hover.
+  The self-test reads the tree off screen on every frame: a control in it
+  without a role and a name fails the run.
 - Keep the UI calm: fewer colours, fewer controls, readable labels.
 
 ## A pull request

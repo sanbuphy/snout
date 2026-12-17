@@ -4,8 +4,10 @@
 //! empty strip moves the window; a double click there zooms it.
 
 use eframe::egui;
-use egui::{FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{FontId, Pos2, Rect, Role, Sense, Stroke, Vec2};
 
+use crate::a11y;
+use crate::fmtutil::human_size;
 use crate::gfx::{self, Icon, SegText, Segment};
 use crate::kind::Kind;
 use crate::theme::{
@@ -73,6 +75,8 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
     // the empty strip drags the window; a double click on it zooms the window
     let band = ui.available_rect_before_wrap();
     let drag = ui.interact(band, ui.scope_id().with("band"), Sense::drag());
+    // nothing for a screen reader here: it drags the window, that is all
+    a11y::silent(ui, &drag);
     if drag.drag_started() {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
@@ -98,6 +102,11 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
         if gfx::toolbar_item(
             ui,
             Icon::Sidebar,
+            if app.sidebar_hidden {
+                "Show Sidebar"
+            } else {
+                "Hide Sidebar"
+            },
             17.0,
             true,
             if app.sidebar_hidden {
@@ -115,9 +124,12 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
         match gfx::segmented(
             ui,
             "nav",
+            "History",
+            false,
             &[
                 Segment {
                     content: SegText::Symbol(Icon::Back),
+                    name: "Back",
                     selected: false,
                     enabled: can_back,
                     tooltip: if mac {
@@ -128,6 +140,7 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
                 },
                 Segment {
                     content: SegText::Symbol(Icon::Forward),
+                    name: "Forward",
                     selected: false,
                     enabled: can_fwd,
                     tooltip: if mac {
@@ -138,6 +151,7 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
                 },
                 Segment {
                     content: SegText::Symbol(Icon::Up),
+                    name: "Up One Level",
                     selected: false,
                     enabled: can_up,
                     tooltip: if mac {
@@ -197,7 +211,11 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
             if !app.search_query.is_empty() {
                 inner.max.x -= 16.0;
             }
-            let resp = gfx::text_edit(ui, inner, id, &mut app.search_query, "Search");
+            let resp = gfx::text_edit(ui, inner, id, &mut app.search_query, "Search", "Search");
+            // a search field, as the system's own are — not a place for any text
+            ui.ctx()
+                .accesskit_node_builder(resp.id, |node| node.set_role(Role::SearchInput));
+            a11y::described(ui, &resp, "Enter opens the largest match on the map");
             if !app.search_query.is_empty() {
                 let clear_at = Pos2::new(field.rect.right() - 12.0, field.rect.center().y);
                 let clear = ui.interact(
@@ -205,6 +223,7 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
                     id.with("clear"),
                     Sense::click(),
                 );
+                a11y::named(&clear, Role::Button, "Clear Search");
                 if ui.is_rect_visible(field.rect) {
                     let p = ui.painter_at(field.rect);
                     gfx::icon(
@@ -246,6 +265,7 @@ fn bar(ui: &mut egui::Ui, app: &mut App) {
             let more = gfx::toolbar_item(
                 ui,
                 Icon::More,
+                "More Options",
                 16.0,
                 true,
                 &format!("More Options — snout {VERSION}"),
@@ -373,6 +393,22 @@ fn draw_crumbs(
     let mut clicked: Option<Target> = None;
     for (n, seg) in segs.iter().enumerate() {
         let resp = ui.interact(seg.rect, egui::Id::unique(("crumb", n)), Sense::click());
+        // to a screen reader: where the segment leads, by name
+        let (name, leads) = match seg.kind {
+            SegKind::Gap(_) => {
+                let hidden: Vec<&str> = (0..crumbs.len())
+                    .filter(|j| !shown.contains(j))
+                    .map(|j| crumbs[j].1.as_str())
+                    .collect();
+                (
+                    "More folders".to_owned(),
+                    format!("Go to {}", hidden.first().copied().unwrap_or("")),
+                )
+            }
+            SegKind::Crumb(k) => (crumbs[k].1.clone(), format!("Go to {}", crumbs[k].1)),
+        };
+        a11y::named(&resp, Role::Button, name);
+        a11y::described(ui, &resp, leads);
         let resp = if gfx::hovered(&resp) {
             hovered.push(seg.rect);
             resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -513,6 +549,9 @@ fn search_popup(ctx: &egui::Context, app: &mut App, field: Rect, pal: &Palette) 
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .constrain(true)
+        // to a screen reader: the list of what was found
+        .role(Role::List)
+        .accessible_name("Search Results")
         .show(ctx, |ui| {
             gfx::popup_frame(ui, 6.0).show(ui, |ui| {
                 ui.set_width(width);
@@ -548,6 +587,22 @@ fn search_popup(ctx: &egui::Context, app: &mut App, field: Rect, pal: &Palette) 
                                 Vec2::new(ui.available_width(), 44.0),
                                 egui::Sense::click(),
                             );
+                            if a11y::asking() {
+                                a11y::named(
+                                    &resp,
+                                    Role::Button,
+                                    if hit.is_dir {
+                                        format!("{}, folder, {}", hit.name, human_size(hit.size))
+                                    } else {
+                                        format!("{}, {}", hit.name, human_size(hit.size))
+                                    },
+                                );
+                                a11y::described(
+                                    ui,
+                                    &resp,
+                                    format!("{}\nOpens where it is on the map", hit.path),
+                                );
+                            }
                             if !ui.is_rect_visible(rect) {
                                 continue;
                             }
@@ -657,6 +712,8 @@ fn options_menu(ctx: &egui::Context, app: &mut App, pos: Pos2, pal: &Palette) {
     egui::Area::new(egui::Id::unique("view-options"))
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
+        .role(Role::Menu)
+        .accessible_name("More Options")
         .show(ctx, |ui| {
             gfx::popup_frame(ui, 14.0).show(ui, |ui| options_ui(ui, app, pal));
         });
@@ -696,21 +753,26 @@ fn options_ui(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
     if let Some(k) = gfx::small_segmented(
         ui,
         "appearance",
+        "Appearance",
+        true,
         &[
             Segment {
                 content: SegText::Text("System"),
+                name: "System",
                 selected: theme == ThemeMode::System,
                 enabled: true,
                 tooltip: tip,
             },
             Segment {
                 content: SegText::Text("Light"),
+                name: "Light",
                 selected: theme == ThemeMode::Light,
                 enabled: true,
                 tooltip: tip,
             },
             Segment {
                 content: SegText::Text("Dark"),
+                name: "Dark",
                 selected: theme == ThemeMode::Dark,
                 enabled: true,
                 tooltip: tip,
@@ -739,6 +801,7 @@ fn options_ui(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
     let tip = "Items that would get less than this many pixels on a side are drawn as one dotted block, so the readable names stand out";
     let segment = |k: usize, label: &'static str| Segment {
         content: SegText::Text(label),
+        name: label,
         selected: at == k,
         enabled: true,
         tooltip: tip,
@@ -746,6 +809,8 @@ fn options_ui(ui: &mut egui::Ui, app: &mut App, pal: &Palette) {
     if let Some(k) = gfx::small_segmented(
         ui,
         "tiny",
+        "Merge Items Smaller Than",
+        true,
         &[
             segment(0, "Off"),
             segment(1, "4 px"),
@@ -786,7 +851,15 @@ fn setting_title(ui: &mut egui::Ui, text: &str, trailing: Option<&str>) {
         )
     };
     let h = g.size().y.max(note.as_ref().map_or(0.0, |n| n.size().y));
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+    a11y::named(
+        &resp,
+        Role::Label,
+        match trailing {
+            Some(t) => format!("{text}, {t}"),
+            None => text.to_owned(),
+        },
+    );
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         p.galley(rect.min, g, pal.text_weak);
@@ -831,7 +904,16 @@ fn theme_row(ui: &mut egui::Ui, app: &mut App) {
     /// the air between a swatch and its ring
     const RING: f32 = 3.0;
 
-    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), SIDE), Sense::hover());
+    let (row, group) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), SIDE), Sense::hover());
+    // to a screen reader: a group of choices, the swatches under it
+    a11y::named(&group, Role::RadioGroup, "Theme");
+    let swatches = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(ui.scope_id().with("swatches"))
+            .max_rect(row)
+            .accessibility_parent(group.id),
+    );
     // the rings lie outside the row
     let p = ui.painter_at(row.expand(RING));
     let mut picked = None;
@@ -840,11 +922,13 @@ fn theme_row(ui: &mut egui::Ui, app: &mut App) {
             Pos2::new(row.left() + INSET + k as f32 * (SIDE + GAP), row.top()),
             Vec2::splat(SIDE),
         );
-        let resp = ui
+        let resp = swatches
             .interact(rect, ui.scope_id().with(("theme", k)), Sense::click())
             .on_hover_text(format!("{} — {}", style.name(), style.about()))
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         super::hit(SWATCHES[k], rect);
+        a11y::toggled(&resp, Role::RadioButton, style == app.style, style.name());
+        a11y::described(ui, &resp, style.about());
         if resp.clicked() {
             picked = Some(style);
         }
@@ -911,6 +995,8 @@ fn toggle_row(ui: &mut egui::Ui, text: &str, on: bool, tip: &str) -> egui::Respo
     let font = FontId::new(theme::size::BODY, egui::FontFamily::Proportional);
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
+    a11y::toggled(&resp, Role::MenuItemCheckBox, on, text);
+    a11y::described(ui, &resp, tip);
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
         if gfx::hovered(&resp) {
