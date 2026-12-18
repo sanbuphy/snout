@@ -1,3 +1,7 @@
+---
+description: Download snout, open it the first time, make a scan — or build it from the source.
+---
+
 # Getting started
 
 Snout shows a disk as a map: every file is a rectangle, as large as the space
@@ -11,6 +15,7 @@ culprit is usually two clicks away.
 - Tested on macOS 26 and 27 with Apple Silicon. The Intel build is built and
   tested on an Intel macOS runner by the release workflow; it has not been
   confirmed on an Intel Mac itself yet — reports are welcome.
+  [Compatibility](../reference/compatibility) says what has been checked where.
 - Nothing else: no installer, no account, no dependencies.
 
 ## Download
@@ -38,6 +43,15 @@ terminal:
 ```sh
 xattr -cr /Applications/snout.app
 ```
+
+## Update
+
+Take the archive of the new release, and put the `snout.app` in it in
+`/Applications` in place of the old one. Nothing else: snout has no settings
+and keeps no file of its own, so there is nothing to carry over from one
+version to the next. It does not check for updates by itself — it makes no
+network connection — so watch the repository for releases.
+[Releases and updates](../reference/releases) says it with the commands.
 
 ## Build it yourself
 
@@ -85,3 +99,5 @@ Every name in it is invented, and nothing is read from disk.
 - [Reading the map](./map) — how to see what takes the space
 - [Freeing space, safely](./clean-up)
 - [Keyboard and mouse](../reference/shortcuts) — every shortcut on one page
+- [The command line](../reference/cli) — the same app, on a terminal
+- [When something goes wrong](../reference/troubleshooting) — and how to tell what it was

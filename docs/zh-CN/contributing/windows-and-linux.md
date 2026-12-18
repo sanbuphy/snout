@@ -1,3 +1,7 @@
+---
+description: 把 snout 移植到 Windows 或 Linux 需要什么：哪些已经是可移植的，哪些还挡在路上。
+---
+
 # Windows 与 Linux
 
 snout 现在是一个 macOS 应用：在别的系统上还编译不了。**移植是这个项目最想要的
@@ -38,7 +42,7 @@ Direct3D 12 和 Metal）；同样的隐私规矩——不写任何东西，不�
 按每一件的工作量排：
 
 1. **`src/platform.rs` 和 objc2 那几个 crate**——窗口从 macOS 拿到的东西。
-   强调色、SF Symbols（`src/gfx.rs` 里 `Icon` 的二十四个图标）、统一的标题条、
+   强调色、SF Symbols（`src/gfx.rs` 里 `Icon` 的二十五个图标）、统一的标题条、
    还有那个「关掉就结束程序」的关闭，全都是 AppKit，而这个模块只在 macOS 上编译。
    在别的系统上，现在每个图标都是一个实心的点。移植需要一套图标、一两个颜色
    （有系统强调色就用，没有就用一个好用的默认值——七套主题里有四套自带强调色），
@@ -61,8 +65,8 @@ Direct3D 12 和 Metal）；同样的隐私规矩——不写任何东西，不�
    还有侧栏自己的快捷键——Mac 上是 ⌃⌘S，别的系统有别的写法。
 6. **打包、脚本和 CI。** `scripts/make-app.sh` 和 `make-zip.sh` 做的是 `.app`
    （`iconutil`、`codesign`、`lipo`、`ditto`）；`scripts/accuracy.sh` 是和 `du -l`
-   比；`scripts/demo_tree.py` 用 APFS 的 `clonefile` 克隆文件；工作流只在 macOS
-   运行器上跑。移植要带来自己的一套：一个归档或安装包、一次和那个系统的工具
+   比；`scripts/demo_tree.py` 用 APFS 的 `clonefile` 克隆文件；构建和测试的工作流只在 macOS
+   运行器上跑（读锁文件的那个在 `ubuntu-latest` 上）。移植要带来自己的一套：一个归档或安装包、一次和那个系统的工具
    对比的准确性检查、一个在那里能用的建树脚本，以及 `ubuntu-latest` 和
    `windows-latest` 上的 CI。
 

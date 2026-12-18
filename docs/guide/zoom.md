@@ -1,3 +1,7 @@
+---
+description: 'Click into a folder, come back out, and find your way around: the zoom, the path, and the history.'
+---
+
 # Zoom and navigate
 
 ![Clicking into a folder twice, then pressing ⌘↑ twice to come back out](../gif/zoom.gif)

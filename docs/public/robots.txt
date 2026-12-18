@@ -1,0 +1,7 @@
+# https://sanbuphy.github.io/snout/ — every page may be read by every crawler.
+# The one page kept out is the one for an address that leads nowhere; it says
+# so itself.
+User-agent: *
+Allow: /
+
+Sitemap: https://sanbuphy.github.io/snout/sitemap.xml

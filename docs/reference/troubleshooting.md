@@ -1,3 +1,7 @@
+---
+description: Each thing that can go wrong with snout, with its cause and the way out.
+---
+
 # When something goes wrong
 
 Each of these has a cause and a way out. What is not here may be in
@@ -126,4 +130,5 @@ goes with the **−** button there.
 [Tell the project](https://github.com/sanbuphy/snout/issues/new/choose).
 Reproduce it on the demo disk (`snout --demo`) when you can, check a
 screenshot before you attach it, and read the output of `SNOUT_DEBUG=1` before
-you post it: it prints the paths you scanned.
+you post it: it prints the paths you scanned. What to gather before you
+write it: [Diagnostics](./diagnostics).

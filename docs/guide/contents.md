@@ -1,3 +1,7 @@
+---
+description: 'The Contents window: a folder as a list that can be sorted and filtered, with the way back.'
+---
+
 # The contents browser
 
 ![A cache folder of 2,294 items as a sortable list](../gif/list.gif)

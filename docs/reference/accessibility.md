@@ -1,3 +1,7 @@
+---
+description: 'snout with VoiceOver, and with the keyboard alone: every control named, the map as a list, and every key.'
+---
+
 # Accessibility
 
 What there is, what there is not, and where to say what is missing.

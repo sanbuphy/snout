@@ -1,3 +1,7 @@
+---
+description: How to measure a frame and a scan, and how to make either faster without breaking the rules.
+---
+
 # Making snout faster
 
 snout is fast on purpose, and the numbers are watched: a pull request that

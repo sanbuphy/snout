@@ -2,6 +2,7 @@
 title: 更新日志
 sidebar: false
 outline: [2, 2]
+description: snout 每个版本改了什么。
 ---
 
 <script setup>

@@ -22,13 +22,30 @@ its tag by the
 [Release workflow](https://github.com/sanbuphy/snout/actions/workflows/release.yml),
 and the next one supersedes it.
 
+## Checking a download
+
+Each release carries `SHA256SUMS`, and a note signed by GitHub of which
+workflow, from which commit, made each file. In the folder that holds the
+archive and `SHA256SUMS`:
+
+```sh
+shasum -a 256 -c SHA256SUMS --ignore-missing
+gh attestation verify snout-macos-arm64.zip -R sanbuphy/snout
+```
+
+The second needs the GitHub CLI, signed in. Neither stands in for
+notarization, which the project does not do — macOS holds the app back the
+first time. [Security](https://sanbuphy.github.io/snout/reference/security), in the documentation, says
+all of it for whoever has to decide whether snout is safe to run on a Mac:
+what it can do, what it never does, and what it asks macOS for.
+
 ## Dependencies
 
 The crates snout links are checked on every change: `cargo deny` fails a
 change in which one has an open advisory in the [RustSec](https://rustsec.org)
-database, is a version its author has yanked, or carries a license that is
-not on the list in [`deny.toml`](deny.toml); Dependabot's alerts are on as
-well. Nothing is excepted: the one advisory that stood — `ttf-parser`,
+database, or carries a license that is not on the list in
+[`deny.toml`](deny.toml); a version its author has yanked is a warning.
+Dependabot's alerts are on as well. Nothing is excepted: the one advisory that stood — `ttf-parser`,
 which no one maintains — is behind snout
 ([#6](https://github.com/sanbuphy/snout/issues/6)): snout reads fonts
 with `read-fonts`, the maintained successor, and egui 0.38 shapes and

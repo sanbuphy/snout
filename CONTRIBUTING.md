@@ -4,9 +4,11 @@ Thanks for helping. Here is what you need to know to change snout and get
 the change merged. The documentation site has the longer guides —
 [Development setup](https://sanbuphy.github.io/snout/contributing/setup),
 [Tests and checks](https://sanbuphy.github.io/snout/contributing/testing),
+[Architecture](https://sanbuphy.github.io/snout/contributing/architecture), [Conventions](https://sanbuphy.github.io/snout/contributing/conventions),
 [Making snout faster](https://sanbuphy.github.io/snout/contributing/performance),
 [Windows and Linux](https://sanbuphy.github.io/snout/contributing/windows-and-linux),
-[The demo disk and the pictures](https://sanbuphy.github.io/snout/contributing/pictures)
+[The demo disk and the pictures](https://sanbuphy.github.io/snout/contributing/pictures),
+[Cutting a release](https://sanbuphy.github.io/snout/contributing/releases), [Governance](https://sanbuphy.github.io/snout/contributing/governance)
 and [Improving these docs](https://sanbuphy.github.io/snout/contributing/docs).
 
 ## Set-up
@@ -36,10 +38,22 @@ python3 scripts/selftest.py      # drives the real interface through 100+ checks
 All four must pass. The self-test builds a throwaway demo tree in your temp
 folder and runs the app in dark and light mode, each twice: off screen,
 driven by real clicks and keystrokes (the pass CI runs on every change), and
-in a window, for screenshots into `target/selftest/`. Every pass moves **one
-file of that throwaway tree** to your Trash — that is the feature it is
-testing — and puts it back right after. Adding a check there is the best way
+in a window, for screenshots into `target/selftest/`. Every pass moves **two
+files of that throwaway tree** to your Trash — that is the feature it is
+testing — and puts them back right after. Adding a check there is the best way
 to show that a bug is fixed.
+
+A commit's first line says what the change does, as a plain sentence, and its
+body says why. [Conventions](https://sanbuphy.github.io/snout/contributing/conventions) has the rest of how a change is
+written — the tests, the commits, the dependencies, what is not accepted —
+and [Architecture](https://sanbuphy.github.io/snout/contributing/architecture) says how snout is put together.
+
+## What a contribution is
+
+By sending a pull request you agree that your contribution is made under the
+project's [MIT license](LICENSE), and that you have the right to make it.
+There is no other paperwork: the license of the project is the license of
+everything in it.
 
 ## The animations in the README
 
@@ -93,8 +107,9 @@ files end up as artifacts of the run.
   says how to measure one.
 - A port to Windows or Linux — the contribution most wanted.
 
-Bigger ideas (Quick Look in the list window, a native menu bar, a Linux
-engine) are welcome — open an issue first so we agree on the approach.
+Bigger ideas — a Linux engine above all — are welcome: open an issue first,
+so the approach is agreed on there before code is written. Who decides, what
+is supported and what is wanted next is under [Governance](https://sanbuphy.github.io/snout/contributing/governance).
 
 ## Rules of the project
 
@@ -129,4 +144,5 @@ engine) are welcome — open an issue first so we agree on the approach.
 Say what you did, what you expected, and what happened. `snout --version`,
 the macOS version and the chip (Apple Silicon / Intel) help. Set
 `SNOUT_DEBUG=1` to get a diagnostic trace on stderr — read it before posting,
-it contains the paths you scanned.
+it contains the paths you scanned. What else to gather:
+[Diagnostics](https://sanbuphy.github.io/snout/reference/diagnostics).

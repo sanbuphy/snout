@@ -24,6 +24,7 @@ Screen recording permission is needed, for the window alone is captured.
 import argparse
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -260,6 +261,13 @@ def stills(names, window, out):
     check("stills", app, "".join(said), app.wait())
     if not taken:
         sys.exit("no still was shown")
+    # the picture of a link to the documentation: the light overview, kept
+    # where the site serves it from an address of its own
+    overview = out / "light-overview.png"
+    if "light-overview" in taken:
+        (out.parent / "public").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(overview, out.parent / "public" / "share.png")
+        print("   public/share.png — a copy of light-overview.png")
 
 
 def main():

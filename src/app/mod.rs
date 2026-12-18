@@ -69,6 +69,12 @@ const SHOW_TIMEOUT: Duration = Duration::from_millis(800);
 /// of what has piled up waits for the next frame, so the interface keeps its
 /// frame rate however fast the scanner runs.
 const DRAIN_BUDGET: Duration = Duration::from_millis(3);
+/// How long a search waits for the typing to pause before it goes over the
+/// whole tree: typing never waits on a scan.
+const SEARCH_PAUSE: Duration = Duration::from_millis(100);
+/// How long the ring of the keyboard's cell pulses after the keyboard has
+/// been brought to it. Not at all with Reduce Motion on.
+const FOCUS_PULSE: Duration = Duration::from_millis(2400);
 /// How many files the sidebar's list of the largest ones has.
 const TOP_FILES: usize = 50;
 
@@ -80,7 +86,7 @@ const SIDEBAR_MAX: f32 = 420.0;
 /// How many hits a search keeps, largest first.
 const SEARCH_HITS: usize = 200;
 
-/// Every panic, counted, and the first few kept: shown in the sidebar, in
+/// Every panic, counted, and the first few kept: shown in the status bar, in
 /// memory only. A thread that dies again and again in a loop must not grow
 /// this without end.
 static LAST_PANIC: Mutex<Panics> = Mutex::new(Panics {
@@ -1022,7 +1028,7 @@ impl App {
             return;
         }
         // debounce keystrokes so typing never blocks on the scan
-        if q_changed && self.search_edit_at.elapsed() < Duration::from_millis(100) {
+        if q_changed && self.search_edit_at.elapsed() < SEARCH_PAUSE {
             ctx.request_repaint_after(Duration::from_millis(40));
             return;
         }
@@ -2599,9 +2605,7 @@ impl App {
 
     /// True for a moment after a jump, while the focus ring is pulsing.
     pub fn focus_ring_animating(&self) -> bool {
-        self.focus_node.is_some()
-            && !self.reduce_motion
-            && self.focus_at.elapsed() < Duration::from_millis(2400)
+        self.focus_node.is_some() && !self.reduce_motion && self.focus_at.elapsed() < FOCUS_PULSE
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context, groups: &[(bool, Vec<egui::Id>)]) {
@@ -3986,7 +3990,7 @@ impl App {
                 let panics = LAST_PANIC.lock().map(|p| p.count).unwrap_or(0);
                 if panics > self.last_panic_count {
                     self.last_panic_count = panics;
-                    self.show_error("An internal error occurred — details are in the sidebar footer");
+                    self.show_error("An internal error occurred — details are in the status bar");
                 }
                 if panics > 0 {
                     ui.add(

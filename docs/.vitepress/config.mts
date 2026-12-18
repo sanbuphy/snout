@@ -37,22 +37,32 @@ const guide: Page[] = [
 const reference: Page[] = [
   { slug: 'cli', en: 'Command line', zh: '命令行' },
   { slug: 'shortcuts', en: 'Keyboard and mouse', zh: '键盘与鼠标' },
+  { slug: 'menus', en: 'Menus', zh: '菜单' },
   { slug: 'sizes', en: 'How sizes are counted', zh: '大小是怎么算的' },
+  { slug: 'file-types', en: 'File types', zh: '文件类型' },
   { slug: 'performance', en: 'How fast', zh: '有多快' },
+  { slug: 'limits', en: 'Limits', zh: '上限' },
+  { slug: 'accessibility', en: 'Accessibility', zh: '无障碍' },
   { slug: 'privacy', en: 'Privacy', zh: '隐私' },
+  { slug: 'security', en: 'Security', zh: '安全' },
+  { slug: 'compatibility', en: 'Compatibility', zh: '兼容性' },
+  { slug: 'releases', en: 'Releases and updates', zh: '版本与更新' },
   { slug: 'faq', en: 'Questions and answers', zh: '常见问题' },
   { slug: 'troubleshooting', en: 'When something goes wrong', zh: '出问题时' },
-  { slug: 'accessibility', en: 'Accessibility', zh: '无障碍' },
+  { slug: 'diagnostics', en: 'Diagnostics', zh: '诊断' },
 ]
 
 const contributing: Page[] = [
   { slug: '', en: 'Ways to contribute', zh: '参与贡献的方式' },
   { slug: 'setup', en: 'Development setup', zh: '开发环境' },
+  { slug: 'architecture', en: 'Architecture', zh: '架构' },
+  { slug: 'conventions', en: 'Conventions', zh: '约定' },
   { slug: 'testing', en: 'Tests and checks', zh: '测试与检查' },
   { slug: 'performance', en: 'Making snout faster', zh: '让 snout 更快' },
   { slug: 'windows-and-linux', en: 'Windows and Linux', zh: 'Windows 与 Linux' },
   { slug: 'pictures', en: 'The demo disk and the pictures', zh: '演示盘与文档里的图片' },
   { slug: 'releases', en: 'Cutting a release', zh: '发布新版本' },
+  { slug: 'governance', en: 'Governance', zh: '治理' },
   { slug: 'docs', en: 'Improving these docs', zh: '完善这份文档' },
 ]
 
@@ -178,7 +188,11 @@ export default defineConfig({
     'Sniff out what’s eating your disk — a lightweight, high-performance treemap disk-usage analyzer for macOS.',
   lang: 'en-US',
   base: '/snout/',
-  sitemap: { hostname: site },
+  sitemap: {
+    hostname: site,
+    // the page for an address that leads nowhere is no place to send a crawler
+    transformItems: items => items.filter(item => !/(^|\/)404$/.test(item.url)),
+  },
   lastUpdated: true,
   cleanUrls: true,
   // the animations are megabytes each: one is fetched when it comes into view
@@ -194,7 +208,7 @@ export default defineConfig({
     const zh = file.startsWith('zh-CN/')
     const home = file === (zh ? 'zh-CN/index.md' : 'index.md')
     const twin = zh ? file.slice('zh-CN/'.length) : `zh-CN/${file}`
-    const missing = file === '404.md'
+    const missing = file === '404.md' || file === 'zh-CN/404.md'
     // the page has a title of its own; a page says which page it is
     const title = home
       ? zh
@@ -204,20 +218,36 @@ export default defineConfig({
     const text = zh
       ? 'macOS 上的树图磁盘空间分析器——轻量、快速、高性能：用 GPU 渲染，默认无痕。'
       : 'A lightweight, high-performance treemap disk-usage analyzer for macOS.'
+    // a page says what it is in one line, in its own front matter; a page
+    // without one — the home pages have theirs — is given the site's line
+    const description = pageData.description || text
+    // the share image: a still of the map, on the demo disk, served by the
+    // site itself — an address elsewhere would answer a crawler with a redirect
+    const image = site + 'share.png'
     const head: HeadConfig[] = [
       ['meta', { property: 'og:type', content: 'website' }],
       ['meta', { property: 'og:site_name', content: 'snout' }],
       ['meta', { property: 'og:title', content: title }],
-      ['meta', { property: 'og:description', content: home ? pageData.description || text : text }],
+      ['meta', { property: 'og:description', content: description }],
       ['meta', { property: 'og:locale', content: zh ? 'zh_CN' : 'en_US' }],
       ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+      ['meta', { property: 'og:image', content: image }],
+      // the size of it, for a card to be laid out before the image arrives
+      ['meta', { property: 'og:image:width', content: '1040' }],
+      ['meta', { property: 'og:image:height', content: '680' }],
       [
         'meta',
         {
-          property: 'og:image',
-          content: repo + '/raw/HEAD/docs/screenshots/light-overview.png',
+          property: 'og:image:alt',
+          content: zh
+            ? 'snout 里一块磁盘的地图：整块磁盘边读边铺开，用的是为演示现编的一块盘'
+            : 'The map of a disk in snout: a whole disk filling in while it is read, on a disk made up for the purpose',
         },
       ],
+      // a card on a service that reads these rather than the ones above
+      ['meta', { name: 'twitter:title', content: title }],
+      ['meta', { name: 'twitter:description', content: description }],
+      ['meta', { name: 'twitter:image', content: image }],
     ]
     if (missing) {
       head.push(['meta', { name: 'robots', content: 'noindex' }])

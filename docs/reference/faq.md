@@ -1,3 +1,7 @@
+---
+description: Short answers to the questions asked most often about snout.
+---
+
 # Questions and answers
 
 Something not working as it should, rather than a question?
@@ -91,6 +95,31 @@ network is as quick as the server that answers, which is to say not very.
 ## Is it really free?
 
 MIT. No account, no nag screen, no paid tier.
+
+## How do I update it?
+
+Take the archive of the new release, and replace `snout.app` with what is in
+it. There is nothing to carry over. snout does not check for updates by
+itself — it makes no network connection — so watch the repository for
+releases. [Releases and updates](./releases) says it with the commands.
+
+## Which macOS does it need?
+
+12 or later, on Apple Silicon and on Intel. [Compatibility](./compatibility)
+says what has been checked where, and by whom.
+
+## Is there a version in my language?
+
+Not of the interface: it is in English only. Names are shown in whatever
+language they are in. These pages and the README are in English and in
+Chinese.
+
+## Is there a limit to what it can scan?
+
+Not to the size of a disk. A few things are fixed: the list of the largest
+files holds 50, a search lists its 200 largest matches, and a folder of more
+than two million entries is left off there. [Limits](./limits) has every
+number.
 
 ## How do I report a bug without showing my files?
 

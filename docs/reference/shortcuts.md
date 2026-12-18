@@ -1,3 +1,7 @@
+---
+description: Everything the window takes from the keyboard and from the mouse, on one page.
+---
+
 # Keyboard and mouse
 
 Everything the window takes, on one page. `⌘` is Command, `⌃` is Control,
@@ -138,7 +142,10 @@ which reads the location in again here.
 | Move the window | drag the toolbar's empty stretch |
 | Zoom the window | double-click the toolbar's empty stretch |
 | Close the window | `⌘W`, `⌘Q`, or the red button — nothing stays behind |
-| The menu bar | **snout**, **File**, **Edit**, **View**, **Window**, **Help**. [The menu bar](../guide/window#the-menu-bar) says what each holds |
+| Hide the window | `⌘H`; every other app with `⌥⌘H` |
+| Put the window in the Dock | `⌘M` |
+| In a text field | `⌘Z`, `⇧⌘Z`, `⌘X`, `⌘C`, `⌘V`, `⌘A` — on that field, and on nothing else. Outside a field, `⌘C` copies what the pointer is on |
+| The menu bar | **snout**, **File**, **Edit**, **View**, **Window**, **Help**. [Menus](../reference/menus) says what each holds |
 
 ## The contents browser
 

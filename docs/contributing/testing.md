@@ -1,3 +1,7 @@
+---
+description: The unit tests, the self-test that drives the real interface, what CI runs, and how to add a check.
+---
+
 # Tests and checks
 
 Four commands stand between a change and a pull request, and CI runs them on
@@ -148,6 +152,10 @@ After the four commands, on every change:
 - `cargo deny check` over the lock file: the licences, the advisories and
   the sources. [Development setup](./setup) says what it allows, and how
   the oldest Rust moves.
+- The self-test off screen, on the bundled app, in both themes
+  (`scripts/ci-selftest.sh`). A pass takes under two minutes on a runner; one
+  still running after `SNOUT_SELFTEST_LIMIT` seconds — 480 by default — is
+  stopped, and what it had said is printed with the failure.
 
 ## The byte totals
 

@@ -1,3 +1,7 @@
+---
+description: 'What snout touches and what it never does: no logs, no history, no settings file, no network.'
+---
+
 # Privacy
 
 snout **never** writes a log, a history, a recent-files list or a settings
@@ -48,3 +52,7 @@ nothing done to it — *Move to Trash* included — touches a file.
 A screenshot of a disk analyzer shows a disk: check that it shows none of your
 own paths, or reproduce the problem on the demo disk. A vulnerability is
 reported privately, through the [security policy](https://github.com/sanbuphy/snout/security/policy).
+
+For whoever has to decide whether snout is safe to run on a Mac — what it can
+do, what it asks macOS for, how to check a download, where to report a
+weakness — [Security](./security) says it in full.

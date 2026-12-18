@@ -1,3 +1,7 @@
+---
+description: 'Freeing space without losing anything: the Trash, the confirmation, and what can be taken back.'
+---
+
 # Freeing space, safely
 
 ![Asking before moving a file to the Trash](../screenshots/dark-trash.png)

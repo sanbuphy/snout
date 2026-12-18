@@ -21,15 +21,25 @@ if (!base) {
   process.exit(2)
 }
 const prefix = base.replace(/\/$/, '')
+// where the site is published: a page writes that address for a crawler, in
+// its canonical link and in the tags of a link preview, and what it leads to
+// is in the build the same as if it were written relative
+const siteOrigin = new URL(/const site = '([^']+)'/.exec(readFileSync(join(here, 'config.mts'), 'utf8'))?.[1] ?? '').origin
 
-/** Every file under a folder. */
-function files(folder, out = []) {
+/** Every file under a folder; a folder named in `skip` is not gone into. */
+function files(folder, out = [], skip = []) {
   for (const name of readdirSync(folder)) {
+    if (skip.includes(name)) continue
     const path = join(folder, name)
-    if (statSync(path).isDirectory()) files(path, out)
+    if (statSync(path).isDirectory()) files(path, out, skip)
     else out.push(path)
   }
   return out
+}
+
+/** The pages as they are written: every `.md` of the documentation, neither the build nor what the build is made with among them. */
+function sources() {
+  return files(join(here, '..'), [], ['node_modules', '.vitepress', 'dist']).filter(path => path.endsWith('.md'))
 }
 
 /** The address of a built page, the base included: guide/zoom.html is /snout/guide/zoom. */
@@ -64,7 +74,7 @@ function target(pageAddress, url) {
   } catch {
     return ['unreadable', '']
   }
-  if (parsed.origin !== 'https://site') return [null, '']
+  if (parsed.origin !== 'https://site' && parsed.origin !== siteOrigin) return [null, '']
   const path = parsed.pathname
   if (!(path === prefix + '/' || path.startsWith(prefix + '/'))) return ['outside', '']
   return [fileFor(path.slice(prefix.length + 1)), decodeURIComponent(parsed.hash.slice(1))]
@@ -85,13 +95,18 @@ for (const page of pages) {
   const address = addressOf(page)
   const html = read(page)
   const zh = address.startsWith(`${prefix}/zh-CN/`)
-  const missing = address === `${prefix}/404`
+  // the page for an address that leads nowhere, in either language
+  const missing = /\/404$/.test(address)
 
   const h1 = html.match(/<h1[\s>]/g)?.length ?? 0
   if (!missing && h1 !== 1) problems.push(`${address} has ${h1} titles of its own (<h1>)`)
   const lang = /<html[^>]*\blang="([^"]*)"/.exec(html)?.[1]
   if (lang !== (zh ? 'zh-CN' : 'en-US')) problems.push(`${address}: the page says it is in ${lang}`)
   if (!missing && !/<link rel="canonical" href="/.test(html)) problems.push(`${address}: no canonical address`)
+  // the one line of a page, for the preview of a link to it and for a search
+  if (!/<meta name="description" content="[^"]+"/.test(html)) {
+    problems.push(`${address}: no description in its front matter, so a link to it has no line to show`)
+  }
 
   for (const tag of html.matchAll(/<(a|link|img|script|source|iframe|video|audio)\b([^>]*)>/g)) {
     const attribute = /\b(?:href|src)="([^"]*)"/.exec(tag[2])
@@ -112,6 +127,49 @@ for (const page of pages) {
       problems.push(`${where} — no such place on that page`)
     }
   }
+
+  // the addresses a page writes for a crawler rather than for a reader: its
+  // own, and the picture of its preview on a card
+  for (const tag of html.matchAll(/<meta\b[^>]*>/g)) {
+    const key = /\b(?:property|name)="([^"]*)"/.exec(tag[0])?.[1]
+    if (!['og:url', 'og:image', 'twitter:image'].includes(key)) continue
+    const url = /\bcontent="([^"]*)"/.exec(tag[0])?.[1].replaceAll('&amp;', '&')
+    const [file, anchor] = target(address, url ?? '')
+    const where = `${address} → ${url}`
+    if (file === 'outside') {
+      problems.push(`${where} — no ${base} in it, so it is nowhere once the site is published`)
+    } else if (file === 'unreadable') {
+      problems.push(`${where} — not an address`)
+    } else if (!file) {
+      problems.push(`${where} — another site's`)
+    } else if (!existsSync(file)) {
+      problems.push(`${where} — nothing is built there`)
+    } else if (anchor) {
+      problems.push(`${where} — a place on the page is no address for a crawler`)
+    }
+  }
+}
+
+// Every page says what it is in one line: a `description` in its front
+// matter, for the preview of a link to it and for a line of a search result.
+// The built page does not show whether it has one — the site's own line is
+// put there when a page has none — so this reads the sources.
+for (const path of sources()) {
+  const rel = relative(join(here, '..'), path).split(sep).join('/')
+  const text = read(path)
+  const end = text.startsWith('---\n') ? text.indexOf('\n---\n', 4) : -1
+  if (end < 0 || !/^description: .+$/m.test(text.slice(0, end))) {
+    problems.push(`${rel}: no description in its front matter`)
+  }
+}
+
+// A page in one language has its twin in the other — a rule of these pages,
+// and one that a page added in a hurry breaks.
+const chinese = `${prefix}/zh-CN`
+for (const address of addresses) {
+  if (address === `${prefix}/`) continue
+  const twin = address.startsWith(`${chinese}/`) ? prefix + address.slice(chinese.length) : chinese + address.slice(prefix.length)
+  if (!addresses.has(twin)) problems.push(`${address}: there is no page in the other language`)
 }
 
 const sitemap = join(dist, 'sitemap.xml')
@@ -121,8 +179,11 @@ if (!existsSync(sitemap)) {
   const listed = new Set([...read(sitemap).matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]))
   const origin = new URL([...listed][0]).origin
   for (const address of addresses) {
-    if (/\/404$/.test(address)) continue
-    if (!listed.has(origin + address)) problems.push(`${address} is not in the sitemap`)
+    const missing = /\/404$/.test(address)
+    const there = listed.has(origin + address)
+    // a page that says a thing is nowhere is no place to send a crawler
+    if (missing && there) problems.push(`${address} is in the sitemap`)
+    if (!missing && !there) problems.push(`${address} is not in the sitemap`)
   }
 }
 

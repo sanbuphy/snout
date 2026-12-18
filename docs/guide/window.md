@@ -1,3 +1,7 @@
+---
+description: 'A tour of the window: the toolbar, the sidebar, the map, the status line and the menu bar — what is where.'
+---
+
 # The window
 
 ![A whole disk as a treemap, light mode](../screenshots/light-overview.png)
@@ -59,7 +63,8 @@ As in every Mac app: **snout**, **File**, **Edit**, **View**, **Window** and
 - **Help** — these pages, where to ask a question, and where to report a
   problem.
 
-What an item does is what the key beside it does.
+What an item does is what the key beside it does. Every item, with its key
+and when it can be chosen: [Menus](../reference/menus).
 
 ## The map
 

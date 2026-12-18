@@ -1,3 +1,7 @@
+---
+description: 'What a port of snout to Windows or Linux would take: what is already portable, and what stands in the way.'
+---
+
 # Windows and Linux
 
 snout is a macOS application today: it does not build anywhere else. **A port
@@ -44,7 +48,7 @@ Written to be, and compiling as is:
 Ranked by the work each one is:
 
 1. **`src/platform.rs`, and the objc2 crates** — what the window gets from
-   macOS. The accent colour, SF Symbols (the twenty-four icons of `Icon` in
+   macOS. The accent colour, SF Symbols (the twenty-five icons of `Icon` in
    `src/gfx.rs`), the unified title strip, and the close that ends the program
    are all AppKit, and the module is compiled on macOS only. Off it, every icon
    is a filled dot today. A port needs an icon set, a colour or two (the
@@ -75,7 +79,8 @@ Ranked by the work each one is:
 6. **Packaging, scripts and CI.** `scripts/make-app.sh` and `make-zip.sh` make
    a `.app` (`iconutil`, `codesign`, `lipo`, `ditto`); `scripts/accuracy.sh`
    compares with `du -l`; `scripts/demo_tree.py` clones files with APFS
-   `clonefile`; the workflows run on macOS runners only. A port brings its own:
+   `clonefile`; the workflows that build and test run on macOS runners only
+   (the one that reads the lock file, on `ubuntu-latest`). A port brings its own:
    an archive or an installer, an accuracy check against that system's tool, a
    tree builder that works there, and CI on `ubuntu-latest` and
    `windows-latest`.

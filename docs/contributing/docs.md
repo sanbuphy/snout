@@ -1,3 +1,7 @@
+---
+description: How these pages are built and written, and how to add one.
+---
+
 # Improving these docs
 
 A sentence that is unclear is a bug in these pages, and the fix is a pull
@@ -37,6 +41,9 @@ docs/
   zh-CN/                   the same pages, in Chinese, in the same order
   changelog.md             reads ../CHANGELOG.md when the site is built
   public/icon.png          the app's icon, for the tab and the corner of the page
+  public/robots.txt        lets every crawler in, and points at the sitemap
+  public/share.png        the picture of a link to the site, on a card
+  404.md                   the page for an address that leads nowhere; zh-CN/404.md is its twin
   gif/ screenshots/        the pictures — all made on the demo disk
 ```
 
@@ -59,6 +66,9 @@ current Vite of its own, the override goes.
   anything a page needs to say.
 - A page in one language has its twin in the other. Add both, or say in the
   pull request that the other is wanted.
+- Every page begins with a `description` — one sentence, in the front matter,
+  for the preview of a link and for a line of a search result. In both
+  languages, and in the words of that language: not the English one twice.
 - Say what is, not what is planned. A page describes the program as it is on
   `main`; a feature that is not there yet belongs in an issue.
 

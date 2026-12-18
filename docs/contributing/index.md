@@ -1,3 +1,7 @@
+---
+description: 'How to help snout: report a bug, propose an idea, pick a first issue — and the rules every change goes by.'
+---
+
 # Ways to contribute
 
 Thanks for helping. snout is a small project with firm rules — privacy, never
@@ -57,6 +61,9 @@ be kind and specific, and assume good faith.
 ## Where to go
 
 - [Development setup](./setup) — up and running, the project layout, the rules
+- [Architecture](./architecture) — what each part does, and how a scan becomes a map
+- [Conventions](./conventions) — how a change is written
+- [Governance](./governance) — who decides, what is supported, what is wanted next
 - [Tests and checks](./testing) — what CI runs, and how to add a check
 - [Making snout faster](./performance)
 - [Windows and Linux](./windows-and-linux)

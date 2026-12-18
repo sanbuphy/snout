@@ -1,3 +1,7 @@
+---
+description: What to install to work on snout, how to run it, how the repository is laid out, and the rules of the project.
+---
+
 # Development setup
 
 ## What you need
@@ -26,13 +30,14 @@ The first build takes a few minutes. The ones after take seconds.
 
 ```text
 src/
-  main.rs       command line: GUI, headless report, bench
+  main.rs       the command line: the window, the report on the terminal, the measurement, the help
   scan.rs       the scanner: worker pool, out-of-order batches, the tree
   bulk/         vendored getattrlistbulk bindings (see THIRD_PARTY_NOTICES.md)
   treemap.rs    squarified treemap
   platform.rs   what the system knows: accent colour, appearance, SF Symbols, the window's toolbar strip
   fonts.rs      the system font, drawn at the weights the interface uses, its digits made one width
   app/
+    mod.rs      App: the state, the frame loop, every action of the window
     canvas.rs   the map: drawing, hover, zoom animation
     layout.rs   cells for one frame, tiny-item merging
     toolbar.rs  toolbar, breadcrumb, search, view options
@@ -47,6 +52,9 @@ src/
   gfx.rs        icons, buttons, text fitting
   a11y.rs       what macOS is given of the interface for VoiceOver: a role and a name for every control drawn by hand
   menu.rs       the menu bar: what each menu holds, and the state of its items
+  icon.rs       the app mark, rendered in software
+  fmtutil.rs    byte sizes and counts, as the window and the terminal both print them
+  util.rs       the diagnostic switch, and the scanner's two knobs from the environment
 scripts/
   demo_tree.py       build a demo disk out of real files, for the tests and the bench
   selftest.py        run the GUI self-test and keep the screenshots
@@ -65,6 +73,9 @@ docs/
   zh-CN/             the same pages in Chinese
   gif/, screenshots/ the pictures, all made on the demo disk
 ```
+
+What each part does, and how a scan becomes a map:
+[Architecture](./architecture).
 
 ## Dependencies
 
@@ -156,4 +167,6 @@ scanner comes with what `snout --bench` said before and after.
 [Tests and checks](./testing) says how.
 
 A commit's first line says what the change does, as a plain sentence —
-`git log` shows the way of it.
+`git log` shows the way of it. The rest of how a change is written — the
+tests, the commits, the dependencies, what is not accepted — is under
+[Conventions](./conventions).

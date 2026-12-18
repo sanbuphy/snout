@@ -1,3 +1,7 @@
+---
+description: 每张图片背后的演示盘，以及 README 的动图和截图是怎么做出来的。
+---
+
 # 演示盘与文档里的图片
 
 这个仓库里有两样东西都被叫作「演示盘」，各有各的用处。这些页面用名字把它们分开：
@@ -80,6 +84,12 @@ python3 scripts/make-social-preview.py
 
 从 `docs/screenshots/dark-overview.png` 生成；那张截图变了，或者图标变了，就重新做一张。
 GitHub 那边要手动上传，在 Settings → General → Social preview：它的 API 没有这道门。
+
+## 指向这些页面的链接的图
+
+`docs/public/share.png` 是指向文档的链接在卡片上变成的那张图——聊天里、帖子里。
+它是 `docs/screenshots/light-overview.png` 的一份拷贝，出图的脚本每次做那张截图时
+都会把它重做一遍。
 
 ## 一个新场景，或一张新截图
 

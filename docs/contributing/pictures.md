@@ -1,3 +1,7 @@
+---
+description: The demo disk behind every picture, and how the animations and the stills of the README are made.
+---
+
 # The demo disk and the pictures
 
 Two things in this repository answer to *demo disk*, for two different jobs.
@@ -93,6 +97,12 @@ python3 scripts/make-social-preview.py
 makes it from `docs/screenshots/dark-overview.png`; make it again when that
 still changes, or the icon. GitHub takes it by hand, under Settings → General →
 Social preview: its API has no door to it.
+
+## The picture of a link to these pages
+
+`docs/public/share.png` is what a link to the documentation turns into on a
+card — in a chat, in a post. It is a copy of `docs/screenshots/light-overview.png`,
+and the picture script makes it again whenever it makes that still.
 
 ## A new scene, or a new still
 

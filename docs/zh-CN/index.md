@@ -49,6 +49,8 @@ features:
 
 <p class="caption">真实的界面，按它本来的速度播放；盘是 snout 在内存里现编的——<a href="./guide/demo-disk">演示盘</a>。</p>
 
+<p class="caption">这套页面描述的是 <code>main</code> 上的 snout，也就是下一个版本里会有的东西。最新的版本永远在 <a href="https://github.com/sanbuphy/snout/releases/latest">releases/latest</a>；每个版本改了什么，见<a href="./changelog">更新日志</a>。</p>
+
 </div>
 
 ## 动起来看

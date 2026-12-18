@@ -1,3 +1,7 @@
+---
+description: How to scan a folder, a whole disk or several places at once, and how to read the ones macOS keeps to itself.
+---
+
 # Scanning
 
 ## Four ways to start

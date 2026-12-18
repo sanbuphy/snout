@@ -86,6 +86,11 @@ the first time: right-click the app and choose **Open** once (or run
 [Release workflow](https://github.com/sanbuphy/snout/actions/workflows/release.yml)
 from its own tag, and comes with `SHA256SUMS`.
 
+**Check it, update it:** two commands say that a download is the project's
+own — [Releases and updates](https://sanbuphy.github.io/snout/reference/releases) has them. To update,
+put the new `snout.app` in place of the old one: there is nothing to carry
+over.
+
 **Build it yourself** — needs Xcode or the Command Line Tools, and
 [Rust](https://rustup.rs) 1.95 or later:
 
@@ -100,6 +105,8 @@ scripts/make-app.sh                  # or wrap it as target/dist/snout.app
 Tested on macOS 26 and 27 with Apple Silicon. The Intel build is built and
 tested on an Intel macOS runner by the release workflow; it has not been
 confirmed on an Intel Mac itself yet — reports are welcome.
+[Compatibility](https://sanbuphy.github.io/snout/reference/compatibility) says what has been checked
+where.
 
 ## Features
 
@@ -317,6 +324,10 @@ path is not handed to another process.
 off by default; when on, it prints the paths you scan, so read it before you
 paste it anywhere.
 
+What snout can and cannot do to a Mac, what it asks macOS for, and where to
+report a weakness: [Security](https://sanbuphy.github.io/snout/reference/security). The policy is in
+[SECURITY.md](SECURITY.md).
+
 ## Headless
 
 ```console
@@ -337,6 +348,9 @@ Scanning DemoDisk ...
 `DemoDisk` here is a *test tree*: real files, made by `scripts/demo_tree.py`
 out of APFS clones for the self-test and the bench. It is not the disk that
 `--demo` makes up in memory. Any folder goes.
+
+Every option, the exit status and the environment variables:
+[The command line](https://sanbuphy.github.io/snout/reference/cli).
 
 ## Try it on a demo disk
 
@@ -396,11 +410,14 @@ and in Chinese:
 
 - **Guide** — every feature, with the animations: the map, zooming, search,
   the contents browser, file types, freeing space, the demo disk
-- **Reference** — the command line, every shortcut, how sizes are counted,
-  how fast it is, what it touches for privacy, questions and answers, and what
-  to do when something goes wrong
-- **Contributing** — the rules of the project, the tests, *Making snout
-  faster*, and what a port to **Windows or Linux** takes
+- **Reference** — the command line, every shortcut, every menu, how sizes
+  are counted, every file type, how fast it is, every number it is built
+  with, what it touches for privacy and what it can and cannot do for
+  security, what it runs on, releases and updates, questions and answers, and
+  what to do when something goes wrong
+- **Contributing** — the rules of the project, the architecture, the
+  conventions, the tests, *Making snout faster*, how the project is
+  governed, and what a port to **Windows or Linux** takes
 
 ## Develop
 
@@ -424,9 +441,9 @@ through scanning, zooming, searching, the context menu, both confirmation
 dialogs, a real move-to-Trash, the contents browser, a rescan and the
 removal of a location. In a window it ends by closing the window as its red
 button does, and the run fails if the program is still going five seconds
-later: closing the window is what makes snout leave nothing behind. Every pass moves one
-file of the demo disk to your Trash and puts it back right after, so nothing
-is left behind. The off-screen pass alone: `snout --selftest --headless
+later: closing the window is what makes snout leave nothing behind. Every pass
+moves two files of the tree it built to your Trash and puts them back right
+after, so nothing is left behind. The off-screen pass alone: `snout --selftest --headless
 DemoDisk`.
 
 `scripts/make-pictures.py` makes the animations and the stills of this page,
@@ -459,13 +476,14 @@ project's rules.
 
 ```
 src/
-  main.rs       command line: GUI, headless report, bench
+  main.rs       the command line: the window, the report on the terminal, the measurement, the help
   scan.rs       the scanner: worker pool, out-of-order batches, the tree
   bulk/         vendored getattrlistbulk bindings (see THIRD_PARTY_NOTICES.md)
   treemap.rs    squarified treemap
   platform.rs   what the system knows: accent colour, appearance, SF Symbols, the window's toolbar strip
   fonts.rs      the system font, drawn at the weights the interface uses, its digits made one width
   app/
+    mod.rs      App: the state, the frame loop, every action of the window
     canvas.rs   the map: drawing, hover, zoom animation
     layout.rs   cells for one frame, tiny-item merging
     toolbar.rs  toolbar, breadcrumb, search, view options
@@ -478,7 +496,11 @@ src/
   kind.rs       file-type table
   theme.rs      colours, the themes, fonts, text styles
   gfx.rs        icons, buttons, text fitting
+  a11y.rs       what macOS is given of the interface for VoiceOver
   menu.rs       the menu bar: what each menu holds, and the state of its items
+  icon.rs       the app mark, rendered in software
+  fmtutil.rs    byte sizes and counts, as the window and the terminal both print them
+  util.rs       the diagnostic switch, and the scanner's two knobs from the environment
 scripts/
   demo_tree.py       build a demo disk out of real files, for the tests and the bench
   selftest.py        run the GUI self-test and keep the screenshots
@@ -498,6 +520,9 @@ docs/
   gif/ screenshots/  the animations and the stills, all made on the demo disk
 ```
 
+What each part does, and how a scan becomes a map:
+[Architecture](https://sanbuphy.github.io/snout/contributing/architecture).
+
 ## Contributing
 
 Bug reports and pull requests are welcome — read
@@ -505,6 +530,10 @@ Bug reports and pull requests are welcome — read
 [contributing guides](https://sanbuphy.github.io/snout/contributing/). When you
 attach a screenshot, check that it shows none of your own paths. Please follow
 the [code of conduct](CODE_OF_CONDUCT.md).
+
+A security problem is not a public issue: [SECURITY.md](SECURITY.md) says
+where it goes. Where to ask for help: [SUPPORT.md](SUPPORT.md). How the
+project is run: [GOVERNANCE.md](GOVERNANCE.md).
 
 ## License
 

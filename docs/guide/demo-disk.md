@@ -1,3 +1,7 @@
+---
+description: 'The demo disk: a whole Mac''s worth of files made up in memory, to try snout without touching your own.'
+---
+
 # The demo disk
 
 `snout --demo` opens a disk that does not exist: a well-used Mac's worth of

@@ -1,3 +1,7 @@
+---
+description: 'Search every name on the disk as you type: the matches come largest first, and are outlined on the map.'
+---
+
 # Search
 
 ![Searching for vmdk: the matches listed largest first, outlined on the map, Enter jumping to the top one](../gif/search.gif)
@@ -15,6 +19,9 @@ a glance whether the hits sit in one folder or are all over the disk.
 - **`✕`** in the field clears the search, and the outlines with it.
 - **`Esc`** clears the search and keeps the cursor in the field, ready for the
   next one; pressed again, it leaves the field.
+
+The list holds the 200 largest matches, largest first
+([Limits](../reference/limits)).
 
 While a scan is still reading, the list says its matches are *so far*; after
 a scan was stopped, it says they are in what was read. A search that finds

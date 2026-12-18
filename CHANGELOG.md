@@ -6,7 +6,30 @@ All notable changes to snout are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Ten pages of the documentation**, in English and in Chinese. For whoever
+  uses snout: every menu of the menu bar, with its key; the ten kinds of
+  file, with every extension on the lists; every number snout is built with,
+  and what happens at each; what it runs on, and what has been checked where;
+  releases and updates — what a release holds, how to check a download, how
+  to update; security — what snout can and cannot do, what it asks macOS
+  for, how to report a weakness; and diagnostics — what to gather before a
+  report. For contributors: the architecture, the conventions, and the
+  governance. Every page says what it is in one line now; the picture of a
+  link to a page is served by the site itself; and a page that is nowhere
+  has one of its own, in both languages.
+
 ### Fixed
+
+- **The command line's page said `--help` printed everything**, and it did
+  not: the program's help had left out `--selftest` and three of the
+  environment variables. It says them now — see below — and the page has
+  what it lacked: the exit status in full, the three options of the project's
+  own scripts, and the range each environment variable takes.
+- **The notice of an internal error says where the details are.** It sent to
+  the footer of the sidebar; the count and the messages are in the status
+  bar, at its right end.
 
 - **The showcase takes no notice of the Mac's own pointer.** A scene of
   `snout --showcase` moves a pointer snout draws itself, and a still is a
@@ -25,6 +48,8 @@ All notable changes to snout are documented here. The format follows
   of which there is no log to say where it stood. A pass takes under two
   minutes on a runner. One hung once, on a runner that was well the next
   moment; nothing in what ran had changed.
+- **`snout --help` lists every variable it reads**, and `--selftest`, which
+  the documentation had and the program did not say.
 
 ## [0.3.1] — 2026-12-18
 

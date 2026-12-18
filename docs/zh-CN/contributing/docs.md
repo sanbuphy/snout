@@ -1,3 +1,7 @@
+---
+description: 这些页面是怎么搭、怎么写的，以及怎么加一页。
+---
+
 # 完善这份文档
 
 一句读不顺的话，是这些页面里的一个 bug，修它的办法是一个 pull request。
@@ -34,6 +38,9 @@ docs/
   zh-CN/                   同样的页面，中文，同样的顺序
   changelog.md             构建站点时读取 ../CHANGELOG.md
   public/icon.png          应用的图标，用在标签页和页面的角上
+  public/robots.txt        放所有的爬虫进来，并指向站点地图
+  public/share.png        指向站点的链接在卡片上的那张图
+  404.md                   地址不通时到的那个页面；zh-CN/404.md 是它的对应
   gif/ screenshots/        图片——全部在演示盘上制作
 ```
 
@@ -53,6 +60,8 @@ VitePress 1.6 要的是 Vite 5，而 Vite 5 带着几条安全公告，这一支
   `/Applications` 和 `DemoDisk`，足够把一页需要说的都说清楚。
 - 一种语言里的一页，在另一种语言里有它的对应。两页一起加，
   或者在 pull request 里说明另一页求认领。
+- 每一页开头都有一句 `description`——写在 front matter 里的一句话，给链接的预览和
+  搜索结果的一行用。两种语言都要有，而且要用那种语言自己的话写：不是把英文的再放一遍。
 - 写「现在是什么样」，不写「打算是什么样」。一页描述的是 `main` 上的程序；
   还没有的功能，属于某个 issue。
 

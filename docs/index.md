@@ -49,6 +49,8 @@ features:
 
 <p class="caption">The real interface, at its own speed, on a disk snout makes up in memory — <a href="./guide/demo-disk">the demo disk</a>.</p>
 
+<p class="caption">These pages describe snout as it is on <code>main</code>, which is what the next release will hold. The newest release is always at <a href="https://github.com/sanbuphy/snout/releases/latest">releases/latest</a>; what changed in each one is in the <a href="./changelog">changelog</a>.</p>
+
 </div>
 
 ## In motion

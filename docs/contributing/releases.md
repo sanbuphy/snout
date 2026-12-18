@@ -1,3 +1,7 @@
+---
+description: 'How a version of snout is cut: the tag, the changelog, and the workflow that builds and checks it.'
+---
+
 # Cutting a release
 
 For maintainers.

@@ -78,6 +78,10 @@ snout 想做的是那个 **Apple Silicon 原生、开源、不留痕迹** 的选
 [Release 工作流](https://github.com/sanbuphy/snout/actions/workflows/release.yml)
 从标签构建，并附有 `SHA256SUMS`。
 
+**核对与更新**：两条命令能确认下载到的是项目自己的文件——见
+[版本与更新](https://sanbuphy.github.io/snout/zh-CN/reference/releases)。更新时把新的 `snout.app` 替换掉旧的那个：
+没有什么要带过去。
+
 **自己编译**：需要 Xcode 或命令行工具，以及 [Rust](https://rustup.rs)（1.95 或更高版本）。
 
 ```sh
@@ -90,6 +94,7 @@ scripts/make-app.sh               # 或者打包成 target/dist/snout.app
 
 已在 Apple Silicon、macOS 26 与 27 上测试。Intel 版由发布工作流在 Intel 的 macOS
 运行器上构建并测试，但还没有在真实的 Intel Mac 上确认过——欢迎反馈。
+哪里验证过、由谁验证，见[兼容性](https://sanbuphy.github.io/snout/zh-CN/reference/compatibility)。
 
 ## 功能
 
@@ -264,6 +269,9 @@ snout **从不**写日志、历史、最近打开列表或设置文件，也**�
 `SNOUT_DEBUG=1` 会在运行时打开 stderr 诊断输出。默认关闭；打开后它会打印你扫描的路径，
 贴到别处之前先看一眼。
 
+它能对一台 Mac 做什么、不能做什么，向 macOS 要什么，以及在哪里报告漏洞：
+见[安全](https://sanbuphy.github.io/snout/zh-CN/reference/security)。政策在 [SECURITY.md](SECURITY.md) 里。
+
 ## 无界面模式
 
 ```console
@@ -283,6 +291,8 @@ Scanning DemoDisk ...
 
 这里的 `DemoDisk` 是一棵*测试树*：真实的文件，由 `scripts/demo_tree.py` 用 APFS 克隆搭成，
 给自测和性能测量用；它不是 `--demo` 在内存里现编的那块盘。换任何目录都行。
+
+每个选项、退出状态和环境变量，见[命令行](https://sanbuphy.github.io/snout/zh-CN/reference/cli)。
 
 ## 先拿一块演示盘试试
 
@@ -328,9 +338,11 @@ Scanning DemoDisk ...
 有英文，也有中文：
 
 - **使用指南**——每一项功能，配上动图：地图、缩放、搜索、内容列表、文件类型、腾出空间、演示盘
-- **参考**——命令行、全部快捷键、大小是怎么算的、有多快、为了隐私它做了什么、常见问题，
+- **参考**——命令行、全部快捷键和菜单、大小是怎么算的、每一种文件类型、有多快、内置的每一个数字、
+  为了隐私它碰了什么、为了安全它能做什么不能做什么、能在哪里运行、版本与更新、常见问题，
   以及出问题时怎么办
-- **参与贡献**——项目的规矩、测试、*让 snout 更快*，以及移植到 **Windows 或 Linux** 需要做什么
+- **参与贡献**——项目的规矩、架构、约定、测试、*让 snout 更快*、项目怎么治理，
+  以及移植到 **Windows 或 Linux** 需要做什么
 
 ## 参与开发
 
@@ -380,13 +392,14 @@ cd docs && npm ci && npm run docs:dev    # 文档站，在 http://localhost:5173
 
 ```
 src/
-  main.rs       命令行：图形界面、无界面报告、性能测量
+  main.rs       命令行：窗口、终端里的报告、性能测量、帮助
   scan.rs       扫描器：线程池、乱序到达的批次、目录树
   bulk/         自带补丁的 getattrlistbulk 绑定（见 THIRD_PARTY_NOTICES.md）
   treemap.rs    squarified 树图
   platform.rs   系统知道的事：强调色、外观、SF Symbols、窗口的工具栏条
   fonts.rs      系统字体：按界面用到的字重绘制，数字统一成一个宽度
   app/
+    mod.rs      App：状态、帧循环、窗口的每一个动作
     canvas.rs   地图：绘制、悬停、缩放动画
     layout.rs   一帧的格子，小项合并
     toolbar.rs  工具栏、路径、搜索、显示选项
@@ -399,7 +412,11 @@ src/
   kind.rs       文件类型表
   theme.rs      颜色、主题、字体、文字样式
   gfx.rs        图标、按钮、文字适配
+  a11y.rs       macOS 为 VoiceOver 拿到的界面：自己画的每一个控件的角色和名字
   menu.rs       菜单栏：各菜单有什么，菜单项的状态
+  icon.rs       应用标记，软件渲染
+  fmtutil.rs    字节大小和计数，窗口和终端打印的是同一种写法
+  util.rs       诊断开关，以及扫描器从环境变量读的两个调节项
 scripts/
   demo_tree.py       用真实文件搭一棵测试树，给测试和性能测量用
   selftest.py        跑图形界面自测并保存截图
@@ -418,6 +435,17 @@ docs/
   zh-CN/             同样的页面，中文
   gif/ screenshots/  动图和截图，全部在演示盘上制作
 ```
+
+各部分做什么、一次扫描怎么变成一张地图：见[架构](https://sanbuphy.github.io/snout/zh-CN/contributing/architecture)。
+
+## 参与贡献
+
+欢迎报 bug、提 pull request——先读 [CONTRIBUTING.md](CONTRIBUTING.md) 和
+[贡献指南](https://sanbuphy.github.io/snout/zh-CN/contributing/)。附截图时，确认里面没有你自己的路径。请遵守
+[行为准则](CODE_OF_CONDUCT.md)。
+
+安全问题不要发 issue：见 [SECURITY.md](SECURITY.md)。去哪里求助见 [SUPPORT.md](SUPPORT.md)，
+项目怎么治理见 [GOVERNANCE.md](GOVERNANCE.md)。
 
 ## 许可
 

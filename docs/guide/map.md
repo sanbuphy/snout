@@ -1,3 +1,7 @@
+---
+description: 'How to read the treemap: what a rectangle is, what the colours say, the dotted blocks of merged items, and the free space.'
+---
+
 # Reading the map
 
 ![A whole disk as a treemap, dark mode](../screenshots/dark-overview.png)

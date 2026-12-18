@@ -1,3 +1,7 @@
+---
+description: Why snout shows the blocks a file occupies, as du does, and where that number can surprise you.
+---
+
 # How sizes are counted
 
 Sizes are **allocated blocks** (`blocks × 512`), not logical sizes — the
@@ -30,6 +34,10 @@ A few things work the way `du` works, on purpose:
   `/System/Volumes/Data/Users` are the same files and are counted once.
 - **Symlinks** are never followed, and count as nothing — as in `du`.
 - **Sparse files** count as the blocks they occupy, not as the size they claim.
+- **Files evicted to the cloud** count as nothing. A file of iCloud Drive, or
+  of another cloud drive, that has been taken off the Mac occupies no blocks,
+  and shows as 0 bytes — the Finder shows the size it has in the cloud. snout
+  does not download a file to weigh it.
 - **Folders macOS keeps to itself** (`~/Library/Mail`, Time Machine backups,
   other users' homes) are readable only with **Full Disk Access**. Without it
   they are counted as unreadable, and reported in the status line.

@@ -59,6 +59,9 @@ OPTIONS:
                             (scripts/make-pictures.py), on the demo disk
                             (--demo) or on a folder: scan · zoom · search ·
                             trash · list · types · stills
+        --selftest          Drive the interface by itself and report, on a
+                            folder of no importance: it moves two files of it
+                            to the Trash, and puts them back
 
 IN THE WINDOW:
     Click a folder to zoom in · Esc or ⌘↑ to go up · ⌘[ / ⌘] back / forward
@@ -69,6 +72,9 @@ IN THE WINDOW:
 ENVIRONMENT:
     SNOUT_DEBUG=1           Diagnostic trace on stderr (off by default: snout
                             never writes logs, history or settings files)
+    SNOUT_WALKER=jwalk      The portable scanner, instead of getattrlistbulk
+    SNOUT_WORKERS=N         Scanner threads (default: one per core, 4 to 16)
+    SNOUT_BULKBUF=N         Bytes read from a folder at once (default: 64 KiB)
 ";
 
 #[derive(Default)]

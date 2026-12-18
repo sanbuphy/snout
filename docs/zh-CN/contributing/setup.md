@@ -1,3 +1,7 @@
+---
+description: 改 snout 要装什么、怎么跑起来、仓库是怎么排的，以及项目的规矩。
+---
+
 # 开发环境
 
 ## 需要什么
@@ -24,13 +28,14 @@ cargo run --release -- --demo               # ……在演示盘上，内存里�
 
 ```text
 src/
-  main.rs       命令行：图形界面、无界面报告、性能测量
+  main.rs       命令行：窗口、终端里的报告、性能测量、帮助
   scan.rs       扫描器：线程池、乱序到达的批次、目录树
   bulk/         vendored 的 getattrlistbulk 绑定（见 THIRD_PARTY_NOTICES.md）
   treemap.rs    squarified 树图
   platform.rs   系统知道的东西：强调色、外观、SF Symbols、窗口的工具栏条
   fonts.rs      系统字体：按界面用到的字重绘制，数字统一成一个宽度
   app/
+    mod.rs      App：状态、帧循环、窗口的每一个动作
     canvas.rs   地图：绘制、悬停、缩放动画
     layout.rs   一帧的格子，过小项的合并
     toolbar.rs  工具栏、路径、搜索、显示选项
@@ -45,6 +50,9 @@ src/
   gfx.rs        图标、按钮、文字排版
   a11y.rs       macOS 为 VoiceOver 拿到的界面：自己画的每一个控件的角色和名字
   menu.rs       菜单栏：各菜单有什么，菜单项的状态
+  icon.rs       应用标记，软件渲染
+  fmtutil.rs    字节大小和计数，窗口和终端打印的是同一种写法
+  util.rs       诊断开关，以及扫描器从环境变量读的两个调节项
 scripts/
   demo_tree.py       用真实文件搭一棵演示盘目录树，给测试和性能测量用
   selftest.py        跑图形界面的自测，并留下截图
@@ -63,6 +71,8 @@ docs/
   zh-CN/             同样的页面，中文
   gif/、screenshots/ 图片，全部在演示盘上制作
 ```
+
+各部分做什么、一次扫描怎么变成一张地图：见[架构](./architecture)。
 
 ## 依赖
 
@@ -135,3 +145,4 @@ python3 scripts/selftest.py
 [测试与检查](./testing) 说了怎么做。
 
 一条提交的第一行说明这个改动做了什么，用一个平常的句子——`git log` 里看得出样子。
+一份改动怎么写，其余的部分——测试、提交、依赖、不被接受的东西——见[约定](./conventions)。

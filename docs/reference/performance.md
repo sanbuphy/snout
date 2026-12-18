@@ -1,3 +1,7 @@
+---
+description: How fast snout scans and draws, how that was measured, and what to expect from your own disk.
+---
+
 # How fast
 
 About 500,000 files and folders a second: a whole disk in seconds, and the map

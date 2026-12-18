@@ -1,3 +1,7 @@
+---
+description: 'The view options and the appearance: files, free space, the sidebar, dark and light, and the seven themes.'
+---
+
 # View options and appearance
 
 ![The view options menu](../screenshots/dark-options.png)
