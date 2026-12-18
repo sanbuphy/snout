@@ -4,6 +4,20 @@ All notable changes to snout are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **The showcase takes no notice of the Mac's own pointer.** A scene of
+  `snout --showcase` moves a pointer snout draws itself, and a still is a
+  state put in by code; but the pointer of the Mac was read as well, so
+  whatever it happened to rest on was hovered in the picture — a tooltip over
+  the legend in the README's overview, for whoever's pointer rests there. It
+  is kept out of what a frame is given now, and every still comes out the
+  same wherever the pointer is. The stills are as they were; the six
+  animations are made again, with all that 0.3.1 shows — the legend's
+  highlight among it.
+
 ## [0.3.1] — 2026-12-18
 
 VoiceOver is given every control by name, and the map as a list. `Tab`

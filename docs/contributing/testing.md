@@ -12,7 +12,7 @@ every one:
 
 ## Unit tests
 
-`cargo test --release` runs the 126 tests that live next to the code they
+`cargo test --release` runs the 128 tests that live next to the code they
 test, in the same file, under `#[cfg(test)]`: the treemap, the scanner's tree
 and its batching, the layout, the file types, the demo disk, the themes, the
 app icon, the controls drawn by hand and what macOS is given of them, and the

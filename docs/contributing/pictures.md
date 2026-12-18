@@ -49,6 +49,10 @@ plays the scenes and records that window, and nothing else on screen, into
 screen-recording permission. Run it when a change makes the interface look
 different, and look at every picture before you commit it.
 
+Where the pointer of the Mac happens to rest is in none of the pictures: a
+scene moves a pointer snout draws itself, and while a still is taken the
+pointer is taken to have gone. A still comes out the same wherever it is.
+
 **Never make a picture on a real folder.** The picture shows whatever the
 window shows: a real folder would put your paths in the repository.
 

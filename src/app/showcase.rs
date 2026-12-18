@@ -940,6 +940,33 @@ impl eframe::App for Showcase {
         self.draw(ctx);
         ctx.request_repaint();
     }
+
+    /// A scene moves a pointer of its own, and a still is a state put in by
+    /// code: where the pointer of the Mac happens to rest is in none of the
+    /// pictures — no hover, no tooltip, no click of its own.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        without_the_mac_s_pointer(raw);
+    }
+}
+
+/// Take what the Mac's own pointer does out of what a frame is given, and
+/// say that it has gone: nothing in the window is under it. What the keys
+/// and the text fields are given stays.
+fn without_the_mac_s_pointer(raw: &mut egui::RawInput) {
+    raw.events.retain(|e| {
+        !matches!(
+            e,
+            egui::Event::PointerMoved(_)
+                | egui::Event::MouseMoved(_)
+                | egui::Event::PointerButton { .. }
+                | egui::Event::PointerGone
+                | egui::Event::Touch { .. }
+                | egui::Event::MouseWheel { .. }
+                | egui::Event::Zoom(_)
+                | egui::Event::Rotate(_)
+        )
+    });
+    raw.events.push(egui::Event::PointerGone);
 }
 
 /// The macOS pointer, tip at the origin, in points.
@@ -1020,4 +1047,79 @@ fn folder_with_most_files(app: &App) -> Option<u32> {
                 .filter(|&k| !app.arena.nodes[k as usize].is_dir)
                 .count()
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pointer_of_the_mac_is_in_none_of_the_pictures() {
+        let at = egui::Pos2::new(10.0, 10.0);
+        let mut raw = egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::Vec2::new(0.0, 3.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::Text("w".into()),
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        without_the_mac_s_pointer(&mut raw);
+        // the text and the key, then the pointer gone — nothing else
+        assert_eq!(raw.events.len(), 3, "{:?}", raw.events);
+        assert!(matches!(&raw.events[0], egui::Event::Text(t) if t == "w"));
+        assert!(matches!(
+            &raw.events[1],
+            egui::Event::Key {
+                key: egui::Key::A,
+                ..
+            }
+        ));
+        assert!(matches!(&raw.events[2], egui::Event::PointerGone));
+    }
+
+    #[test]
+    fn a_frame_of_the_showcase_has_nothing_under_the_mac_s_pointer() {
+        let ctx = egui::Context::default();
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::Vec2::new(400.0, 300.0),
+            )),
+            ..Default::default()
+        };
+        raw.events
+            .push(egui::Event::PointerMoved(egui::Pos2::new(200.0, 150.0)));
+        // given to the toolkit as it came, the pointer is there
+        ctx.begin_pass(raw.clone());
+        assert_eq!(
+            ctx.input(|i| i.pointer.hover_pos()),
+            Some(egui::Pos2::new(200.0, 150.0))
+        );
+        let _ = ctx.end_pass();
+        // as the showcase gives it, it is nowhere
+        without_the_mac_s_pointer(&mut raw);
+        ctx.begin_pass(raw);
+        assert_eq!(ctx.input(|i| i.pointer.hover_pos()), None);
+        let _ = ctx.end_pass();
+    }
 }
