@@ -18,6 +18,14 @@ All notable changes to snout are documented here. The format follows
   animations are made again, with all that 0.3.1 shows — the legend's
   highlight among it.
 
+### Changed
+
+- **A self-test that hangs in CI is stopped after eight minutes**, with what
+  it had said printed — not held to the job's limit of 45 minutes, at the end
+  of which there is no log to say where it stood. A pass takes under two
+  minutes on a runner. One hung once, on a runner that was well the next
+  moment; nothing in what ran had changed.
+
 ## [0.3.1] — 2026-12-18
 
 VoiceOver is given every control by name, and the map as a list. `Tab`

@@ -20,9 +20,30 @@ trap 'rm -rf "$scratch"' EXIT
 demo="$scratch/snout-demo"
 python3 scripts/demo_tree.py "$demo" --scale 0.02 --blob-mib 32
 
+# A pass takes under two minutes on a runner. One that hangs — it has
+# happened, on a runner that was well the next moment — would hold the job
+# until its limit of 45 minutes, and leave no log to say where it stood. A
+# pass still running after this many seconds is stopped, and what it had
+# said is printed with the failure.
+LIMIT="${SNOUT_SELFTEST_LIMIT:-480}"
+
 for theme in dark light; do
 	log="$scratch/$theme.log"
-	if ! "$BIN" --selftest --headless --theme "$theme" "$demo" >"$log" 2>&1; then
+	"$BIN" --selftest --headless --theme "$theme" "$demo" >"$log" 2>&1 &
+	pid=$!
+	waited=0
+	while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$LIMIT" ]; do
+		sleep 2
+		waited=$((waited + 2))
+	done
+	if kill -0 "$pid" 2>/dev/null; then
+		kill -9 "$pid"
+		wait "$pid" 2>/dev/null || true
+		cat "$log"
+		echo "::error::the self-test with the $theme theme was still running after ${LIMIT}s, and was stopped"
+		exit 1
+	fi
+	if ! wait "$pid"; then
 		cat "$log"
 		echo "::error::the self-test failed with the $theme theme"
 		exit 1
