@@ -4,7 +4,13 @@ All notable changes to snout are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.3.1] — 2026-12-18
+
+VoiceOver is given every control by name, and the map as a list. `Tab`
+reaches the whole window, the focus ring on every control it is on. A scan
+is never stopped on its own while somebody is at the window — the status bar
+says what it waits for, with Stop and Rescan beside it. And the app has a new
+icon.
 
 ### Added
 
@@ -63,17 +69,6 @@ All notable changes to snout are documented here. The format follows
 
 ### Fixed
 
-- **A click on a kind of file in the legend highlights it again.** It has done
-  nothing since 0.2.0: the highlight was worked out and never applied, and no
-  check clicked the legend. It is applied — from the pointer and from the
-  keyboard — and a check clicks it.
-- **A text field shows that it has the keyboard.** The accent glow round the
-  search field, the path field and the Contents window's filter has never
-  been drawn: the frame asked for the keyboard by an id of its own, which the
-  field inside it did not have, so only the caret said where the keyboard
-  was. The field has that id now, and glows while it has the keyboard — and
-  when `Tab` brings the keyboard to it.
-
 - **A scan was cancelled after 30 seconds in which the map did not grow — and
   its notice, *Use Rescan to retry*, said nothing of where to find one.** Three
   things keep a scan reading with nothing new on the map, and only the third is
@@ -110,6 +105,16 @@ All notable changes to snout are documented here. The format follows
   let snout read at all. It says *Reading this folder…* now, then the line
   about the stopped scan, and of a place that could not be read, that it
   could not.
+- **A click on a kind of file in the legend highlights it again.** It has done
+  nothing since 0.2.0: the highlight was worked out and never applied, and no
+  check clicked the legend. It is applied — from the pointer and from the
+  keyboard — and a check clicks it.
+- **A text field shows that it has the keyboard.** The accent glow round the
+  search field, the path field and the Contents window's filter has never
+  been drawn: the frame asked for the keyboard by an id of its own, which the
+  field inside it did not have, so only the caret said where the keyboard
+  was. The field has that id now, and glows while it has the keyboard — and
+  when `Tab` brings the keyboard to it.
 
 ## [0.3.0] — 2026-12-17
 
@@ -651,6 +656,7 @@ First public release.
   `scripts/selftest.py` drives the real GUI through 21 checks and takes
   screenshots.
 
+[0.3.1]: https://github.com/sanbuphy/snout/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/sanbuphy/snout/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/sanbuphy/snout/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/sanbuphy/snout/compare/v0.2.1...v0.2.2
